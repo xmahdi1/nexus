@@ -1,0 +1,151 @@
+package inventory
+
+import (
+	"net"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+type searchField struct {
+	name, value string
+	network     bool
+}
+
+type searchQuery struct {
+	text   string
+	addr   netip.Addr
+	prefix netip.Prefix
+}
+
+func parseSearchQuery(text string) searchQuery {
+	q := searchQuery{text: strings.ToLower(text)}
+	q.addr, _ = netip.ParseAddr(text)
+	q.addr = q.addr.Unmap()
+	q.prefix, _ = netip.ParsePrefix(text)
+	if q.prefix.IsValid() {
+		q.prefix = searchPrefix(q.prefix)
+	}
+	return q
+}
+
+func searchPrefix(prefix netip.Prefix) netip.Prefix {
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		return netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96).Masked()
+	}
+	return prefix.Masked()
+}
+
+func (q searchQuery) matches(fields []searchField) []string {
+	matches := []string{}
+	seen := map[string]bool{}
+	for _, field := range fields {
+		matched := strings.Contains(strings.ToLower(field.value), q.text)
+		if field.network && (q.addr.IsValid() || q.prefix.IsValid()) {
+			matched = false
+			if addr, err := netip.ParseAddr(field.value); err == nil {
+				addr = addr.WithZone("").Unmap()
+				matched = (q.addr.IsValid() && q.addr.WithZone("") == addr) || (q.prefix.IsValid() && q.prefix.Contains(addr))
+			} else if prefix, err := netip.ParsePrefix(field.value); err == nil {
+				prefix = searchPrefix(prefix)
+				matched = (q.addr.IsValid() && prefix.Contains(q.addr.WithZone(""))) || (q.prefix.IsValid() && prefix.Overlaps(q.prefix))
+			}
+		}
+		if matched && !seen[field.name] {
+			seen[field.name] = true
+			matches = append(matches, field.name)
+		}
+	}
+	return matches
+}
+
+// Only canonical fields from the existing allowlisted observations are searched.
+// Never serialize whole models: future fields may contain credentials or raw output.
+func resourceSearchFields(resource Resource, details any) []searchField {
+	fields := []searchField{{"name", resource.DisplayName, false}, {"kind", resource.Kind, false}}
+	text := func(name string, values ...string) {
+		for _, value := range values {
+			fields = append(fields, searchField{name, value, false})
+		}
+	}
+	ip := func(name, value string) { fields = append(fields, searchField{name, value, true}) }
+	port := func(name string, value int) {
+		if value > 0 {
+			text(name, strconv.Itoa(value))
+		}
+	}
+	switch row := details.(type) {
+	case Host:
+		text("hostname", row.Hostname)
+		text("operating system", row.OS)
+	case Container:
+		text("container", row.ID, row.Name)
+		text("image", row.Image, row.ImageID)
+		text("Compose project", row.ComposeProject)
+	case Port:
+		ip("address", row.Address)
+		port("port", row.Port)
+		port("target port", row.TargetPort)
+		text("protocol", row.Protocol)
+	case ServiceUnit:
+		text("service", row.Unit)
+	case NetworkInterface:
+		text("interface", row.Name)
+	case NetworkAddress:
+		ip("address", row.Address)
+		text("interface", row.InterfaceName)
+	case NetworkRoute:
+		ip("destination", row.Destination)
+		ip("gateway", row.Gateway)
+		text("interface", row.InterfaceName)
+	case BlockDevice:
+		text("device", row.Name, row.DeviceNumber)
+		text("device type", row.Type)
+	case Mount:
+		text("mount", row.Target)
+		text("filesystem", row.FilesystemType)
+		text("device", row.DeviceNumber)
+	case Resolver:
+		ip("resolver", row.Address)
+	case DockerNetwork:
+		text("Docker network", row.Name, row.ID)
+		text("driver", row.Driver)
+	case DockerVolume:
+		text("Docker volume", row.Name)
+		text("driver", row.Driver)
+	case DockerImage:
+		text("image", row.ID)
+		text("image reference", row.References...)
+	case ComposeProject:
+		text("Compose project", row.Name)
+	case ProxyRoute:
+		ip("domain", row.Host)
+		text("path", row.Path)
+		port("port", row.Port)
+		for _, upstream := range row.Upstreams {
+			text("upstream", upstream)
+			host := upstream
+			if parsed, err := url.Parse(upstream); err == nil && parsed.Hostname() != "" {
+				host = parsed.Hostname()
+			} else if parsed, _, err := net.SplitHostPort(upstream); err == nil {
+				host = parsed
+			}
+			ip("upstream address", host)
+		}
+	case ProxyCertificate:
+		ip("domain", row.Host)
+		port("port", row.Port)
+		text("certificate fingerprint", row.FingerprintSHA256)
+	}
+	return fields
+}
+
+func searchableKind(kind string) bool {
+	switch kind {
+	case "host", "container", "port", "service", "interface", "address", "route", "block_device", "mount", "resolver", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "tls_certificate":
+		return true
+	default:
+		return false
+	}
+}

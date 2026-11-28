@@ -62,6 +62,44 @@ func (h *InventoryHandler) Explorer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (h *InventoryHandler) Search(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !h.enabled {
+		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
+		return
+	}
+	access, ok := auth.FromContext(r.Context())
+	if !ok || !access.AuthorizedNow() {
+		writeErr(w, "Inventory access revoked.", "forbidden", 403)
+		return
+	}
+	limit := 25
+	if value := r.URL.Query().Get("limit"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil {
+			writeErr(w, "Invalid search page.", "bad_request", 400)
+			return
+		}
+		limit = parsed
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	page, err := h.service.Search(ctx, access.User.ID, inventory.SearchOptions{
+		Query: r.URL.Query().Get("q"), ServerID: r.URL.Query().Get("serverId"),
+		Cursor: r.URL.Query().Get("cursor"), Limit: limit,
+	})
+	switch {
+	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
+		writeErr(w, "Inventory access revoked.", "forbidden", 404)
+	case errors.Is(err, inventory.ErrPage):
+		writeErr(w, "Use a search of 1–256 characters and a valid page.", "bad_request", 400)
+	case err != nil:
+		writeErr(w, "Inventory search unavailable.", "inventory_unavailable", 503)
+	default:
+		writeJSON(w, page, 200)
+	}
+}
+
 func (h *InventoryHandler) Relationships(w http.ResponseWriter, r *http.Request) { h.page(w, r, false) }
 func (h *InventoryHandler) History(w http.ResponseWriter, r *http.Request)       { h.page(w, r, true) }
 func (h *InventoryHandler) page(w http.ResponseWriter, r *http.Request, history bool) {
