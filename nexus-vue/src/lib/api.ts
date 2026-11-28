@@ -493,6 +493,23 @@ export interface ExplorerPage {
   hostsNext: string;
   linksLimited: boolean;
 }
+export interface InventorySearchItem extends ExplorerResource {
+  matchedFields: string[];
+}
+export interface InventorySearchHost extends ExplorerHost {
+  address: string;
+  matchedFields: string[];
+}
+export interface InventorySearchPage {
+  query: string;
+  items: InventorySearchItem[];
+  hosts: InventorySearchHost[];
+  relationships: InventoryRelationship[];
+  next: string;
+  scanned: number;
+  unsupportedKinds: number;
+  linksLimited: boolean;
+}
 export interface InventoryChange {
   id: number;
   serverId: string;
@@ -1585,6 +1602,8 @@ export const api = {
       vault: boolean;
     }>('GET', '/features'),
   inventory: {
+    search: (options: { q: string; serverId?: string; cursor?: string }) =>
+      request<InventorySearchPage>('GET', `/inventory/search?${new URLSearchParams(options).toString()}`),
     explorer: (options: { serverId?: string; after?: string; hostsAfter?: string } = {}) =>
       request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),
     policy: (id: string) =>

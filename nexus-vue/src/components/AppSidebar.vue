@@ -4,7 +4,16 @@ import { computed, inject, onMounted, ref } from 'vue';
 import { api } from '@/lib/api';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { Bookmark, LayoutDashboard, LogOut, Moon, Server, Settings as SettingsIcon, Sun } from '@lucide/vue';
+import {
+  Bookmark,
+  LayoutDashboard,
+  LogOut,
+  Moon,
+  Search,
+  Server,
+  Settings as SettingsIcon,
+  Sun,
+} from '@lucide/vue';
 import { toolEnabled } from '@/lib/tool-preferences';
 import { can, canAny, signOut } from '@/lib/auth';
 import { toast } from 'vue-sonner';
@@ -31,7 +40,10 @@ const navItems = computed(() => [
   { to: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard },
   { to: '/servers', label: t('nav.servers'), icon: Server },
   ...(inventoryEnabled.value && toolEnabled('inventory') && canAny('inventory.read') && canAny('servers.read')
-    ? [{ to: '/explorer', label: 'Explorer', icon: Server }]
+    ? [
+        { to: '/explorer', label: 'Explorer', icon: Server },
+        { to: '/search', label: 'Search', icon: Search },
+      ]
     : []),
   ...(can('services.read') && toolEnabled('services')
     ? [{ to: '/services', label: 'Services', icon: Bookmark }]
