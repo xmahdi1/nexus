@@ -1,0 +1,537 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue';
+import { api, type ExplorerHost, type ExplorerResource, type InventoryRelationship } from '@/lib/api';
+import { can, canAny, verifySession } from '@/lib/auth';
+import { explorerLayers, layoutObserved, observedLinks } from '@/lib/explorer';
+import AppLayout from '@/components/AppLayout.vue';
+import Button from '@/components/ui/Button.vue';
+
+const serverId = ref(''),
+  layer = ref('all'),
+  state = ref('all');
+const view = ref<'table' | 'tree' | 'graph'>('table');
+const items = ref<ExplorerResource[]>([]),
+  hosts = ref<ExplorerHost[]>([]);
+const hostChoices = ref<ExplorerHost[]>([]);
+const links = ref<InventoryRelationship[]>([]);
+const next = ref(''),
+  hostsNext = ref(''),
+  linksLimited = ref(false);
+const loading = ref(false),
+  error = ref(''),
+  enabled = ref(false);
+const selected = ref(''),
+  selectedLink = ref(''),
+  zoom = ref(100);
+const graphPage = ref(0);
+const arrow = `explorer-${useId()}`;
+let generation = 0,
+  alive = true,
+  timer: ReturnType<typeof setInterval> | undefined;
+const allowed = (id: string) => can('servers.read', id) && can('inventory.read', id);
+const hostOptions = computed(() => hostChoices.value.filter((host) => allowed(host.id)));
+const visibleHosts = computed(() => hosts.value.filter((host) => allowed(host.id)));
+const hostNames = computed(() => new Map(visibleHosts.value.map((host) => [host.id, host.name])));
+const visible = computed(() =>
+  items.value.filter(
+    (item) =>
+      allowed(item.serverId) &&
+      (layer.value === 'all' || explorerLayers[layer.value]?.includes(item.kind)) &&
+      (state.value === 'all' || item.dataState === state.value),
+  ),
+);
+const visibleLinks = computed(() => observedLinks(visible.value, links.value));
+const inspected = computed(() => visible.value.find((item) => item.id === selected.value));
+const inspectedLink = computed(() => visibleLinks.value.find((link) => link.id === selectedLink.value));
+const graph = computed(() => layoutObserved(visible.value, visibleLinks.value, graphPage.value));
+watch(
+  () => visible.value.length,
+  (count) => {
+    graphPage.value = Math.min(graphPage.value, Math.max(0, Math.ceil(count / 80) - 1));
+  },
+);
+watch([serverId, layer, state], () => {
+  graphPage.value = 0;
+});
+const groups = computed(() =>
+  visibleHosts.value.map((host) => ({
+    host,
+    kinds: [...new Set(visible.value.filter((item) => item.serverId === host.id).map((item) => item.kind))]
+      .sort()
+      .map((kind) => ({
+        kind,
+        items: visible.value.filter((item) => item.serverId === host.id && item.kind === kind),
+      })),
+  })),
+);
+const pageBound = computed(
+  () => !!next.value || !!hostsNext.value || linksLimited.value || items.value.length >= 500,
+);
+
+function clear(keepChoices = false) {
+  if (!keepChoices) hostChoices.value = [];
+  generation++;
+  items.value = [];
+  hosts.value = [];
+  links.value = [];
+  next.value = '';
+  hostsNext.value = '';
+  linksLimited.value = false;
+  selected.value = '';
+  selectedLink.value = '';
+  graphPage.value = 0;
+  error.value = '';
+  loading.value = false;
+}
+function inspect(item: ExplorerResource) {
+  selected.value = item.id;
+  selectedLink.value = '';
+}
+function inspectLink(link: InventoryRelationship) {
+  selectedLink.value = link.id;
+  selected.value = '';
+}
+function merge<T extends { id: string }>(before: T[], after: T[]) {
+  return [...new Map([...before, ...after].map((item) => [item.id, item])).values()];
+}
+async function load(mode: 'replace' | 'resources' | 'hosts' = 'replace') {
+  if (loading.value || !enabled.value) return;
+  if (mode === 'replace') clear(true);
+  const version = generation,
+    server = serverId.value;
+  loading.value = true;
+  try {
+    if (!(await verifySession()) || !canAny('inventory.read') || (server && !allowed(server)))
+      throw new Error('Inventory access is no longer available.');
+    const page = await api.inventory.explorer({
+      serverId: server,
+      after: mode === 'resources' ? next.value : '',
+      hostsAfter: mode === 'hosts' ? hostsNext.value : '',
+    });
+    if (!alive || version !== generation || server !== serverId.value) return;
+    hostChoices.value = merge(
+      hostChoices.value,
+      page.hosts.filter((host) => allowed(host.id)),
+    ).slice(0, 500);
+    hosts.value = merge(
+      hosts.value,
+      page.hosts.filter((host) => allowed(host.id)),
+    );
+    if (mode !== 'hosts') {
+      items.value = merge(
+        mode === 'resources' ? items.value : [],
+        page.items.filter((item) => allowed(item.serverId)),
+      ).slice(0, 500);
+      links.value = merge(
+        mode === 'resources' ? links.value : [],
+        page.relationships.filter((link) => allowed(link.serverId)),
+      );
+      next.value = page.next;
+      linksLimited.value ||= page.linksLimited;
+    }
+    if (mode !== 'resources') hostsNext.value = page.hostsNext;
+  } catch (cause) {
+    if (alive && version === generation) {
+      clear();
+      error.value = cause instanceof Error ? cause.message : 'Explorer unavailable.';
+    }
+  } finally {
+    if (alive && version === generation) loading.value = false;
+  }
+}
+function focusHost(id: string) {
+  serverId.value = id;
+  selected.value = '';
+}
+watch(serverId, () => {
+  clear(true);
+  void load();
+});
+watch(
+  () => visibleHosts.value.map((host) => host.id).join(','),
+  () => {
+    if (selected.value && !inspected.value) selected.value = '';
+    if (selectedLink.value && !inspectedLink.value) selectedLink.value = '';
+  },
+);
+onMounted(async () => {
+  try {
+    enabled.value = (await api.features()).inventory;
+    if (enabled.value && alive) await load();
+  } catch {
+    if (alive) error.value = 'Explorer unavailable.';
+  }
+  if (alive)
+    timer = setInterval(async () => {
+      if (!(await verifySession())) clear();
+      hostChoices.value = hostChoices.value.filter((host) => allowed(host.id));
+      hosts.value = hosts.value.filter((host) => allowed(host.id));
+      items.value = items.value.filter((item) => allowed(item.serverId));
+      links.value = links.value.filter((link) => allowed(link.serverId));
+    }, 30_000);
+});
+onUnmounted(() => {
+  alive = false;
+  clear();
+  if (timer) clearInterval(timer);
+});
+</script>
+
+<template>
+  <AppLayout>
+    <div class="max-w-7xl mx-auto space-y-4">
+      <div>
+        <h1 class="text-2xl font-semibold">Infrastructure Explorer</h1>
+        <p class="text-sm text-muted-foreground">Inspect registered hosts and their observed resources.</p>
+      </div>
+      <p v-if="error" role="alert" class="border rounded-lg p-3 text-destructive">{{ error }}</p>
+      <p v-if="!enabled" class="text-muted-foreground">Inventory must be enabled to use the Explorer.</p>
+      <template v-else>
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="text-sm space-y-1"
+            >Host
+            <select
+              v-model="serverId"
+              aria-label="Explorer host"
+              class="block border rounded-md bg-background p-2 max-w-64"
+            >
+              <option value="">All permitted hosts</option>
+              <option v-for="host in hostOptions" :key="host.id" :value="host.id">{{ host.name }}</option>
+            </select></label
+          >
+          <label class="text-sm space-y-1"
+            >Layer
+            <select
+              v-model="layer"
+              aria-label="Explorer layer"
+              class="block border rounded-md bg-background p-2"
+            >
+              <option value="all">All observations</option>
+              <option value="network">L3 network</option>
+              <option value="runtime">Runtime and services</option>
+              <option value="storage">Storage</option>
+              <option value="proxy">Proxy and TLS</option>
+            </select></label
+          >
+          <label class="text-sm space-y-1"
+            >State
+            <select
+              v-model="state"
+              aria-label="Explorer state"
+              class="block border rounded-md bg-background p-2"
+            >
+              <option value="all">All states</option>
+              <option value="fresh">Fresh</option>
+              <option value="stale">Stale</option>
+              <option value="retired">Retired</option>
+            </select></label
+          >
+          <Button :disabled="loading" @click="load()">Refresh</Button>
+          <Button
+            v-if="hostsNext && hostChoices.length < 500"
+            :disabled="loading"
+            variant="outline"
+            @click="load('hosts')"
+            >More hosts</Button
+          >
+        </div>
+        <div class="flex flex-wrap items-center gap-2" aria-label="Explorer views">
+          <Button
+            v-for="mode in ['table', 'tree', 'graph'] as const"
+            :key="mode"
+            :aria-pressed="view === mode"
+            :variant="view === mode ? 'default' : 'outline'"
+            @click="view = mode"
+            >{{ mode[0]!.toUpperCase() + mode.slice(1) }}</Button
+          >
+          <span class="text-sm text-muted-foreground"
+            >{{ visible.length }} loaded resources · {{ visibleLinks.length }} loaded links</span
+          >
+        </div>
+        <p class="text-xs text-muted-foreground">
+          Filters apply to the loaded window. Discovery links describe observed configuration, not verified
+          physical wiring or reachability.
+        </p>
+        <p v-if="pageBound" role="status" class="text-sm border rounded-md p-3">
+          This is a limited window. Some resources or links are not loaded. Narrow the host selection or load
+          another page.
+        </p>
+        <p v-if="loading" role="status">Loading observations…</p>
+        <div v-if="view === 'table'" class="overflow-x-auto rounded-lg border">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="border-b text-left">
+                <th class="p-3">Resource</th>
+                <th class="p-3">Host</th>
+                <th class="p-3">Kind</th>
+                <th class="p-3">State</th>
+                <th class="p-3">Verified</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in visible" :key="item.id" class="border-b last:border-0">
+                <td class="p-3">
+                  <button
+                    class="text-primary text-left break-all underline underline-offset-4"
+                    @click="inspect(item)"
+                  >
+                    {{ item.displayName }}
+                  </button>
+                </td>
+                <td class="p-3">{{ hostNames.get(item.serverId) }}</td>
+                <td class="p-3">{{ item.kind }}</td>
+                <td class="p-3">{{ item.dataState }}</td>
+                <td class="p-3 whitespace-nowrap">{{ new Date(item.lastVerifiedAt).toLocaleString() }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else-if="view === 'tree'" class="space-y-2">
+          <details v-for="group in groups" :key="group.host.id" class="border rounded-lg p-3" open>
+            <summary class="cursor-pointer font-medium">
+              {{ group.host.name }} · {{ group.host.collectionStatus }}
+            </summary>
+            <details v-for="kind in group.kinds" :key="kind.kind" class="ml-4 my-2" open>
+              <summary class="cursor-pointer text-sm">
+                {{ kind.kind }} ({{ kind.items.length }} loaded)
+              </summary>
+              <ul class="ml-4 space-y-1">
+                <li v-for="item in kind.items" :key="item.id">
+                  <button class="text-primary text-sm break-all underline" @click="inspect(item)">
+                    {{ item.displayName }} · {{ item.dataState }}
+                  </button>
+                </li>
+              </ul>
+            </details>
+            <p v-if="!group.kinds.length" class="text-sm text-muted-foreground mt-2">
+              No matching observations loaded.
+            </p>
+          </details>
+        </div>
+        <div v-else class="border rounded-lg p-3 space-y-3">
+          <template v-if="!serverId">
+            <p class="text-sm">Choose a host group to expand its observed links.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+              <button
+                v-for="host in visibleHosts"
+                :key="host.id"
+                class="border rounded-lg text-left p-3 hover:bg-accent"
+                @click="focusHost(host.id)"
+              >
+                <span class="block font-medium break-all">{{ host.name }}</span><span
+                  class="text-xs text-muted-foreground"
+                  >{{ visible.filter((item) => item.serverId === host.id).length }} loaded ·
+                  {{ host.collectionStatus }}</span
+                >
+              </button>
+            </div>
+          </template>
+          <template v-else>
+            <label class="text-sm flex gap-3 items-center"
+              >Zoom
+              <input
+                v-model.number="zoom"
+                aria-label="Topology zoom"
+                type="range"
+                min="50"
+                max="160"
+                step="10"
+              />{{ zoom }}%</label
+            >
+            <p class="text-xs text-muted-foreground">
+              Scroll to pan. Focus a node or link and press Enter to inspect it.
+            </p>
+            <p v-if="graph.limited" role="status" class="text-sm">
+              Each graph page shows up to 80 resources and 300 links between them. Links outside this page are
+              omitted. Use the table or tree to inspect all loaded resources.
+            </p>
+            <div v-if="visible.length > 80" class="flex flex-wrap items-center gap-2">
+              <Button variant="outline" :disabled="graphPage === 0" @click="graphPage--"
+                >Previous graph page</Button
+              >
+              <span class="text-sm">Page {{ graphPage + 1 }} of {{ Math.ceil(visible.length / 80) }}</span>
+              <Button
+                variant="outline"
+                :disabled="(graphPage + 1) * 80 >= visible.length"
+                @click="graphPage++"
+                >Next graph page</Button
+              >
+            </div>
+            <div
+              tabindex="0"
+              role="region"
+              aria-label="Observed topology, scroll to pan"
+              class="overflow-auto max-h-[65vh] border rounded-md"
+            >
+              <svg
+                :width="(1000 * zoom) / 100"
+                :height="(graph.height * zoom) / 100"
+                :viewBox="`0 0 1000 ${graph.height}`"
+                role="group"
+                aria-label="Observed resource relationships"
+              >
+                <defs>
+                  <marker
+                    :id="arrow"
+                    viewBox="0 0 10 10"
+                    refX="9"
+                    refY="5"
+                    markerWidth="5"
+                    markerHeight="5"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" />
+                  </marker>
+                </defs>
+                <g
+                  v-for="link in graph.links"
+                  :key="link.id"
+                  tabindex="0"
+                  role="button"
+                  :aria-label="`Inspect link ${link.sourceName} ${link.kind} ${link.targetName}`"
+                  class="cursor-pointer text-muted-foreground focus:text-primary"
+                  @click="inspectLink(link)"
+                  @keydown.enter="inspectLink(link)"
+                  @keydown.space.prevent="inspectLink(link)"
+                >
+                  <line
+                    :x1="link.from.x"
+                    :y1="link.from.y"
+                    :x2="link.to.x"
+                    :y2="link.to.y"
+                    stroke="transparent"
+                    stroke-width="14"
+                  />
+                  <line
+                    :x1="link.from.x"
+                    :y1="link.from.y"
+                    :x2="link.to.x"
+                    :y2="link.to.y"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    :stroke-dasharray="link.dataState === 'fresh' ? '' : '5 4'"
+                    :marker-end="`url(#${arrow})`"
+                  />
+                  <title>{{ link.kind }} · {{ link.source }} · {{ link.dataState }}</title>
+                </g>
+                <g
+                  v-for="node in graph.nodes"
+                  :key="node.id"
+                  tabindex="0"
+                  role="button"
+                  :aria-label="`Inspect ${node.displayName}`"
+                  class="cursor-pointer"
+                  @click="inspect(node)"
+                  @keydown.enter="inspect(node)"
+                  @keydown.space.prevent="inspect(node)"
+                >
+                  <rect
+                    :x="node.x - 80"
+                    :y="node.y - 20"
+                    width="160"
+                    height="40"
+                    rx="7"
+                    fill="var(--color-card, var(--card))"
+                    stroke="currentColor"
+                    :stroke-dasharray="node.dataState === 'fresh' ? '' : '5 4'"
+                  />
+                  <text :x="node.x" :y="node.y - 1" text-anchor="middle" fill="currentColor" font-size="11">
+                    {{
+                      node.displayName.length > 23 ? node.displayName.slice(0, 20) + '…' : node.displayName
+                    }}
+                  </text>
+                  <text :x="node.x" :y="node.y + 13" text-anchor="middle" fill="currentColor" font-size="9">
+                    {{ node.kind }} · {{ node.dataState }}
+                  </text>
+                  <title>{{ node.displayName }} · {{ node.source }}</title>
+                </g>
+              </svg>
+            </div>
+          </template>
+        </div>
+        <p v-if="!visible.length && !loading" class="text-sm text-muted-foreground">
+          No matching observations loaded. Collection is available from each host’s Inventory tab.
+        </p>
+        <Button
+          v-if="next && items.length < 500"
+          :disabled="loading"
+          variant="outline"
+          @click="load('resources')"
+          >Load more resources</Button
+        >
+        <section
+          v-if="inspected || inspectedLink"
+          aria-label="Resource inspection"
+          class="border rounded-lg p-4 space-y-2 break-words"
+        >
+          <template v-if="inspected"
+            ><h2 class="font-semibold">{{ inspected.displayName }}</h2>
+            <p class="text-sm">
+              {{ hostNames.get(inspected.serverId) }} · {{ inspected.kind }} · {{ inspected.dataState }}
+            </p>
+            <p class="text-sm">
+              Observed by {{ inspected.source }} · {{ new Date(inspected.lastVerifiedAt).toLocaleString() }}
+            </p>
+            <p class="text-xs text-muted-foreground break-all">
+              Resource {{ inspected.id }} · Run {{ inspected.lastRunId }}
+            </p>
+            <pre class="text-xs bg-muted rounded-md p-3 overflow-x-auto max-h-80">{{
+              JSON.stringify(inspected.details, null, 2)
+            }}</pre>
+            <ul class="text-sm space-y-1" aria-label="Loaded observed links">
+              <li
+                v-for="link in visibleLinks.filter(
+                  (link) => link.sourceId === inspected?.id || link.targetId === inspected?.id,
+                )"
+                :key="link.id"
+              >
+                <button class="text-primary underline break-all" @click="inspectLink(link)">
+                  {{ link.sourceName }} → {{ link.targetName }} · {{ link.kind }}
+                </button>
+              </li>
+            </ul>
+            <RouterLink
+              :to="`/servers/${encodeURIComponent(inspected.serverId)}`"
+              class="text-sm text-primary underline"
+              >Open host tools</RouterLink
+            >
+          </template>
+          <template v-else-if="inspectedLink"
+            ><h2 class="font-semibold">{{ inspectedLink.sourceName }} → {{ inspectedLink.targetName }}</h2>
+            <p class="text-sm">
+              {{ inspectedLink.kind }} · observed by {{ inspectedLink.source }} ·
+              {{ inspectedLink.dataState }}
+            </p>
+            <p class="text-sm">{{ new Date(inspectedLink.lastVerifiedAt).toLocaleString() }}</p>
+          </template>
+          <Button
+            variant="outline"
+            @click="
+              selected = '';
+              selectedLink = '';
+            "
+            >Close inspection</Button
+          >
+        </section>
+        <section aria-label="Collection evidence" class="space-y-2">
+          <h2 class="font-medium">Collection evidence</h2>
+          <details v-for="host in visibleHosts" :key="host.id" class="border rounded-md p-3 text-sm">
+            <summary class="cursor-pointer">
+              {{ host.name }} · {{ host.collectionStatus }} · freshness {{ host.freshnessMinutes }} min
+            </summary>
+            <p v-if="host.collectedAt" class="mt-2">
+              Last collection: {{ new Date(host.collectedAt).toLocaleString() }}
+            </p>
+            <p v-if="host.collectionWarning">{{ host.collectionWarning }}</p>
+            <ul class="mt-2 space-y-1">
+              <li v-for="source in host.sources" :key="source.source">
+                {{ source.source }} · {{ source.status }} ·
+                {{ new Date(source.collectedAt).toLocaleString() }}
+              </li>
+            </ul>
+          </details>
+        </section>
+      </template>
+    </div>
+  </AppLayout>
+</template>

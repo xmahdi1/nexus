@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/xmahdi1/nexus/internal/audit"
@@ -20,6 +22,44 @@ import (
 type InventoryHandler struct {
 	enabled bool
 	service *inventory.Service
+}
+
+func (h *InventoryHandler) Explorer(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !h.enabled {
+		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
+		return
+	}
+	access, ok := auth.FromContext(r.Context())
+	if !ok || !access.AuthorizedNow() {
+		writeErr(w, "Inventory access revoked.", "forbidden", 403)
+		return
+	}
+	limit := 100
+	if value := r.URL.Query().Get("limit"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil {
+			writeErr(w, "Invalid Explorer page.", "bad_request", 400)
+			return
+		}
+		limit = parsed
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	page, err := h.service.Explorer(ctx, access.User.ID, inventory.ExplorerOptions{
+		ServerID: r.URL.Query().Get("serverId"), After: r.URL.Query().Get("after"),
+		HostsAfter: r.URL.Query().Get("hostsAfter"), Limit: limit,
+	})
+	switch {
+	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
+		writeErr(w, "Inventory access revoked.", "forbidden", 404)
+	case errors.Is(err, inventory.ErrPage):
+		writeErr(w, "Invalid Explorer page.", "bad_request", 400)
+	case err != nil:
+		writeErr(w, "Explorer unavailable.", "inventory_unavailable", 503)
+	default:
+		writeJSON(w, page, 200)
+	}
 }
 
 func (h *InventoryHandler) Relationships(w http.ResponseWriter, r *http.Request) { h.page(w, r, false) }

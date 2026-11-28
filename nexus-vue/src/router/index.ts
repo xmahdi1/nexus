@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import { verifySession, can } from '@/lib/auth';
+import { verifySession, can, canAny } from '@/lib/auth';
 
 const router = createRouter({
   history: createWebHistory(),
@@ -14,6 +14,7 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     { path: '/servers', component: () => import('@/views/ServersView.vue'), meta: { requiresAuth: true } },
+    { path: '/explorer', component: () => import('@/views/ExplorerView.vue'), meta: { requiresAuth: true } },
     {
       path: '/servers/:id',
       component: () => import('@/views/ServerDetailView.vue'),
@@ -36,6 +37,8 @@ router.beforeEach(async (to) => {
   const authenticated = await verifySession();
   if (to.meta.requiresAuth && !authenticated) return '/login';
   if (to.path === '/services' && authenticated && !can('services.read')) return '/dashboard';
+  if (to.path === '/explorer' && authenticated && (!canAny('inventory.read') || !canAny('servers.read')))
+    return '/dashboard';
   if (to.path === '/login' && authenticated) return '/dashboard';
 });
 

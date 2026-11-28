@@ -230,6 +230,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 			r.With(nexusMW.VaultRateLimit).Post("/api/servers/{id}/vault/admin/"+op.ID, vaultH.Admin(op.ID))
 		}
 		inventoryH := handlers.NewInventoryHandler(db, cfg, pool)
+		r.Get("/api/inventory/explorer", inventoryH.Explorer)
 		r.Get("/api/servers/{id}/inventory", inventoryH.Read)
 		r.Get("/api/servers/{id}/inventory/policy", inventoryH.Policy)
 		r.Put("/api/servers/{id}/inventory/policy", inventoryH.Policy)

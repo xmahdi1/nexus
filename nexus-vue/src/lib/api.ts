@@ -464,6 +464,35 @@ export interface InventoryRelationship {
   firstSeenAt: string;
   lastVerifiedAt: string;
 }
+export interface ExplorerResource {
+  id: string;
+  serverId: string;
+  kind: string;
+  displayName: string;
+  source: string;
+  lastRunId: string;
+  dataState: string;
+  lastVerifiedAt: string;
+  details: unknown;
+}
+export interface ExplorerHost {
+  id: string;
+  name: string;
+  tags: string;
+  collectionStatus: string;
+  collectionWarning: string;
+  collectedAt: string | null;
+  freshnessMinutes: number;
+  sources: InventorySourceResult[];
+}
+export interface ExplorerPage {
+  items: ExplorerResource[];
+  hosts: ExplorerHost[];
+  relationships: InventoryRelationship[];
+  next: string;
+  hostsNext: string;
+  linksLimited: boolean;
+}
 export interface InventoryChange {
   id: number;
   serverId: string;
@@ -1556,6 +1585,8 @@ export const api = {
       vault: boolean;
     }>('GET', '/features'),
   inventory: {
+    explorer: (options: { serverId?: string; after?: string; hostsAfter?: string } = {}) =>
+      request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),
     policy: (id: string) =>
       request<InventoryPolicy>('GET', `/servers/${encodeURIComponent(id)}/inventory/policy`),
     savePolicy: (id: string, input: InventoryPolicyInput) =>
