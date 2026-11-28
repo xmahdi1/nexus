@@ -119,6 +119,32 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
         db.execute(
             "INSERT INTO server_group_members(group_id,server_id) VALUES('automation','dev'),('automation','prod')"
         )
+        db.execute(
+            "INSERT INTO discovery_runs(id,server_id,actor_id,status,started_at,finished_at,warning) VALUES('explorer-run','dev',?,'partial',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'Fixture proxy source unavailable')",
+            (actor,),
+        )
+        db.execute(
+            "INSERT INTO inventory_collection_sources(run_id,source,server_id,status,collected_at) VALUES('explorer-run','services','dev','ok',CURRENT_TIMESTAMP),('explorer-run','nginx','dev','unavailable',CURRENT_TIMESTAMP)"
+        )
+        for index in range(105):
+            resource_id = f"{index + 1:064x}"
+            name = (
+                '<img src=x onerror="window.explorerXSS=true">'
+                if index == 0
+                else f"demo-{index:03d}.service"
+            )
+            db.execute(
+                "INSERT INTO inventory_resources(id,server_id,kind,natural_key,display_name,source,fingerprint,first_seen_at,last_seen_at,last_verified_at,data_state,last_run_id) VALUES(?,'dev','service',?,?,'services','fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,datetime('now',?), 'fresh','explorer-run')",
+                (resource_id, str(index), name, "-1 hour" if index == 0 else "+0 seconds"),
+            )
+            db.execute(
+                "INSERT INTO inventory_services(resource_id,unit,load,active,sub) VALUES(?,?,'loaded','active','running')",
+                (resource_id, name),
+            )
+        db.execute(
+            "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state,last_run_id) VALUES(?,'dev',?,?,'observed-dependency','services',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','explorer-run')",
+            ("f" * 64, f"{1:064x}", f"{105:064x}"),
+        )
     with open(directory + "/server.log", "w") as log:
         process = subprocess.Popen([str(binary)], env=env, cwd=directory, stdout=log, stderr=log)
         try:
@@ -130,6 +156,12 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
                     time.sleep(0.1)
             else:
                 raise RuntimeError("fixture listener did not start")
+            subprocess.run(
+                ["node", str(root / "scripts/explorer_browser_smoke.mjs")],
+                env=env,
+                cwd=directory,
+                check=True,
+            )
             subprocess.run(
                 ["node", str(root / "scripts/backups_browser_smoke.mjs")],
                 env=env,

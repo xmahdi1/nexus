@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Ref } from 'vue';
-import { computed, inject, ref } from 'vue';
+import { computed, inject, onMounted, ref } from 'vue';
+import { api } from '@/lib/api';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { Bookmark, LayoutDashboard, LogOut, Moon, Server, Settings as SettingsIcon, Sun } from '@lucide/vue';
@@ -17,10 +18,21 @@ const route = useRoute();
 const collapsed = inject<Ref<boolean>>('sidebarCollapsed')!;
 
 const theme = ref<Theme>(getTheme());
+const inventoryEnabled = ref(false);
+onMounted(async () => {
+  try {
+    inventoryEnabled.value = (await api.features()).inventory;
+  } catch {
+    inventoryEnabled.value = false;
+  }
+});
 
 const navItems = computed(() => [
   { to: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard },
   { to: '/servers', label: t('nav.servers'), icon: Server },
+  ...(inventoryEnabled.value && toolEnabled('inventory') && canAny('inventory.read') && canAny('servers.read')
+    ? [{ to: '/explorer', label: 'Explorer', icon: Server }]
+    : []),
   ...(can('services.read') && toolEnabled('services')
     ? [{ to: '/services', label: 'Services', icon: Bookmark }]
     : []),
