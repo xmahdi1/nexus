@@ -11,6 +11,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/automation"
+	"github.com/xmahdi1/nexus/internal/features"
 )
 
 type AnsibleInventoryHandler struct {
@@ -32,7 +33,7 @@ func (h *AnsibleInventoryHandler) Groups(w http.ResponseWriter, r *http.Request)
 }
 func (h *AnsibleInventoryHandler) access(w http.ResponseWriter, r *http.Request) (*auth.Access, bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.Enabled {
+	if !features.Enabled(h.Service.DB, features.Ansible, h.Enabled) {
 		writeErr(w, "Automation is disabled.", "feature_disabled", 404)
 		return nil, false
 	}

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { featuresModuleURL } from './features-module.mjs';
 import { shallowRef, computed } from 'vue';
 
 let valid = false;
@@ -29,6 +30,7 @@ const preferencesStub = `data:text/javascript;base64,${Buffer.from('export funct
 const source = readFileSync(new URL('../src/lib/auth.ts', import.meta.url), 'utf8')
   .replace("'./api'", JSON.stringify(stub))
   .replace("'vue'", JSON.stringify(vueStub))
+  .replace("'./features'", JSON.stringify(featuresModuleURL))
   .replace("'./tool-preferences'", JSON.stringify(preferencesStub));
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },

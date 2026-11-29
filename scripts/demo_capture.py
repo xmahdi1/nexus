@@ -5,6 +5,7 @@ import argparse
 import base64
 from contextlib import ExitStack
 import http.client
+import json
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -12,6 +13,8 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
+import tempfile
 from threading import Thread
 import time
 from urllib.parse import urlsplit
@@ -28,11 +31,18 @@ READ_PATHS = {
     "/explorer",
     "/search",
     "/services",
+    "/automation",
+    "/settings",
+    "/backups",
     "/favicon.ico",
     "/logo.svg",
     "/icons/icon.png",
     "/api/auth/permissions",
     "/api/auth/me",
+    "/api/auth/sessions",
+    "/api/auth/mfa/status",
+    "/api/version",
+    "/api/settings/tools",
     "/api/features",
     "/api/servers",
     "/api/servers/edge",
@@ -45,7 +55,14 @@ READ_PATHS = {
     f"/api/servers/edge/inventory/resources/{'c' * 64}/documentation",
     f"/api/servers/edge/inventory/resources/{'c' * 64}/documentation/revisions",
     "/api/monitor/status",
+    "/api/monitor/config",
     "/api/services",
+    "/api/automation/ansible/groups",
+    "/api/automation/ansible/preview",
+    "/api/automation/ansible/tokens",
+    "/api/backups/nexus/policies",
+    "/api/backups/nexus/health",
+    "/api/backups/nexus/runs",
 }
 ASSET_TYPES = {
     ".css": "text/css",
@@ -57,16 +74,9 @@ ASSET_TYPES = {
 }
 SEED = r"""
 import json
+import platform
 import sqlite3
 with sqlite3.connect('/data/nexus.db') as db:
-    db.executemany(
-        "INSERT INTO servers(id,name,host,port,username,tags) VALUES(?,?,?,?,?,?)",
-        [
-            ('edge', 'Edge gateway', '192.0.2.12', 22, 'fixture', 'edge,production'),
-            ('build', 'Build host', '192.0.2.22', 22, 'fixture', 'ci,staging'),
-            ('archive', 'Archive node', '192.0.2.31', 22, 'fixture', 'storage'),
-        ],
-    )
     db.executemany(
         "INSERT INTO services(id,name,url,description,category,sort_order) VALUES(?,?,?,?,?,?)",
         [
@@ -75,12 +85,20 @@ with sqlite3.connect('/data/nexus.db') as db:
             ('backups', 'Backup reports', 'https://backup.example.test', 'Nightly backup status', 'Operations', 3),
         ],
     )
+    db.executemany(
+        "INSERT INTO server_groups(id,name,created_at) VALUES(?,?,CURRENT_TIMESTAMP)",
+        [('demo-fleet', 'All demo hosts'), ('demo-build', 'Build hosts')],
+    )
+    db.executemany(
+        "INSERT INTO server_group_members(group_id,server_id) VALUES(?,?)",
+        [('demo-fleet', 'edge'), ('demo-fleet', 'build'), ('demo-fleet', 'archive'), ('demo-build', 'build')],
+    )
     operator = db.execute("SELECT id FROM users WHERE username='demo'").fetchone()[0]
     db.execute("DELETE FROM role_grants WHERE principal_kind='user' AND principal_id=?", (operator,))
-    db.execute("INSERT INTO roles(id,name) VALUES('demo-viewer','Demo viewer')")
+    db.execute("INSERT INTO roles(id,name) VALUES('demo-viewer','Demo operator')")
     db.executemany(
         "INSERT INTO role_permissions(role_id,permission_key) VALUES('demo-viewer',?)",
-        [(key,) for key in ('servers.read', 'metrics.read', 'services.read', 'inventory.read', 'inventory.export')],
+        [(key,) for key in ('servers.read', 'servers.connect', 'secrets.use', 'secrets.create', 'secrets.reveal', 'metrics.read', 'services.read', 'inventory.read', 'inventory.export', 'inventory.edit', 'settings.manage', 'ansible.inventory.read', 'backups.read', 'backups.manage', 'backups.nexus.manage', 'jobs.read')],
     )
     db.execute(
         "INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at) "
@@ -113,7 +131,7 @@ with sqlite3.connect('/data/nexus.db') as db:
     )
     db.execute(
         "INSERT INTO inventory_hosts VALUES(?,?,?,?)",
-        ('a' * 64, 'edge-gateway', 'Debian GNU/Linux 12', '6.1.0'),
+        ('a' * 64, 'edge-demo', 'Alpine Linux 3.24', platform.release()),
     )
     db.execute(
         "INSERT INTO inventory_services VALUES(?,?,?,?,?)",
@@ -160,7 +178,7 @@ with sqlite3.connect('/data/nexus.db') as db:
 
 
 def docker(*args, **kwargs):
-    return subprocess.run(["docker", *args], check=True, text=True, **kwargs)
+    return subprocess.run(["docker", *args], check=kwargs.pop("check", True), text=True, **kwargs)
 
 
 def session_cookie(headers):
@@ -197,9 +215,30 @@ def forward_to(host, port, origin):
             ):
                 self.send_error(403)
                 return
-            read = path in READ_PATHS or re.fullmatch(r"/assets/[A-Za-z0-9_.-]+", path)
+            read = (
+                path in READ_PATHS
+                or re.fullmatch(r"/assets/[A-Za-z0-9_.-]+", path)
+                or re.fullmatch(r"/api/backups/nexus/policies/[a-f0-9]{32}/settings", path)
+            )
             login = self.command == "POST" and path == "/api/auth/login"
-            if not login and (self.command != "GET" or not read):
+            probe = self.command == "POST" and path in {
+                f"/api/servers/{name}/test" for name in ("edge", "build", "archive")
+            }
+            setting = self.command == "PUT" and path in {
+                f"/api/settings/tools/{name}"
+                for name in ("ansible", "github", "backups", "vault", "inventory")
+            }
+            note = (
+                self.command == "PUT"
+                and path == f"/api/servers/edge/inventory/resources/{'c' * 64}/documentation"
+            )
+            backup = self.command == "POST" and path in {
+                "/api/backups/nexus/discover",
+                "/api/backups/nexus/policies",
+            }
+            if not (login or probe or setting or note or backup) and (
+                self.command != "GET" or not read
+            ):
                 self.send_error(403)
                 return
             try:
@@ -251,11 +290,172 @@ def forward_to(host, port, origin):
     return Proxy
 
 
+def prepare_hosts(controller, host, password, ssh_image, cleanup):
+    headers = {
+        "Host": "demo.local",
+        "Origin": "https://demo.local",
+        "X-Forwarded-Proto": "https",
+        "Content-Type": "application/json",
+    }
+    cookie = ""
+
+    def api(path, payload=None, method="POST"):
+        nonlocal cookie
+        conn = http.client.HTTPConnection(host, 8080, timeout=10)
+        try:
+            conn.request(
+                method,
+                "/api" + path,
+                json.dumps(payload) if payload is not None else None,
+                {**headers, **({"Cookie": cookie} if cookie else {})},
+            )
+            response = conn.getresponse()
+            body = response.read()
+            if response.status not in (200, 201):
+                raise RuntimeError("Demo setup request failed.")
+            if path == "/auth/login":
+                normalized = session_cookie(response.headers)
+                if not normalized:
+                    raise RuntimeError("Demo login did not issue a session.")
+                cookie = normalized.split(";", 1)[0]
+            return json.loads(body)
+        finally:
+            conn.close()
+
+    api("/auth/login", {"username": "demo", "password": password})
+    for alias, label, tags in [
+        ("edge", "Edge gateway", "edge,production"),
+        ("build", "Build host", "ci,staging"),
+        ("archive", "Archive node", "storage"),
+    ]:
+        node = controller + "-" + alias
+        docker(
+            "run",
+            "-d",
+            "--name",
+            node,
+            "--hostname",
+            alias + "-demo",
+            "--network",
+            controller,
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "SETUID",
+            "--cap-add",
+            "SETGID",
+            "--cap-add",
+            "SYS_CHROOT",
+            "--security-opt",
+            "no-new-privileges",
+            "--pids-limit",
+            "80",
+            "--cpus",
+            "0.5",
+            "--memory",
+            "128m",
+            "--tmpfs",
+            "/run:rw,noexec,nosuid,size=8m,mode=0755",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,size=8m",
+            "--tmpfs",
+            "/srv/notes:rw,noexec,nosuid,size=8m,uid=1000,gid=1000",
+            "--env",
+            "NEXUS_LAB_NONCE=" + secrets.token_hex(12),
+            ssh_image,
+            stdout=subprocess.DEVNULL,
+        )
+        cleanup.callback(docker, "rm", "-f", node, stdout=subprocess.DEVNULL)
+        for _ in range(30):
+            if (
+                docker(
+                    "exec",
+                    node,
+                    "test",
+                    "-f",
+                    "/run/nexus-demo/ready",
+                    check=False,
+                    capture_output=True,
+                ).returncode
+                == 0
+            ):
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Owned SSH fixture did not start.")
+        address = docker(
+            "inspect",
+            "--format",
+            "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+            node,
+            capture_output=True,
+        ).stdout.strip()
+        keys = api("/keys/generate", {})
+        docker(
+            "exec",
+            "-i",
+            node,
+            "sh",
+            "-c",
+            "cat > /run/nexus-demo/authorized_keys",
+            input=keys["publicKey"] + "\n",
+        )
+        server = api(
+            "/servers",
+            {
+                "name": label,
+                "host": address,
+                "port": 2222,
+                "username": "fixture",
+                "tags": tags,
+                **keys,
+            },
+        )
+        keys.clear()
+        docker(
+            "exec",
+            "-i",
+            controller,
+            "python3",
+            "-",
+            input="import sqlite3\nwith sqlite3.connect('/data/nexus.db') as db: db.execute('UPDATE servers SET id=? WHERE id=?',"
+            + repr((alias, server["id"]))
+            + ")\n",
+        )
+        for _ in range(30):
+            if api("/servers/" + alias + "/test", {}).get("ok"):
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Owned demo SSH fixture did not become healthy.")
+
+    for _ in range(200):
+        statuses = api("/monitor/status", method="GET")
+        healthy = {entry["serverId"] for entry in statuses if entry.get("online")}
+        if {"edge", "build", "archive"}.issubset(healthy):
+            break
+        time.sleep(0.2)
+    else:
+        raise RuntimeError("Owned demo servers did not become online in the monitor.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", help="already built local Nexus image")
     parser.add_argument("output", type=Path, help="directory for PNG and GIF output")
+    parser.add_argument(
+        "--ssh-image", help="local scripts/demo_lab fixture image (built automatically if omitted)"
+    )
     args = parser.parse_args()
+    endpoint = os.environ.get("DOCKER_HOST")
+    if not endpoint:
+        context = docker("context", "show", capture_output=True).stdout.strip()
+        endpoint = json.loads(docker("context", "inspect", context, capture_output=True).stdout)[0][
+            "Endpoints"
+        ]["docker"]["Host"]
+    if not endpoint.startswith("unix://"):
+        raise RuntimeError("Demo fixtures require a local Unix Docker engine.")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     image = docker(
@@ -274,6 +474,16 @@ def main():
     env = {**os.environ, **config}
     config_args = [argument for key in config for argument in ("--env", key)]
     with ExitStack() as cleanup:
+        if not args.ssh_image:
+            args.ssh_image = name + "-ssh"
+            with tempfile.TemporaryDirectory(prefix="nexus-demo-source-") as directory:
+                source = Path(directory) / "source"
+                subprocess.run(
+                    [sys.executable, str(ROOT / "scripts/ci/export_source.py"), str(source)],
+                    check=True,
+                )
+                docker("build", "-t", args.ssh_image, str(source / "scripts/demo_lab"))
+            cleanup.callback(docker, "image", "rm", args.ssh_image, stdout=subprocess.DEVNULL)
         docker("network", "create", "--internal", name, stdout=subprocess.DEVNULL)
         cleanup.callback(docker, "network", "rm", name, stdout=subprocess.DEVNULL)
         docker(
@@ -313,7 +523,6 @@ def main():
         )
         for command in commands:
             docker("exec", name, "./nexus", *command, stdout=subprocess.DEVNULL)
-        docker("exec", "-i", name, "python3", "-", input=SEED)
         docker("exec", "-d", name, "./nexus")
         host = docker(
             "inspect",
@@ -335,6 +544,8 @@ def main():
             time.sleep(0.2)
         else:
             raise RuntimeError("Nexus demo did not become ready")
+        prepare_hosts(name, host, password, args.ssh_image, cleanup)
+        docker("exec", "-i", name, "python3", "-", input=SEED)
         proxy = cleanup.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler))
         origin = f"127.0.0.1:{proxy.server_port}"
         proxy.RequestHandlerClass = forward_to(host, 8080, origin)

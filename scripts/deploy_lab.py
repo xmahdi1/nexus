@@ -4,6 +4,7 @@ Requires an already-built current local image. No user configuration is read.
 """
 
 import argparse
+import json
 import os
 from pathlib import Path
 import pty
@@ -89,16 +90,11 @@ def guided(image, installation, env, dialogue):
         os.close(primary)
 
 
-def common(mode, backups=False):
+def common(mode):
     return [
         (b"(new/migrate)", mode),
         (b"Local host port", str(free_port()).encode()),
         (b"HTTPS proxy", b"y"),
-        (b"Ansible and GitHub tools", b"n"),
-        (b"guided backups", b"y" if backups else b"n"),
-        (b"Vault tools", b"n"),
-        (b"server inventory", b"n"),
-        (b"tracked jobs", b"" if backups else b"n"),
     ]
 
 
@@ -118,7 +114,7 @@ def main():
                 image,
                 original,
                 env,
-                common(b"new", backups=True)
+                common(b"new")
                 + [
                     (b"start it?", b"y"),
                     (b"Enter password", b"Disposable fixture password"),
@@ -128,12 +124,13 @@ def main():
             with sqlite3.connect(original / "data" / "nexus.db") as db:
                 db.execute("CREATE TABLE deployment_fixture(value text)")
                 db.execute("INSERT INTO deployment_fixture VALUES('preserved fixture')")
+                db.execute(
+                    "UPDATE tool_settings SET revision=2,overrides=? WHERE id=1",
+                    ('{"backups":true,"jobSupervision":true,"operationSupervision":true}',),
+                )
             config = (original / ".env").read_bytes()
-            if (
-                b"NEXUS_ENABLE_BACKUPS=true" not in config
-                or b"NEXUS_ENABLE_OPERATION_SUPERVISION=true" not in config
-            ):
-                raise RuntimeError("Guided backup choice did not enable its prerequisites.")
+            if b"NEXUS_ENABLE_" in config:
+                raise RuntimeError("The installer still configured optional tools.")
             container = subprocess.check_output(
                 ["docker", "compose", "-f", str(original / "compose.yaml"), "ps", "-q", "nexus"],
                 env=env,
@@ -167,6 +164,11 @@ def main():
                         != "preserved fixture"
                     ):
                         raise RuntimeError("Migration lost fixture data.")
+                    revision, settings = db.execute(
+                        "SELECT revision,overrides FROM tool_settings WHERE id=1"
+                    ).fetchone()
+                    if revision != 2 or not json.loads(settings).get("backups"):
+                        raise RuntimeError("Migration lost saved tool settings.")
             running = subprocess.check_output(
                 ["docker", "inspect", "--format", "{{.State.Running}}", container.decode()], env=env
             ).strip()

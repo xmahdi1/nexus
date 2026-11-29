@@ -13,6 +13,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/jobsupervisor"
 	"github.com/xmahdi1/nexus/internal/models"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
@@ -74,7 +75,7 @@ func hostScope(server string) string {
 	return server
 }
 func (r *Runtime) Allowed(run models.SupervisedRun) bool {
-	if !r.Enabled || run.Kind != "scheduled" || !strings.HasPrefix(run.Action, "backup:") || run.CancelRequestedAt != nil {
+	if !r.enabledNow() || run.Kind != "scheduled" || !strings.HasPrefix(run.Action, "backup:") || run.CancelRequestedAt != nil {
 		return false
 	}
 	var row Policy
@@ -153,7 +154,7 @@ func (r *Runtime) Start(a *auth.Access, server, policyID, id, action, snapshot s
 }
 func (r *Runtime) reserve(a *auth.Access, server, policyID, id, action, snapshot string, scheduled bool, retention ...RetentionRequest) (models.SupervisedRun, error) {
 	var run models.SupervisedRun
-	if !r.Enabled || (server != "" && !r.Supervised) {
+	if !r.enabledNow() || (server != "" && !r.supervisedNow()) {
 		return run, ErrDisabled
 	}
 
@@ -442,4 +443,8 @@ func (r *Runtime) Observe(ctx context.Context, a *auth.Access, server, id, actio
 		err = r.require(a, server, true, required...)
 	}
 	return observed, result, err
+}
+
+func (r *Runtime) supervisedNow() bool {
+	return features.Enabled(r.DB, features.Operations, r.Supervised)
 }

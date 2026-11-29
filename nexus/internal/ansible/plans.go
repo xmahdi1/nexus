@@ -84,7 +84,7 @@ func (s *Service) vaultBindings(a *auth.Access, values map[string]any, options O
 	}
 	bindings := map[string]string{}
 	for _, ref := range refs {
-		if !s.VaultEnabled {
+		if !s.vaultEnabledNow() {
 			return nil, ErrDisabled
 		}
 		if err := s.require(a, ref.ServerID, true, "servers.connect", "secrets.use", "integrations.manage"); err != nil {
@@ -366,7 +366,7 @@ func (s *Service) CancelPlan(a *auth.Access, server, id string) error {
 // this again, lock all frozen hosts, and bind a durable no-replay run identity.
 func (s *Service) AuthorizedPlan(id string) (Plan, error) {
 	var row Plan
-	if !s.Enabled || s.Sessions == nil {
+	if !s.enabledNow() || s.Sessions == nil {
 		return row, ErrDenied
 	}
 	if err := s.DB.First(&row, "id=? AND state='approved' AND expires_at>?", id, time.Now().UTC()).Error; err != nil {

@@ -9,8 +9,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// Run starts only when the inventory feature is enabled by the caller. Each
-// sweep has bounded admission/concurrency; missed intervals are never replayed.
+// Run checks current tool availability before each sweep and claim. Each sweep
+// has bounded admission/concurrency; missed intervals are never replayed.
 func (s *Service) Run(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
@@ -27,6 +27,9 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 func (s *Service) runDue(ctx context.Context) {
+	if !s.enabledNow(s.DB.WithContext(ctx)) {
+		return
+	}
 	var policies []Policy
 	now := time.Now().UTC()
 	if s.DB.Where("enabled=? AND next_run_at<=? AND (claim_id='' OR lease_until<?)", true, now, now).
@@ -54,6 +57,9 @@ func (s *Service) runPolicy(ctx context.Context, candidate Policy) {
 	var p Policy
 	claimed := false
 	err = s.DB.Transaction(func(tx *gorm.DB) error {
+		if !s.enabledNow(tx) {
+			return authorization.ErrDenied
+		}
 		now := time.Now().UTC()
 		if err := tx.Take(&p, "server_id=? AND enabled=? AND next_run_at<=? AND (claim_id='' OR lease_until<?)", candidate.ServerID, true, now, now).Error; err != nil {
 			return err

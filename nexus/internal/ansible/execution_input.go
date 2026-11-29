@@ -68,6 +68,9 @@ func freshTarget(ctx context.Context, server models.Server, key []byte) (private
 }
 
 func (runtime *Runtime) vaultValue(ctx context.Context, reference VaultReference, token, binding string) (string, error) {
+	if !runtime.vaultEnabledNow() {
+		return "", ErrDisabled
+	}
 	if token == "" || runtime.Pool == nil {
 		return "", errors.New("supply a short-lived token for every referenced Vault server")
 	}

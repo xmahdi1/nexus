@@ -14,6 +14,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/config"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/inventory"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
 	"gorm.io/gorm"
@@ -26,7 +27,7 @@ type InventoryHandler struct {
 
 func (h *InventoryHandler) Explorer(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.enabled {
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
 		return
 	}
@@ -64,7 +65,7 @@ func (h *InventoryHandler) Explorer(w http.ResponseWriter, r *http.Request) {
 
 func (h *InventoryHandler) Search(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.enabled {
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
 		return
 	}
@@ -104,7 +105,7 @@ func (h *InventoryHandler) Relationships(w http.ResponseWriter, r *http.Request)
 func (h *InventoryHandler) History(w http.ResponseWriter, r *http.Request)       { h.page(w, r, true) }
 func (h *InventoryHandler) page(w http.ResponseWriter, r *http.Request, history bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.enabled {
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
 		return
 	}
@@ -150,13 +151,14 @@ func NewInventoryHandler(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool) *
 		enabled: cfg.InventoryEnabled,
 		service: &inventory.Service{
 			DB: db, Sessions: auth.NewService(db, cfg),
-			Adapter: &inventory.SSHAdapter{DB: db, Key: cfg.EncryptionKey, Pool: pool},
+			EnabledDefault: &cfg.InventoryEnabled,
+			Adapter:        &inventory.SSHAdapter{DB: db, Key: cfg.EncryptionKey, Pool: pool},
 		},
 	}
 }
 func (h *InventoryHandler) Policy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.enabled {
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
 		return
 	}
@@ -197,7 +199,7 @@ func (h *InventoryHandler) Policy(w http.ResponseWriter, r *http.Request) {
 }
 func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.enabled {
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
 		return
 	}
@@ -248,7 +250,7 @@ func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request)
 }
 func (h *InventoryHandler) DocumentRevisions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.enabled {
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
 		return
 	}
@@ -287,7 +289,7 @@ func (h *InventoryHandler) DocumentRevisions(w http.ResponseWriter, r *http.Requ
 
 func (h *InventoryHandler) Read(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.enabled {
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
 		return
 	}
@@ -321,7 +323,7 @@ func (h *InventoryHandler) Read(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, snapshot, 200)
 }
 func (h *InventoryHandler) Discover(w http.ResponseWriter, r *http.Request) {
-	if !h.enabled {
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
 		return
 	}

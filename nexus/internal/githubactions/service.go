@@ -11,6 +11,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/models"
 	"gorm.io/gorm"
 )
@@ -77,7 +78,7 @@ type Service struct {
 }
 
 func (s *Service) require(a *auth.Access, server string, high bool, permissions ...string) error {
-	if !s.Enabled {
+	if !s.enabledNow() {
 		return ErrDisabled
 	}
 	if a == nil || !a.AuthorizedNow() || !authorization.New(s.DB).All(a.User.ID, server, append(permissions, "servers.read")...) {
@@ -373,3 +374,5 @@ func (s *Service) Jobs(ctx context.Context, a *auth.Access, server, id string, r
 	}
 	return result, err
 }
+
+func (s *Service) enabledNow() bool { return features.Enabled(s.DB, features.GitHub, s.Enabled) }

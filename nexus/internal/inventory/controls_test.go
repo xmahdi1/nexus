@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xmahdi1/nexus/internal/authorization"
+	"github.com/xmahdi1/nexus/internal/features"
 	"gorm.io/gorm"
 )
 
@@ -18,6 +19,36 @@ func duePolicy(t *testing.T, s *Service) Policy {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestToolAvailabilityFencesInventoryWithoutChangingSchedules(t *testing.T) {
+	s := fixture(t)
+	legacyDisabled := false
+	s.EnabledDefault = &legacyDisabled
+	p := duePolicy(t, s)
+	var calls atomic.Int32
+	s.Adapter = adapterFunc(func(context.Context, string) (Observation, error) { calls.Add(1); return observation(), nil })
+	if err := s.DB.Transaction(func(tx *gorm.DB) error { return features.Update(tx, 1, features.Inventory, false, "fixture") }); err != nil {
+		t.Fatal(err)
+	}
+	s.runDue(context.Background())
+	if calls.Load() != 0 {
+		t.Fatal("disabled inventory dispatched collection")
+	}
+	if _, err := s.Discover(context.Background(), authorization.LegacyPrincipal, "dev"); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatal("direct collection bypassed availability", err)
+	}
+	var saved Policy
+	if err := s.DB.First(&saved, "server_id=?", p.ServerID).Error; err != nil || !saved.Enabled || saved.ClaimID != "" || !saved.NextRunAt.Equal(p.NextRunAt) {
+		t.Fatal("disabling a module changed its schedule", saved, err)
+	}
+	if err := s.DB.Transaction(func(tx *gorm.DB) error { return features.Update(tx, 2, features.Inventory, true, "fixture") }); err != nil {
+		t.Fatal(err)
+	}
+	s.runDue(context.Background())
+	if calls.Load() != 1 {
+		t.Fatal("live activation did not resume the opted-in schedule", calls.Load())
+	}
 }
 
 func TestScheduleOptInConcurrentClaimsAndSourceProvenance(t *testing.T) {

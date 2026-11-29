@@ -69,11 +69,13 @@ class DeploymentTests(unittest.TestCase):
             config = root / "old.env"
             config.write_text(
                 "NEXUS_PASSWORD_HASH='fixture-hash'\nNEXUS_ENCRYPTION_KEY=fixture-key\n"
+                "NEXUS_ENABLE_AUTOMATION=true\nNEXUS_ENABLE_INVENTORY=false\n"
             )
             binary = root / "old-nexus"
             binary.write_bytes(b"fixture executable")
             destination = root / "new"
             commands = []
+            choices = []
 
             def run(args, **kwargs):
                 commands.append(args)
@@ -101,6 +103,11 @@ class DeploymentTests(unittest.TestCase):
                 return default
 
             opener = MagicMock()
+
+            def choose(label, default=False):
+                choices.append(label)
+                return default
+
             opener.open.return_value.__enter__.return_value.status = 200
             with (
                 patch.object(
@@ -110,7 +117,7 @@ class DeploymentTests(unittest.TestCase):
                 ),
                 patch.object(deploy.sys.stdin, "isatty", return_value=True),
                 patch.object(deploy, "ask", side_effect=ask),
-                patch.object(deploy, "yes", side_effect=lambda _label, default=False: default),
+                patch.object(deploy, "yes", side_effect=choose),
                 patch.object(deploy.subprocess, "run", side_effect=run),
                 patch.object(deploy.urllib.request, "build_opener", return_value=opener),
                 patch.dict(os.environ, {"DOCKER_HOST": "unix:///fixture"}),
@@ -126,6 +133,9 @@ class DeploymentTests(unittest.TestCase):
                     os.umask(old_umask)
             self.assertEqual(config.read_text(), (destination / "recovery" / ".env").read_text())
             self.assertIn("NEXUS_ENCRYPTION_KEY=fixture-key", (destination / ".env").read_text())
+            for original in ("NEXUS_ENABLE_AUTOMATION=true", "NEXUS_ENABLE_INVENTORY=false"):
+                self.assertEqual((destination / ".env").read_text().count(original), 1)
+            self.assertFalse(any("Enable " in question for question in choices))
             self.assertNotIn("setup", [part for command in commands for part in command])
             self.assertEqual(any("up" in command for command in commands), not fails)
             for path in [

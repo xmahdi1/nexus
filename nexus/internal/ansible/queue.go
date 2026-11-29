@@ -41,7 +41,7 @@ func (r *Runtime) Queue(a *auth.Access, server string) ([]QueueEntry, error) {
 }
 func (r *Runtime) Enqueue(a *auth.Access, server, planID, id, after string, notBefore time.Time) (QueueEntry, error) {
 	var row QueueEntry
-	if !r.Enabled || !r.Supervised {
+	if !r.enabledNow() || !r.supervisedNow() {
 		return row, ErrDisabled
 	}
 	if !ValidExecutionID(id) || !idPattern.MatchString(planID) || (after != "" && !ValidExecutionID(after)) {
@@ -186,7 +186,7 @@ func (r *Runtime) blockQueued(row QueueEntry, state, detail string) {
 	})
 }
 func (r *Runtime) DrainQueue(ctx context.Context) {
-	if !r.Enabled || !r.Supervised || r.Sessions == nil {
+	if !r.enabledNow() || !r.supervisedNow() || r.Sessions == nil {
 		return
 	}
 	var rows []QueueEntry

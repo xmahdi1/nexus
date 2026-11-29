@@ -11,6 +11,7 @@ import (
 
 	"github.com/xmahdi1/nexus/internal/authorization"
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/models"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
 	"golang.org/x/crypto/ssh"
@@ -105,7 +106,7 @@ func (s *Scheduler) runTask(candidate models.ScheduledTask) {
 		if unresolved > 0 {
 			return nil
 		}
-		if task.Supervised && !s.supervisedEnabled {
+		if task.Supervised && !s.supervisedNow() {
 			if err := tx.Model(&task).Updates(map[string]any{"last_status": "denied", "last_output": "Job supervision is disabled.", "enabled": false}).Error; err != nil {
 				return err
 			}
@@ -277,4 +278,8 @@ func (s *Scheduler) execSSH(ctx context.Context, task models.ScheduledTask) (str
 	output.mu.Lock()
 	defer output.mu.Unlock()
 	return string(output.data), err
+}
+
+func (s *Scheduler) supervisedNow() bool {
+	return features.Enabled(s.db, features.Jobs, s.supervisedEnabled)
 }

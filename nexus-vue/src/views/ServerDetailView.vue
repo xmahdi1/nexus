@@ -41,6 +41,7 @@ import {
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
+import { featureFlags } from '@/lib/features';
 import { api } from '@/lib/api';
 import type { Container, ServerOperation } from '@/lib/api';
 import { useServersStore } from '@/stores/servers';
@@ -116,16 +117,18 @@ const tabPermissions: Record<string, string[]> = {
   tasks: ['jobs.read', 'logs.read'],
   firewall: ['firewall.read', 'network.read'],
 };
-const automationEnabled = ref(false);
-const inventoryEnabled = ref(false);
-const vaultEnabled = ref(false);
-const backupsEnabled = ref(false);
-const operationsEnabled = ref(false);
+const automationEnabled = computed(() => featureFlags.value.ansible);
+const inventoryEnabled = computed(() => featureFlags.value.inventory);
+const vaultEnabled = computed(() => featureFlags.value.vault);
+const backupsEnabled = computed(() => featureFlags.value.backups);
+const operationsEnabled = computed(() => featureFlags.value.operationSupervision);
 const operationSelection = ref('');
 const visibleTabs = computed(() =>
   tabs.filter(
     (tab) =>
       toolEnabled((tab.key === 'compose' ? 'yaml' : tab.key) as ToolId) &&
+      (tab.key !== 'ansible' || automationEnabled.value) &&
+      (tab.key !== 'operations' || operationsEnabled.value) &&
       (tab.key !== 'backups' || backupsEnabled.value) &&
       (tab.key !== 'inventory' || inventoryEnabled.value) &&
       (tab.key !== 'vault' || vaultEnabled.value) &&
@@ -568,12 +571,7 @@ async function toggleMonitor(c: Container) {
 
 onMounted(async () => {
   try {
-    const features = await api.features();
-    backupsEnabled.value = features.backups === true;
-    automationEnabled.value = features.automation === true;
-    inventoryEnabled.value = features.inventory;
-    vaultEnabled.value = features.vault;
-    operationsEnabled.value = features.operationSupervision === true;
+    await api.features();
   } catch {
     /* Retain the empty state when optional data is unavailable. */
   }

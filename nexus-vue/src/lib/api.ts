@@ -1,3 +1,18 @@
+import {
+  applyToolSettings,
+  beginFeatureRead,
+  failFeatureRead,
+  featureSession,
+  finishFeatureRead,
+  type FeatureInput,
+} from './features';
+
+export type ManagedTool = 'ansible' | 'github' | 'backups' | 'vault' | 'inventory';
+export interface ToolSettingsState {
+  revision: number;
+  tools: Record<ManagedTool | 'jobSupervision' | 'operationSupervision', boolean>;
+}
+
 export interface GitHubOrganization {
   id: string;
   serverId: string;
@@ -1609,15 +1624,38 @@ export const api = {
       'GET',
       '/version',
     ),
-  features: () =>
-    request<{
-      backups: boolean;
-      automation: boolean;
-      inventory: boolean;
-      jobSupervision: boolean;
-      operationSupervision: boolean;
-      vault: boolean;
-    }>('GET', '/features'),
+  features: async () => {
+    const ticket = beginFeatureRead();
+    try {
+      return finishFeatureRead(ticket, await request<FeatureInput>('GET', '/features'));
+    } catch (error) {
+      failFeatureRead(ticket);
+      throw error;
+    }
+  },
+  toolSettings: {
+    read: async () => {
+      const session = featureSession(),
+        ticket = beginFeatureRead();
+      try {
+        const state = await request<ToolSettingsState>('GET', '/settings/tools');
+        applyToolSettings(state.revision, state.tools, session, ticket);
+        return state;
+      } catch (error) {
+        failFeatureRead(ticket);
+        throw error;
+      }
+    },
+    update: async (tool: ManagedTool, revision: number, enabled: boolean) => {
+      const session = featureSession();
+      const state = await request<ToolSettingsState>('PUT', `/settings/tools/${encodeURIComponent(tool)}`, {
+        revision,
+        enabled,
+      });
+      applyToolSettings(state.revision, state.tools, session);
+      return state;
+    },
+  },
   inventory: {
     search: (options: { q: string; serverId?: string; cursor?: string }) =>
       request<InventorySearchPage>('GET', `/inventory/search?${new URLSearchParams(options).toString()}`),
