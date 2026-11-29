@@ -7,6 +7,7 @@ import {
   type InventoryDocumentRevisionInfo,
 } from '@/lib/api';
 import { textDiff } from '@/lib/text-diff';
+import { manualDocumentText } from '@/lib/inventory-document';
 import Button from './ui/Button.vue';
 
 const props = defineProps<{ serverId: string; resourceId?: string; current: InventoryDocumentNotes }>();
@@ -23,7 +24,7 @@ onBeforeUnmount(() => {
 
 const diff = computed(() => {
   if (!selected.value) return '';
-  return textDiff(selected.value.notes, props.current.notes, {
+  return textDiff(manualDocumentText(selected.value), manualDocumentText(props.current), {
     before: `Revision ${selected.value.revision}`,
     after: `Saved revision ${props.current.revision}`,
   });
@@ -91,7 +92,7 @@ function open(event: Event) {
         >Load older revisions</Button
       >
       <template v-if="selected">
-        <p v-if="!diff">These revisions have identical notes.</p>
+        <p v-if="!diff">These revisions have identical manual sections.</p>
         <pre
           v-else
           aria-label="Note changes"
@@ -101,7 +102,7 @@ function open(event: Event) {
           <summary class="cursor-pointer">Read revision {{ selected.revision }}</summary>
           <pre
             class="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-xs"
-            >{{ selected.notes }}</pre>
+            >{{ manualDocumentText(selected) }}</pre>
         </details>
       </template>
     </div>

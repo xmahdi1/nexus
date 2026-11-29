@@ -32,7 +32,7 @@ func observeAsset(tx *gorm.DB, server, id string) (Resource, error) {
 
 func assetNotes(tx *gorm.DB, id string) (DocumentNotes, error) {
 	var notes DocumentNotes
-	err := tx.Table(assetDocumentHistory.table).Select("notes", "revision").
+	err := tx.Table(assetDocumentHistory.table).Select("notes", "revision", "updated_at", "summary", "purpose", "owner", "environment", "tags").
 		Order("revision DESC").Take(&notes, "resource_id=?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = nil
@@ -90,7 +90,7 @@ func (s *Service) AssetDocument(ctx context.Context, actor, server, id string) (
 	return report, nil
 }
 
-func (s *Service) SaveAssetNotes(ctx context.Context, access *auth.Access, server, id, body string, revision int) (DocumentNotes, error) {
+func (s *Service) SaveAssetNotes(ctx context.Context, access *auth.Access, server, id, body string, revision int, metadata ...*DocumentMetadata) (DocumentNotes, error) {
 	var notes DocumentNotes
 	if !validDocumentNotes(body, revision) {
 		return notes, ErrDocumentInput
@@ -120,10 +120,14 @@ func (s *Service) SaveAssetNotes(ctx context.Context, access *auth.Access, serve
 			return ErrDocumentConflict
 		}
 		notes = current
-		if body == current.Notes {
+		details, valid := editedMetadata(current.Metadata, metadata)
+		if !valid {
+			return ErrDocumentInput
+		}
+		if body == current.Notes && details == current.Metadata {
 			return nil
 		}
-		notes = DocumentNotes{Notes: body, Revision: revision + 1, UpdatedAt: time.Now().UTC()}
+		notes = DocumentNotes{Metadata: details, Notes: body, Revision: revision + 1, UpdatedAt: time.Now().UTC()}
 		if err := recordDocumentRevision(tx, assetDocumentHistory, id, notes); err != nil {
 			return err
 		}
@@ -142,6 +146,7 @@ func renderAssetDocument(report AssetDocument, item Item) string {
 	if report.ServerTags != "" {
 		fmt.Fprintf(&doc, "Host tags: %s\n\n", markdownText(report.ServerTags))
 	}
+	writeDocumentMetadata(&doc, report.Notes.Metadata)
 	doc.WriteString("## Observed inventory\n\n")
 	writeDocumentEvidence(&doc, report.Document)
 	writeDocumentItem(&doc, item)

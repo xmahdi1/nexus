@@ -65,6 +65,8 @@ try {
     const response = await auth.request.fetch(url + path, { method });
     assert.equal(response.status(), 403, path);
   }
+  await click(login, login.getByRole('link', { name: 'Settings', exact: true }));
+  await login.getByRole('checkbox', { name: 'Show Metrics', exact: true }).uncheck();
   const storageState = await auth.storageState();
   await auth.close();
 
@@ -102,7 +104,12 @@ try {
   const page = await context.newPage();
   const recordingStarted = Date.now();
   const errors = [];
+  const metricsSockets = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  page.on('websocket', (socket) => {
+    const path = new URL(socket.url()).pathname;
+    if (path.startsWith('/ws/metrics/')) metricsSockets.push(path);
+  });
   await page.goto(url + '/dashboard');
   await page.getByText('Edge gateway', { exact: true }).first().waitFor();
   await page
@@ -135,6 +142,8 @@ try {
   await click(page, page.getByRole('button', { name: 'Inventory', exact: true }));
   await page.getByRole('heading', { name: 'Observed inventory', exact: true }).waitFor();
   await page.getByText('notes-web', { exact: true }).first().waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Metrics', exact: true }).count(), 0);
+  assert.deepEqual(metricsSockets, []);
   await hold(3400);
 
   await click(page, page.getByRole('link', { name: 'Explorer', exact: true }));
@@ -163,6 +172,11 @@ try {
   await reportText.scrollIntoViewIfNeeded();
   await hold(3300);
   await click(page, report.getByText('View report text', { exact: true }));
+  await report.getByLabel('Summary', { exact: true }).fill('Public notes application');
+  await report.getByLabel('Owner', { exact: true }).fill('Platform team');
+  await report.getByLabel('Environment', { exact: true }).fill('Production');
+  await report.getByRole('group', { name: 'Manual report details', exact: true }).scrollIntoViewIfNeeded();
+  await hold(2400);
   const notes = report.getByLabel('Manual notes', { exact: true });
   await click(page, notes);
   await notes.fill(
@@ -180,6 +194,7 @@ try {
   const changes = report.getByLabel('Note changes', { exact: true });
   await changes.scrollIntoViewIfNeeded();
   assert.match(await changes.textContent(), /Check \/health and confirm queued jobs resume/);
+  assert.match(await changes.textContent(), /\+Owner: Platform team/);
   assert.deepEqual(errors, []);
   await hold(3600);
 
@@ -254,6 +269,7 @@ try {
   assert.equal(policies[0].enabled, false, 'Demo enabled a background backup');
   assert.deepEqual(await (await context.request.get(url + '/api/backups/nexus/runs')).json(), []);
   assert.deepEqual(errors, []);
+  assert.deepEqual(metricsSockets, []);
   await hold(4200);
 
   const video = page.video();

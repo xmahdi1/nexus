@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline schema-8 → schema-39 image upgrade and matching-old-image rollback.
+"""Offline schema-8 → schema-40 image upgrade and matching-old-image rollback.
 Requires local Docker, bcrypt, cryptography, and an already-local schema-8 image.
 Never starts application workers, publishes ports, or reads a deployment .env.
 """
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             .decode()
             == notification_token
         )
-        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 39
+        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 40
         assert database.execute(
             "SELECT revision,overrides FROM tool_settings WHERE id=1"
         ).fetchone() == (1, "{}")
@@ -627,6 +627,15 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             "(?,1,'Prior service notes',CURRENT_TIMESTAMP),(?,2,'Current service notes',CURRENT_TIMESTAMP)",
             (service_id, service_id),
         )
+        for table in (
+            "inventory_documents",
+            "inventory_document_history",
+            "inventory_asset_documents",
+        ):
+            database.execute(
+                f"UPDATE {table} SET summary='Fixture report',purpose='Verify recovery',"
+                "owner='Fixture operators',environment='lab',tags='fixture, private'"
+            )
         database.execute(
             "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state)VALUES(?,'fixture',?,?,'manages','systemd',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh')",
             (link_id, host_id, service_id),

@@ -723,3 +723,65 @@ func TestVersionSevenInventoryUpgradePreservesAuditAndRollback(t *testing.T) {
 		t.Fatal("v7 rollback unreadable", err)
 	}
 }
+
+func TestDocumentMetadataUpgradePreservesCurrentAndArchivedNotes(t *testing.T) {
+	database := openFixture(t, filepath.Join(t.TempDir(), "schema39.db"))
+	if err := migrate(database, schemaMigrations[:39], func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`INSERT INTO inventory_documents(server_id,notes,revision,updated_at)VALUES('fixture','Current notes',3,CURRENT_TIMESTAMP)`,
+		`INSERT INTO inventory_document_history(server_id,notes,revision,updated_at)VALUES('fixture','Previous notes',2,CURRENT_TIMESTAMP),('fixture','Current notes',3,CURRENT_TIMESTAMP)`,
+		`INSERT INTO inventory_asset_documents(resource_id,notes,revision,updated_at)VALUES('asset','Asset notes',1,CURRENT_TIMESTAMP)`,
+	} {
+		if err := database.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	type savedNote struct {
+		Notes     string
+		Revision  int
+		UpdatedAt time.Time
+	}
+	before := map[string][]savedNote{}
+	for _, table := range []string{"inventory_documents", "inventory_document_history", "inventory_asset_documents"} {
+		var rows []savedNote
+		if err := database.Table(table).Order("revision").Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		before[table] = rows
+	}
+	if err := migrate(database, schemaMigrations, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"inventory_documents", "inventory_document_history", "inventory_asset_documents"} {
+		var preserved []savedNote
+		if err := database.Table(table).Order("revision").Find(&preserved).Error; err != nil || !reflect.DeepEqual(preserved, before[table]) {
+			t.Fatal("migration changed notes, revisions or timestamps", table, err)
+		}
+		var rows []struct {
+			Notes, Summary, Purpose, Owner, Environment, Tags string
+			Revision                                          int
+		}
+		if err := database.Table(table).Order("revision").Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 {
+			t.Fatal("migration discarded notes", table)
+		}
+		for _, row := range rows {
+			if row.Notes == "" || row.Revision < 1 || row.Summary != "" || row.Purpose != "" || row.Owner != "" || row.Environment != "" || row.Tags != "" {
+				t.Fatal("migration changed notes or invented manual labels", table, row)
+			}
+		}
+	}
+	var notes string
+	var revision int
+	if err := database.Raw("SELECT notes,revision FROM inventory_documents WHERE server_id='fixture'").Row().Scan(&notes, &revision); err != nil || notes != "Current notes" || revision != 3 {
+		t.Fatal("migration lost current host revision", notes, revision, err)
+	}
+	var count int64
+	if err := database.Table("inventory_document_history").Count(&count).Error; err != nil || count != 2 {
+		t.Fatal("migration changed history", count, err)
+	}
+}

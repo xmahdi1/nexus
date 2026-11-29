@@ -16,8 +16,6 @@ Nexus is a self-hosted dashboard for Linux infrastructure. Connect your servers 
 
 </details>
 
-The screenshots and recording use fictional infrastructure in an isolated local fixture.
-
 ## Get started
 
 On a Linux host with Git, Python 3, Docker Engine, and Compose v2:

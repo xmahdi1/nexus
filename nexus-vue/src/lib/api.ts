@@ -555,9 +555,17 @@ export interface InventorySourceResult {
   status: string;
   collectedAt: string;
 }
+export interface InventoryDocumentMetadata {
+  summary: string;
+  purpose: string;
+  owner: string;
+  environment: string;
+  tags: string;
+}
 export interface InventoryDocumentNotes {
   notes: string;
   revision: number;
+  metadata?: InventoryDocumentMetadata;
 }
 export interface InventoryDocumentRevisionInfo {
   revision: number;
@@ -565,6 +573,7 @@ export interface InventoryDocumentRevisionInfo {
 }
 export interface InventoryDocumentRevision extends InventoryDocumentRevisionInfo {
   notes: string;
+  metadata?: InventoryDocumentMetadata;
 }
 export interface InventoryDocumentHistory {
   items: InventoryDocumentRevisionInfo[];

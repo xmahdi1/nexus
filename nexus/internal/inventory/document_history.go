@@ -28,7 +28,8 @@ type DocumentRevisionInfo struct {
 
 type DocumentRevision struct {
 	DocumentRevisionInfo
-	Notes string `json:"notes"`
+	Metadata DocumentMetadata `gorm:"embedded" json:"metadata"`
+	Notes    string           `json:"notes"`
 }
 
 type DocumentHistory struct {
@@ -40,6 +41,8 @@ type DocumentHistory struct {
 func recordDocumentRevision(tx *gorm.DB, store documentHistoryStore, id string, notes DocumentNotes) error {
 	return tx.Table(store.table).Create(map[string]any{
 		store.key: id, "notes": notes.Notes, "revision": notes.Revision, "updated_at": notes.UpdatedAt,
+		"summary": notes.Metadata.Summary, "purpose": notes.Metadata.Purpose, "owner": notes.Metadata.Owner,
+		"environment": notes.Metadata.Environment, "tags": notes.Metadata.Tags,
 	}).Error
 }
 

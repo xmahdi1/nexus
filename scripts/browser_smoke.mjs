@@ -1359,6 +1359,8 @@ try {
   const infraDocs = ownerPage.getByRole('region', { name: 'Infrastructure documentation' });
   await infraDocs.getByRole('button', { name: 'Generate report', exact: true }).click();
   await infraDocs.getByLabel('Manual notes').fill('Restart only during the maintenance window.');
+  await infraDocs.getByLabel('Owner', { exact: true }).fill('Operations team');
+  await infraDocs.getByLabel('Environment', { exact: true }).fill('lab');
   await infraDocs.getByRole('button', { name: 'Save notes', exact: true }).click();
   await infraDocs.getByText('View report text', { exact: true }).click();
   await infraDocs.getByText('Restart only during the maintenance window.', { exact: false }).waitFor();

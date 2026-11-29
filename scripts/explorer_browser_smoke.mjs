@@ -76,6 +76,12 @@ try {
   await report.getByRole('button', { name: 'Generate report', exact: true }).click();
   const notes = report.getByRole('textbox', { name: 'Manual notes', exact: true });
   const runbook = 'Verify the application after a restart.';
+  const summary = '<img src=x onerror=window.explorerXSS=true>';
+  await report.getByLabel('Summary', { exact: true }).fill(summary);
+  await report.getByLabel('Purpose', { exact: true }).fill('Keep internal notes available.');
+  await report.getByLabel('Owner', { exact: true }).fill('Platform team');
+  await report.getByLabel('Environment', { exact: true }).fill('staging');
+  await report.getByLabel('Tags', { exact: true }).fill('notes, internal');
   await notes.fill(runbook);
   await report.getByRole('button', { name: 'Save notes', exact: true }).click();
   const refresh = report.getByRole('button', { name: 'Refresh report', exact: true });
@@ -93,20 +99,33 @@ try {
     const contents = await readFile(await download.path(), 'utf8');
     assert.ok(contents.includes(runbook), 'report export lost the saved notes');
     assert.ok(contents.includes('demo-104.service'), 'report export lost the observed dependency');
+    assert.ok(
+      contents.includes('Platform team') && contents.includes('staging'),
+      'report export lost manual labels',
+    );
+    if (extension === 'json') assert.equal(JSON.parse(contents).manual.metadata.summary, summary);
+    else assert.ok(contents.includes('Summary: \\<img'), 'manual labels were not escaped in Markdown');
   }
   await page.getByRole('button', { name: 'demo-001.service', exact: true }).click();
   await report.getByRole('button', { name: 'Generate report', exact: true }).click();
   assert.equal(await notes.inputValue(), '', 'manual notes carried into another asset');
+  assert.equal(
+    await report.getByLabel('Owner', { exact: true }).inputValue(),
+    '',
+    'manual labels carried into another asset',
+  );
   assert.equal(mutations.length, 1, 'report caused an unexpected mutation');
   assert.ok(mutations[0].endsWith('/resources/' + '1'.padStart(64, '0') + '/documentation'));
   await page.getByRole('button', { name: unsafeName, exact: true }).click();
   await report.getByRole('button', { name: 'Generate report', exact: true }).click();
   const nextRunbook = 'Verify the service health after a restart.';
+  await report.getByLabel('Owner', { exact: true }).fill('Operations team');
   await notes.fill(nextRunbook);
   await report.getByRole('button', { name: 'Save notes', exact: true }).click();
   await refresh.waitFor();
   const draft = 'Unsaved draft should stay out of the comparison.';
   await notes.fill(draft);
+  await report.getByLabel('Owner', { exact: true }).fill('Unsaved owner');
   await report.getByText('Note history', { exact: true }).click();
   await report.getByRole('button', { name: 'Compare revision 1', exact: true }).click();
   const changes = report.getByLabel('Note changes', { exact: true });
@@ -114,6 +133,8 @@ try {
   const diff = await changes.textContent();
   assert.ok(diff.includes('-' + runbook) && diff.includes('+' + nextRunbook));
   assert.ok(!diff.includes(draft));
+  assert.ok(diff.includes('-Owner: Platform team') && diff.includes('+Owner: Operations team'));
+  assert.ok(!diff.includes('Unsaved owner'));
   assert.equal(await notes.inputValue(), draft);
   assert.equal(mutations.length, 2, 'reading history should not create a revision');
   mutations.length = 0;
@@ -144,6 +165,7 @@ try {
     await searchReport.getByRole('textbox', { name: 'Manual notes', exact: true }).inputValue(),
     nextRunbook,
   );
+  assert.equal(await searchReport.getByLabel('Owner', { exact: true }).inputValue(), 'Operations team');
   assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
   assert.equal(await page.locator('img[src="x"]').count(), 0);
   await search.fill('127.0.0.0/8');
