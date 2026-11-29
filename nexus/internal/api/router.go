@@ -239,6 +239,8 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 		r.Get("/api/servers/{id}/inventory/history", inventoryH.History)
 		r.Get("/api/servers/{id}/inventory/documentation", inventoryH.Documentation)
 		r.Put("/api/servers/{id}/inventory/documentation", inventoryH.Documentation)
+		r.Get("/api/servers/{id}/inventory/resources/{resource}/documentation", inventoryH.Documentation)
+		r.Put("/api/servers/{id}/inventory/resources/{resource}/documentation", inventoryH.Documentation)
 		r.With(nexusMW.CredentialRateLimit).Post("/api/servers/{id}/inventory/discover", inventoryH.Discover)
 		r.With(nexusMW.CredentialRateLimit).Post("/api/auth/step-up", policyH.StepUp)
 		r.With(nexusMW.CredentialRateLimit).Put("/api/server-groups/{gid}/policy", policyH.SetGroupPolicy)
