@@ -1098,6 +1098,11 @@ function responseError(res: Response, data: any): Error {
 function backupBase(scope: string) {
   return scope ? '/servers/' + encodeURIComponent(scope) + '/backups' : '/backups/nexus';
 }
+function inventoryDocumentPath(serverId: string, resourceId?: string): string {
+  const asset = resourceId ? `/resources/${encodeURIComponent(resourceId)}` : '';
+  return `/servers/${encodeURIComponent(serverId)}/inventory${asset}/documentation`;
+}
+
 export const api = {
   githubOrganizations: {
     list: (sid: string) =>
@@ -1643,14 +1648,10 @@ export const api = {
         'GET',
         `/servers/${encodeURIComponent(id)}/inventory/history?resourceId=${encodeURIComponent(resourceId)}&before=${encodeURIComponent(before)}`,
       ),
-    document: (id: string) =>
-      request<InventoryDocument>('GET', `/servers/${encodeURIComponent(id)}/inventory/documentation`),
-    saveNotes: (id: string, notes: InventoryDocumentNotes) =>
-      request<InventoryDocumentNotes>(
-        'PUT',
-        `/servers/${encodeURIComponent(id)}/inventory/documentation`,
-        notes,
-      ),
+    document: (id: string, resourceId?: string) =>
+      request<InventoryDocument>('GET', inventoryDocumentPath(id, resourceId)),
+    saveNotes: (id: string, notes: InventoryDocumentNotes, resourceId?: string) =>
+      request<InventoryDocumentNotes>('PUT', inventoryDocumentPath(id, resourceId), notes),
   },
   audit: {
     inspect: (operationId: string) =>

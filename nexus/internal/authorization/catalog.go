@@ -222,6 +222,8 @@ func init() {
 	register("GET", "/api/servers/{id}/inventory/history", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/documentation", "server", "inventory.read inventory.export")
 	register("PUT", "/api/servers/{id}/inventory/documentation", "server", "inventory.read inventory.edit")
+	register("GET", "/api/servers/{id}/inventory/resources/{resource}/documentation", "server", "servers.read inventory.read inventory.export")
+	register("PUT", "/api/servers/{id}/inventory/resources/{resource}/documentation", "server", "servers.read inventory.read inventory.export inventory.edit")
 	register("POST", "/api/servers/{id}/inventory/discover", "server", "inventory.discover secrets.use")
 	self("POST", "/api/auth/step-up")
 	register("PUT", "/api/server-groups/{gid}/policy", "global", "roles.manage groups.manage")

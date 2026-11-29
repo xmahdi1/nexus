@@ -176,3 +176,115 @@ func TestInventoryDocumentationScopeRevisionAndSafeRegeneration(t *testing.T) {
 		t.Fatal("regenerated report missing observations", after)
 	}
 }
+
+func TestAssetDocumentationScopeAndSavedRevisions(t *testing.T) {
+	database, disabled, cookie, _ := rbacFixture(t, "admin", "server", "dev")
+	router := NewRouter(database, &config.Config{InventoryEnabled: true}, nil, nil)
+	assetID, relatedID, hiddenID := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)
+	old := time.Now().UTC().Add(-time.Hour)
+	asset := inventory.Resource{
+		ID: assetID, ServerID: "dev", Kind: "service", NaturalKey: "not-for-export", Fingerprint: "internal-digest",
+		DisplayName: "App\n![x](https://example.invalid/img)", Source: "services", DataState: "fresh", LastVerifiedAt: old,
+	}
+	related := inventory.Resource{ID: relatedID, ServerID: "dev", Kind: "service", NaturalKey: "related", DisplayName: "related", DataState: "fresh"}
+	hidden := inventory.Resource{ID: hiddenID, ServerID: "prod", Kind: "service", NaturalKey: "hidden", DisplayName: "hidden-prod", DataState: "fresh"}
+	for _, row := range []inventory.Resource{asset, related, hidden} {
+		if err := database.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Exec("INSERT INTO inventory_services(resource_id,unit,load,active,sub) VALUES(?,?,'loaded','active','running')",
+			row.ID, row.DisplayName).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, target := range map[string]string{"visible": related.ID, "cross-host": hidden.ID} {
+		link := inventory.Relationship{
+			ID: id, ServerID: "dev", SourceID: asset.ID, TargetID: target, Kind: "depends_on",
+			Source: "services", DataState: "fresh", LastVerifiedAt: old,
+		}
+		if err := database.Create(&link).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	const root = "/api/servers/"
+	const resources = "/inventory/resources/"
+	path := root + "dev" + resources + assetID + "/documentation"
+	if r := policyRequest(disabled, cookie, "GET", path, ""); r.Code != 404 {
+		t.Fatal("disabled report accessible", r.Code)
+	}
+	const first = `{"notes":"Run the staging checklist.","revision":0}`
+	for _, denied := range []string{
+		root + "prod" + resources + hiddenID + "/documentation",
+		root + "dev" + resources + hiddenID + "/documentation",
+		root + "dev" + resources + "invalid" + "/documentation",
+	} {
+		for _, method := range []string{"GET", "PUT"} {
+			if r := policyRequest(router, cookie, method, denied, first); r.Code != 404 {
+				t.Fatal("out-of-scope asset request", method, denied, r.Code)
+			}
+		}
+	}
+	if r := policyRequest(router, cookie, "PUT", path, first); r.Code != 200 {
+		t.Fatal(r.Code, r.Body.String())
+	}
+	if r := policyRequest(router, cookie, "PUT", path, first); r.Code != 409 {
+		t.Fatal("stale revision accepted", r.Code)
+	}
+	const latest = "Inspect the rollout logs."
+	const second = `{"notes":"` + latest + `","revision":1}`
+	if r := policyRequest(router, cookie, "PUT", path, second); r.Code != 200 {
+		t.Fatal(r.Code, r.Body.String())
+	}
+	read := func() inventory.AssetDocument {
+		t.Helper()
+		r := policyRequest(router, cookie, "GET", path, "")
+		var report inventory.AssetDocument
+		if err := json.Unmarshal(r.Body.Bytes(), &report); r.Code != 200 || err != nil {
+			t.Fatal(r.Code, err, r.Body.String())
+		}
+		if r.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("report may be cached")
+		}
+		for _, forbidden := range []string{"not-for-export", "internal-digest", "hidden-prod", hiddenID} {
+			if strings.Contains(r.Body.String(), forbidden) {
+				t.Fatal("report disclosed an internal or unrelated value", forbidden)
+			}
+		}
+		return report
+	}
+	report := read()
+	if report.Notes.Revision != 2 || report.Notes.Notes != latest || !strings.Contains(report.Markdown, latest) ||
+		strings.Contains(report.Markdown, "![x]") || len(report.Resources) != 1 || report.Resources[0].DataState != "stale" ||
+		len(report.Relationships) != 1 || report.Relationships[0].TargetID != relatedID || report.Relationships[0].DataState != "stale" {
+		t.Fatal("incorrect scope, freshness, revision, or Markdown", report)
+	}
+	if again := read(); again.Markdown != report.Markdown {
+		t.Fatal("same observations and notes yielded different Markdown")
+	}
+	if err := database.Model(&inventory.Resource{}).Where("id=?", assetID).Update("display_name", "Renamed app").Error; err != nil {
+		t.Fatal(err)
+	}
+	if renamed := read(); renamed.Notes != report.Notes || !strings.Contains(renamed.Markdown, "Renamed app") {
+		t.Fatal("refresh lost manual notes or the new asset name", renamed)
+	}
+	var history []string
+	if err := database.Table("inventory_asset_documents").Where("resource_id=?", assetID).Order("revision").Pluck("notes", &history).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 2 || history[0] != "Run the staging checklist." || history[1] != latest {
+		t.Fatal("revision history discarded", history)
+	}
+	if err := database.Exec("DELETE FROM role_permissions WHERE role_id='admin' AND permission_key='inventory.edit'").Error; err != nil {
+		t.Fatal(err)
+	}
+	read()
+	if r := policyRequest(router, cookie, "PUT", path, second); r.Code != 403 {
+		t.Fatal("write without edit permission", r.Code)
+	}
+	if err := database.Exec("DELETE FROM role_permissions WHERE role_id='admin' AND permission_key='inventory.export'").Error; err != nil {
+		t.Fatal(err)
+	}
+	if r := policyRequest(router, cookie, "GET", path, ""); r.Code != 403 {
+		t.Fatal("report available without export permission", r.Code)
+	}
+}

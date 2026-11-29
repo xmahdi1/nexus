@@ -207,6 +207,7 @@ func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	server := chi.URLParam(r, "id")
+	resource := chi.URLParam(r, "resource")
 	var result any
 	var err error
 	if r.Method == http.MethodPut {
@@ -220,7 +221,13 @@ func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request)
 			writeErr(w, "Provide notes and their current revision.", "bad_request", 400)
 			return
 		}
-		result, err = h.service.SaveDocumentNotes(r.Context(), access, server, *input.Notes, *input.Revision)
+		if resource == "" {
+			result, err = h.service.SaveDocumentNotes(r.Context(), access, server, *input.Notes, *input.Revision)
+		} else {
+			result, err = h.service.SaveAssetNotes(r.Context(), access, server, resource, *input.Notes, *input.Revision)
+		}
+	} else if resource != "" {
+		result, err = h.service.AssetDocument(r.Context(), access.User.ID, server, resource)
 	} else {
 		result, err = h.service.Document(r.Context(), access.User.ID, server)
 	}
@@ -231,6 +238,8 @@ func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request)
 		writeErr(w, "Notes must be valid text and at most 32 KiB.", "bad_request", 400)
 	case errors.Is(err, inventory.ErrDocumentConflict):
 		writeErr(w, "The saved notes changed. Load the latest revision before saving.", "inventory_document_conflict", 409)
+	case resource != "" && errors.Is(err, gorm.ErrRecordNotFound):
+		writeErr(w, "Inventory resource unavailable.", "not_found", 404)
 	case err != nil:
 		writeErr(w, "Infrastructure documentation unavailable.", "inventory_unavailable", 503)
 	default:

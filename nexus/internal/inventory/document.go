@@ -66,16 +66,8 @@ func (s *Service) Document(ctx context.Context, actor, server string) (Document,
 			return err
 		}
 		result.Notes = notes
-		var run Run
-		if err := tx.Select("id", "status", "warning").Where("server_id=?", server).
-			Order("started_at DESC, id DESC").Take(&run).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		if err := result.loadCollection(tx, server); err != nil {
 			return err
-		}
-		result.CollectionStatus, result.CollectionWarning = run.Status, run.Warning
-		if run.ID != "" {
-			if err := tx.Where("server_id=? AND run_id=?", server, run.ID).Order("source").Find(&result.Sources).Error; err != nil {
-				return err
-			}
 		}
 		var resources []Resource
 		if err := tx.Where("server_id=? AND data_state <> ?", server, "retired").
@@ -109,9 +101,27 @@ func (s *Service) Document(ctx context.Context, actor, server string) (Document,
 	return result, err
 }
 
+func (report *Document) loadCollection(tx *gorm.DB, server string) error {
+	var run Run
+	err := tx.Select("id", "status", "warning").Where("server_id=?", server).
+		Order("started_at DESC, id DESC").Take(&run).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	report.CollectionStatus, report.CollectionWarning = run.Status, run.Warning
+	return tx.Where("server_id=? AND run_id=?", server, run.ID).Order("source").Find(&report.Sources).Error
+}
+
+func validDocumentNotes(body string, revision int) bool {
+	return len(body) <= MaxNoteBytes && utf8.ValidString(body) && !strings.ContainsRune(body, 0) && revision >= 0 && revision < 1<<31-1
+}
+
 func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, server, body string, revision int) (DocumentNotes, error) {
 	var result DocumentNotes
-	if len(body) > MaxNoteBytes || !utf8.ValidString(body) || strings.ContainsRune(body, 0) || revision < 0 || revision >= 1<<31-1 {
+	if !validDocumentNotes(body, revision) {
 		return result, ErrDocumentInput
 	}
 	if server == "" || access == nil || s.Sessions == nil {
@@ -166,15 +176,7 @@ func markdownText(value string) string {
 func renderDocument(report Document) string {
 	var doc strings.Builder
 	fmt.Fprintf(&doc, "# %s\n\n## Observed inventory\n\n", markdownText(report.ServerName))
-	if report.CollectionStatus != "" {
-		fmt.Fprintf(&doc, "Latest collection: %s. %s\n\n", markdownText(report.CollectionStatus), markdownText(report.CollectionWarning))
-	}
-	for _, source := range report.Sources {
-		fmt.Fprintf(&doc, "- Collector %s: %s at %s (run %s).\n", markdownText(source.Source), markdownText(source.Status), source.CollectedAt.UTC().Format(time.RFC3339), markdownText(source.RunID))
-	}
-	if len(report.Sources) > 0 {
-		doc.WriteByte('\n')
-	}
+	writeDocumentEvidence(&doc, report)
 	if report.Limited {
 		fmt.Fprintf(&doc, "This report includes the first %d active inventory records. See Inventory for more.\n\n", documentResourceLimit)
 	}
@@ -195,21 +197,41 @@ func renderDocument(report Document) string {
 			fmt.Fprintf(&doc, "\n### %s\n\n", sections[item.Kind])
 			lastKind = item.Kind
 		}
-		fmt.Fprintf(&doc, "- **%s**", markdownText(item.DisplayName))
-		if text := documentFacts(item.Details); text != "" {
-			fmt.Fprintf(&doc, " · %s", markdownText(text))
-		}
-		fmt.Fprintf(&doc, " · %s, %s · verified %s\n", markdownText(item.Source), markdownText(item.DataState), item.LastVerifiedAt.UTC().Format(time.RFC3339))
-		if item.LastRunID != "" {
-			fmt.Fprintf(&doc, "  Last confirming run: %s.\n", markdownText(item.LastRunID))
-		}
+		writeDocumentItem(&doc, item)
 	}
-	doc.WriteString("\n## Manual notes\n\n")
-	doc.WriteString(report.Notes.Notes)
-	if !strings.HasSuffix(report.Notes.Notes, "\n") {
+	writeDocumentNotes(&doc, report.Notes.Notes)
+	return doc.String()
+}
+
+func writeDocumentEvidence(doc *strings.Builder, report Document) {
+	if report.CollectionStatus != "" {
+		fmt.Fprintf(doc, "Latest collection: %s. %s\n\n", markdownText(report.CollectionStatus), markdownText(report.CollectionWarning))
+	}
+	for _, source := range report.Sources {
+		fmt.Fprintf(doc, "- Collector %s: %s at %s (run %s).\n", markdownText(source.Source), markdownText(source.Status), source.CollectedAt.UTC().Format(time.RFC3339), markdownText(source.RunID))
+	}
+	if len(report.Sources) > 0 {
 		doc.WriteByte('\n')
 	}
-	return doc.String()
+}
+
+func writeDocumentItem(doc *strings.Builder, item Item) {
+	fmt.Fprintf(doc, "- **%s**", markdownText(item.DisplayName))
+	if facts := documentFacts(item.Details); facts != "" {
+		fmt.Fprintf(doc, " · %s", markdownText(facts))
+	}
+	fmt.Fprintf(doc, " · %s, %s · verified %s\n", markdownText(item.Source), markdownText(item.DataState), item.LastVerifiedAt.UTC().Format(time.RFC3339))
+	if item.LastRunID != "" {
+		fmt.Fprintf(doc, "  Last confirming run: %s.\n", markdownText(item.LastRunID))
+	}
+}
+
+func writeDocumentNotes(doc *strings.Builder, notes string) {
+	doc.WriteString("\n## Manual notes\n\n")
+	doc.WriteString(notes)
+	if !strings.HasSuffix(notes, "\n") {
+		doc.WriteByte('\n')
+	}
 }
 
 func documentFacts(facts any) string {

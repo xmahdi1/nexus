@@ -8,6 +8,7 @@ import {
 } from '@/lib/api';
 import { can, canAny, verifySession } from '@/lib/auth';
 import AppLayout from '@/components/AppLayout.vue';
+import InventoryDocumentation from '@/components/InventoryDocumentation.vue';
 import Button from '@/components/ui/Button.vue';
 
 const query = ref(''),
@@ -246,6 +247,7 @@ onUnmounted(() => {
             <pre class="text-xs overflow-x-auto max-h-80 rounded-md bg-muted p-3">{{
               JSON.stringify(inspected.details, null, 2)
             }}</pre>
+            <InventoryDocumentation :server-id="inspected.serverId" :resource-id="inspected.id" />
             <RouterLink
               :to="`/servers/${encodeURIComponent(inspected.serverId)}`"
               class="text-primary underline text-sm"
