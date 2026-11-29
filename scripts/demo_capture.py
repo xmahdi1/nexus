@@ -23,6 +23,9 @@ READ_PATHS = {
     "/login",
     "/dashboard",
     "/servers",
+    "/servers/edge",
+    "/explorer",
+    "/search",
     "/services",
     "/favicon.ico",
     "/logo.svg",
@@ -31,17 +34,27 @@ READ_PATHS = {
     "/api/auth/me",
     "/api/features",
     "/api/servers",
+    "/api/servers/edge",
+    "/api/servers/edge/inventory",
+    "/api/servers/edge/inventory/policy",
+    "/api/servers/edge/inventory/history",
+    "/api/servers/edge/inventory/relationships",
+    "/api/inventory/explorer",
+    "/api/inventory/search",
+    f"/api/servers/edge/inventory/resources/{'c' * 64}/documentation",
+    f"/api/servers/edge/inventory/resources/{'c' * 64}/documentation/revisions",
     "/api/monitor/status",
     "/api/services",
 }
-SEED = """
+SEED = r"""
+import json
 import sqlite3
 with sqlite3.connect('/data/nexus.db') as db:
     db.executemany(
         "INSERT INTO servers(id,name,host,port,username,tags) VALUES(?,?,?,?,?,?)",
         [
-            ('edge', 'Edge gateway', '127.0.0.1', 8080, 'fixture', 'edge,production'),
-            ('build', 'Build host', '127.0.0.1', 8080, 'fixture', 'ci,staging'),
+            ('edge', 'Edge gateway', '192.0.2.12', 22, 'fixture', 'edge,production'),
+            ('build', 'Build host', '192.0.2.22', 22, 'fixture', 'ci,staging'),
             ('archive', 'Archive node', '192.0.2.31', 22, 'fixture', 'storage'),
         ],
     )
@@ -53,16 +66,86 @@ with sqlite3.connect('/data/nexus.db') as db:
             ('backups', 'Backup reports', 'https://backup.example.test', 'Nightly backup status', 'Operations', 3),
         ],
     )
-    db.execute("INSERT INTO roles(id,name) VALUES('demo-services','Demo services')")
-    db.execute("INSERT INTO role_permissions(role_id,permission_key) VALUES('demo-services','services.read')")
-    db.execute(
-        "INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at) "
-        "SELECT 'demo-services',id,'user','demo-services','global','','demo-fixture',CURRENT_TIMESTAMP "
-        "FROM users WHERE username='demo'"
+    operator = db.execute("SELECT id FROM users WHERE username='demo'").fetchone()[0]
+    db.execute("DELETE FROM role_grants WHERE principal_kind='user' AND principal_id=?", (operator,))
+    db.execute("INSERT INTO roles(id,name) VALUES('demo-viewer','Demo viewer')")
+    db.executemany(
+        "INSERT INTO role_permissions(role_id,permission_key) VALUES('demo-viewer',?)",
+        [(key,) for key in ('servers.read', 'metrics.read', 'services.read', 'inventory.read', 'inventory.export')],
     )
     db.execute(
         "INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at) "
-        "SELECT 'demo-monitor-' || id,'system-monitor','service','collector','server',id,'demo-fixture',CURRENT_TIMESTAMP FROM servers"
+        "VALUES('demo-viewer',?,'user','demo-viewer','global','','demo-fixture',CURRENT_TIMESTAMP)",
+        (operator,),
+    )
+    db.execute(
+        "INSERT INTO discovery_runs(id,server_id,actor_id,status,started_at,finished_at) "
+        "VALUES('demo-scan','edge',?,'succeeded',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+        (operator,),
+    )
+    db.executemany(
+        "INSERT INTO inventory_collection_sources(run_id,source,server_id,status,collected_at) "
+        "VALUES('demo-scan',?,'edge','ok',CURRENT_TIMESTAMP)",
+        [(source,) for source in ('ssh', 'systemd', 'docker', 'docker-network', 'nginx')],
+    )
+    assets = [
+        ('a', 'host', 'edge-gateway', 'ssh'),
+        ('b', 'service', 'nginx.service', 'systemd'),
+        ('c', 'container', 'notes-web', 'docker'),
+        ('d', 'container', 'notes-worker', 'docker'),
+        ('e', 'compose_project', 'notes', 'docker'),
+        ('f', 'docker_network', 'notes_default', 'docker-network'),
+        ('1', 'proxy_route', 'notes.example.test', 'nginx'),
+    ]
+    db.executemany(
+        "INSERT INTO inventory_resources(id,server_id,kind,natural_key,display_name,source,fingerprint,first_seen_at,last_seen_at,last_verified_at,data_state,last_run_id) "
+        "VALUES(?,'edge',?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','demo-scan')",
+        [(key * 64, kind, label, label, source, 'fixture') for key, kind, label, source in assets],
+    )
+    db.execute(
+        "INSERT INTO inventory_hosts VALUES(?,?,?,?)",
+        ('a' * 64, 'edge-gateway', 'Debian GNU/Linux 12', '6.1.0'),
+    )
+    db.execute(
+        "INSERT INTO inventory_services VALUES(?,?,?,?,?)",
+        ('b' * 64, 'nginx.service', 'loaded', 'active', 'running'),
+    )
+    db.executemany(
+        "INSERT INTO inventory_containers(resource_id,engine_id,image,state,health,compose_project) "
+        "VALUES(?,?,?,'running','healthy','notes')",
+        [('c' * 64, '2' * 64, 'ghcr.io/example/notes:1.5'), ('d' * 64, '3' * 64, 'ghcr.io/example/notes-worker:1.5')],
+    )
+    db.execute("INSERT INTO inventory_compose_projects VALUES(?,'notes')", ('e' * 64,))
+    db.execute(
+        "INSERT INTO inventory_docker_networks VALUES(?,?,'notes_default','bridge','local')",
+        ('f' * 64, '4' * 64),
+    )
+    db.execute(
+        "INSERT INTO inventory_proxy_routes VALUES(?,'nginx','notes.example.test','/','prefix',443,1,?)",
+        ('1' * 64, json.dumps(['127.0.0.1:8080'])),
+    )
+    links = [
+        ('a', 'b', 'manages', 'systemd'),
+        ('a', 'c', 'runs', 'docker'),
+        ('a', 'd', 'runs', 'docker'),
+        ('a', '1', 'has_proxy_route', 'nginx'),
+        ('c', 'e', 'belongs_to_project', 'docker'),
+        ('d', 'e', 'belongs_to_project', 'docker'),
+        ('c', 'f', 'attached_to_network', 'docker'),
+        ('d', 'f', 'attached_to_network', 'docker'),
+    ]
+    db.executemany(
+        "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state,last_run_id) "
+        "VALUES(?,'edge',?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','demo-scan')",
+        [(f'{i:064x}', a * 64, b * 64, kind, source) for i, (a, b, kind, source) in enumerate(links, 1)],
+    )
+    db.executemany(
+        "INSERT INTO inventory_asset_documents(resource_id,revision,notes,updated_at) "
+        "VALUES(?,?,?,datetime('now',?))",
+        [
+            ('c' * 64, 1, '## Maintenance\nRestart the container and check the home page.', '-2 days'),
+            ('c' * 64, 2, '## Maintenance\nRestart during the maintenance window. Check /health and confirm queued jobs resume.', '-1 day'),
+        ],
     )
 """
 
@@ -79,8 +162,12 @@ def forward_to(host, port, origin):
         def do_POST(self):
             self.forward()
 
+        def do_PUT(self):
+            self.forward()
+
         def forward(self):
-            path = urlsplit(self.path).path
+            target = urlsplit(self.path)
+            path = target.path
             if self.headers.get("Host") != origin or (
                 self.headers.get("Origin", f"http://{origin}") != f"http://{origin}"
             ):
@@ -110,13 +197,18 @@ def forward_to(host, port, origin):
                     headers[name] = self.headers[name]
             conn = http.client.HTTPConnection(host, port, timeout=5)
             try:
-                conn.request(self.command, path, self.rfile.read(size) if size else None, headers)
+                path_with_query = path + ("?" + target.query if target.query else "")
+                conn.request(
+                    self.command, path_with_query, self.rfile.read(size) if size else None, headers
+                )
                 result = conn.getresponse()
                 data = result.read()
                 self.send_response(result.status)
-                for name, value in result.getheaders():
-                    if name.lower() in {"content-type", "set-cookie", "cache-control"}:
-                        self.send_header(name, value)
+                headers = result.getheaders()
+                for name in ("Content-Type", "Cache-Control", "Set-Cookie"):
+                    for header, value in headers:
+                        if header.lower() == name.lower() and re.fullmatch(r"[ -~]*", value):
+                            self.send_header(name, value)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -149,6 +241,7 @@ def main():
         "NEXUS_TRUST_PROXY": "true",
         "NEXUS_TOTP_ENABLED": "false",
         "NEXUS_PORT": "8080",
+        "NEXUS_ENABLE_INVENTORY": "true",
     }
     env = {**os.environ, **config}
     config_args = [argument for key in config for argument in ("--env", key)]
