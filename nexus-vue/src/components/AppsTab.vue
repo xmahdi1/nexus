@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { toolEnabled } from '@/lib/tool-preferences';
+import { featureFlags } from '@/lib/features';
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { toast } from 'vue-sonner';
 import {
@@ -67,7 +68,9 @@ const categories = computed(() => {
 
 const filtered = computed(() => {
   let list = templates.value.filter(
-    (t) => (t.id !== 'github-runner' || toolEnabled('runners')) && (t.id !== 'vault' || toolEnabled('vault')),
+    (t) =>
+      (t.id !== 'github-runner' || (featureFlags.value.github && toolEnabled('runners'))) &&
+      (t.id !== 'vault' || (featureFlags.value.vault && toolEnabled('vault'))),
   );
   if (activeCategory.value !== 'All') list = list.filter((t) => t.category === activeCategory.value);
   if (search.value)
@@ -277,12 +280,12 @@ onUnmounted(() => themeObserver?.disconnect());
 <template>
   <div class="space-y-6">
     <RunnerSetup
-      v-if="showRunner && toolEnabled('runners')"
+      v-if="showRunner && featureFlags.github && toolEnabled('runners')"
       :server-id="serverId"
       @close="showRunner = false"
     />
     <Button
-      v-if="toolEnabled('runners') && can('github.runners.read', serverId)"
+      v-if="featureFlags.github && toolEnabled('runners') && can('github.runners.read', serverId)"
       variant="outline"
       @click="showRunner = true"
       >Manage GitHub runners</Button

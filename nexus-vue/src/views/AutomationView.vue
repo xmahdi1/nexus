@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { toolEnabled } from '@/lib/tool-preferences';
+import { featureFlags } from '@/lib/features';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api, type AnsibleInventoryPreview, type AnsibleInventoryToken } from '@/lib/api';
 import { verifySession, canAny } from '@/lib/auth';
@@ -8,7 +9,6 @@ import AnsibleWorkspace from '@/components/AnsibleWorkspace.vue';
 import GitHubWorkspace from '@/components/GitHubWorkspace.vue';
 import Button from '@/components/ui/Button.vue';
 
-const enabled = ref(false);
 const groups = ref<Array<{ id: string; name: string }>>([]);
 const selected = ref('');
 const preview = ref<AnsibleInventoryPreview | null>(null);
@@ -36,12 +36,6 @@ watch(
   (allowed) => {
     if (!allowed) {
       generation++;
-      if (
-        !canAny('ansible.projects.read') &&
-        !canAny('github.actions.read') &&
-        !canAny('github.organizations.read')
-      )
-        enabled.value = false;
       clearData();
       error.value = 'Inventory access was revoked.';
     }
@@ -76,8 +70,7 @@ async function load() {
       );
     const features = await api.features();
     if (!mounted || current !== generation) return;
-    enabled.value = features.automation;
-    if (!enabled.value || !canAny('ansible.inventory.read')) return;
+    if (!(features.ansible ?? features.automation) || !canAny('ansible.inventory.read')) return;
     const [nextGroups, nextTokens] = await Promise.all([api.ansible.groups(), api.ansible.tokens()]);
     if (!mounted || current !== generation) return;
     groups.value = nextGroups;
@@ -184,18 +177,20 @@ onUnmounted(() => {
         <Button :disabled="busy" @click="load">Refresh access</Button>
       </div>
       <p v-if="error" role="alert" class="text-destructive">{{ error }}</p>
-      <p v-if="!enabled && !error && !busy">
-        Enable automation in the Nexus configuration to use these integrations.
+      <p v-if="!featureFlags.automation && !error && !busy">
+        Enable Ansible or GitHub in Settings → Tools to use these integrations.
       </p>
       <GitHubWorkspace
         v-if="
-          enabled &&
+          featureFlags.github &&
           toolEnabled('github') &&
           (canAny('github.actions.read') || canAny('github.organizations.read'))
         "
       />
-      <AnsibleWorkspace v-if="enabled && toolEnabled('ansible') && canAny('ansible.projects.read')" />
-      <template v-if="enabled && toolEnabled('ansible') && canAny('ansible.inventory.read')">
+      <AnsibleWorkspace
+        v-if="featureFlags.ansible && toolEnabled('ansible') && canAny('ansible.projects.read')"
+      />
+      <template v-if="featureFlags.ansible && toolEnabled('ansible') && canAny('ansible.inventory.read')">
         <section class="border rounded-lg p-4 space-y-4">
           <h2 class="font-semibold">Dynamic inventory</h2>
           <p class="text-sm text-muted-foreground">

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { Ref } from 'vue';
-import { computed, inject, onMounted, ref } from 'vue';
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue';
 import { api } from '@/lib/api';
+import { featureFlags } from '@/lib/features';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import {
@@ -27,13 +28,17 @@ const route = useRoute();
 const collapsed = inject<Ref<boolean>>('sidebarCollapsed')!;
 
 const theme = ref<Theme>(getTheme());
-const inventoryEnabled = ref(false);
-onMounted(async () => {
-  try {
-    inventoryEnabled.value = (await api.features()).inventory;
-  } catch {
-    inventoryEnabled.value = false;
-  }
+const inventoryEnabled = computed(() => featureFlags.value.inventory);
+let featureTimer: ReturnType<typeof setInterval> | undefined;
+async function refreshFeatures() {
+  await api.features().catch(() => undefined);
+}
+onMounted(() => {
+  void refreshFeatures();
+  featureTimer = setInterval(refreshFeatures, 30_000);
+});
+onUnmounted(() => {
+  if (featureTimer) clearInterval(featureTimer);
 });
 
 const navItems = computed(() => [
@@ -48,11 +53,15 @@ const navItems = computed(() => [
   ...(can('services.read') && toolEnabled('services')
     ? [{ to: '/services', label: 'Services', icon: Bookmark }]
     : []),
-  ...((toolEnabled('ansible') && (canAny('ansible.inventory.read') || canAny('ansible.projects.read'))) ||
-  (toolEnabled('github') && (canAny('github.actions.read') || canAny('github.organizations.read')))
+  ...((featureFlags.value.ansible &&
+    toolEnabled('ansible') &&
+    (canAny('ansible.inventory.read') || canAny('ansible.projects.read'))) ||
+  (featureFlags.value.github &&
+    toolEnabled('github') &&
+    (canAny('github.actions.read') || canAny('github.organizations.read')))
     ? [{ to: '/automation', label: 'Automation', icon: Server }]
     : []),
-  ...(toolEnabled('backups') && canAny('backups.read')
+  ...(featureFlags.value.backups && toolEnabled('backups') && canAny('backups.read')
     ? [{ to: '/backups', label: 'Backups', icon: Server }]
     : []),
   { to: '/settings', label: t('nav.settings'), icon: SettingsIcon },

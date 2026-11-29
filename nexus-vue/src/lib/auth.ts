@@ -1,4 +1,5 @@
 import { api } from './api';
+import { resetFeatures } from './features';
 import { shallowRef } from 'vue';
 import { setToolPreferenceUser } from './tool-preferences';
 
@@ -41,6 +42,7 @@ export async function verifySession(): Promise<boolean> {
   } catch {
     if (current === generation) {
       authenticated = false;
+      resetFeatures();
       setToolPreferenceUser('');
       capabilities.value = { global: {}, servers: {} };
     }
@@ -53,6 +55,7 @@ export async function markAuthed(): Promise<void> {
 export async function signOut(): Promise<void> {
   ++generation;
   authenticated = false;
+  resetFeatures();
   setToolPreferenceUser('');
   capabilities.value = { global: {}, servers: {} };
   await api.auth.logout();

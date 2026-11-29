@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import * as vue from 'vue';
 import ts from 'typescript';
+import { featuresModuleURL } from './features-module.mjs';
 
 test('inventory screen discards stale previews and credentials, and clears revoked access', async () => {
   const cleanup = [];
@@ -45,6 +46,7 @@ test('inventory screen discards stale previews and credentials, and clears revok
   };
   const stub = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
   const modules = {
+    '@/lib/features': featuresModuleURL,
     '@/lib/tool-preferences': stub('export function toolEnabled(){return true}'),
     vue: stub(
       'export const {defineComponent,computed,onMounted,onUnmounted,ref,watch}=globalThis.__automationFixture.vue',

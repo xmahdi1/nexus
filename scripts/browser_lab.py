@@ -156,6 +156,23 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
                     time.sleep(0.1)
             else:
                 raise RuntimeError("fixture listener did not start")
+            with sqlite3.connect(env["NEXUS_DB_PATH"]) as db:
+                original_tools = db.execute(
+                    "SELECT revision,overrides,updated_by,updated_at FROM tool_settings WHERE id=1"
+                ).fetchone()
+            try:
+                subprocess.run(
+                    ["node", str(root / "scripts/tool_settings_browser_smoke.mjs")],
+                    env=env,
+                    cwd=directory,
+                    check=True,
+                )
+            finally:
+                with sqlite3.connect(env["NEXUS_DB_PATH"]) as db:
+                    db.execute(
+                        "UPDATE tool_settings SET revision=?,overrides=?,updated_by=?,updated_at=? WHERE id=1",
+                        original_tools,
+                    )
             subprocess.run(
                 ["node", str(root / "scripts/explorer_browser_smoke.mjs")],
                 env=env,
