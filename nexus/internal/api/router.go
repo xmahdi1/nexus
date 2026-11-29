@@ -231,6 +231,9 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 		}
 		inventoryH := handlers.NewInventoryHandler(db, cfg, pool)
 		r.Get("/api/inventory/explorer", inventoryH.Explorer)
+		r.Get("/api/inventory/explorer/views", inventoryH.ExplorerViews)
+		r.Post("/api/inventory/explorer/views", inventoryH.ExplorerViews)
+		r.Delete("/api/inventory/explorer/views/{viewId}", inventoryH.ExplorerViews)
 		r.Get("/api/inventory/search", inventoryH.Search)
 		r.Get("/api/servers/{id}/inventory", inventoryH.Read)
 		r.Get("/api/servers/{id}/inventory/policy", inventoryH.Policy)

@@ -55,6 +55,7 @@ var schemaMigrations = []migration{
 	{38, "inventory_document_history", migrations.InventoryDocumentHistory},
 	{39, "tool_settings", migrations.ToolSettings},
 	{40, "inventory_document_metadata", migrations.InventoryDocumentMetadata},
+	{41, "inventory_explorer_views", migrations.InventoryExplorerViews},
 }
 
 type schemaMigration struct {

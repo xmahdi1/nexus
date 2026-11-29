@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"net/netip"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type ExplorerHost struct {
 	ID                string         `json:"id"`
 	Name              string         `json:"name"`
 	Tags              string         `json:"tags"`
+	Environment       string         `json:"environment,omitempty"`
 	CollectionStatus  string         `json:"collectionStatus"`
 	CollectionWarning string         `json:"collectionWarning"`
 	CollectedAt       *time.Time     `json:"collectedAt"`
@@ -30,8 +32,13 @@ type ExplorerHost struct {
 	Sources           []SourceResult `json:"sources"`
 }
 
+type ExplorerItem struct {
+	Item
+	Subnet string `json:"subnet,omitempty"`
+}
+
 type ExplorerPage struct {
-	Items         []Item         `json:"items"`
+	Items         []ExplorerItem `json:"items"`
 	Relationships []Relationship `json:"relationships"`
 	Hosts         []ExplorerHost `json:"hosts"`
 	Next          string         `json:"next"`
@@ -49,7 +56,7 @@ func explorerServers(tx *gorm.DB, actor string) *gorm.DB {
 // Explorer reads a bounded window of existing observations. A host group is a
 // presentation boundary; only stored discovery relationships become edges.
 func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOptions) (ExplorerPage, error) {
-	page := ExplorerPage{Items: []Item{}, Relationships: []Relationship{}, Hosts: []ExplorerHost{}}
+	page := ExplorerPage{Items: []ExplorerItem{}, Relationships: []Relationship{}, Hosts: []ExplorerHost{}}
 	if options.Limit < 1 || options.Limit > 200 ||
 		(options.After != "" && !resourceIDPattern.MatchString(options.After)) ||
 		len(options.ServerID) > 128 || len(options.HostsAfter) > 128 ||
@@ -134,7 +141,11 @@ func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOp
 			if err != nil {
 				return err
 			}
-			page.Items = append(page.Items, Item{resource, details})
+			item := ExplorerItem{Item: Item{resource, details}}
+			if address, ok := details.(NetworkAddress); ok && resource.DataState != "retired" {
+				item.Subnet = observedSubnet(address)
+			}
+			page.Items = append(page.Items, item)
 			nodes = append(nodes, resource.ID)
 		}
 		page.Relationships, page.LinksLimited, err = explorerRelationships(tx, allowed(), nodes, cutoffs, explorerLinkLimit)
@@ -151,8 +162,43 @@ func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOp
 	if err := s.checkExplorerScope(ctx, actor, ids); err != nil {
 		return ExplorerPage{}, err
 	}
+	if err := loadExplorerEnvironments(s.DB.WithContext(ctx), actor, ids, page.Hosts); err != nil {
+		return ExplorerPage{}, err
+	}
 	sort.Slice(page.Hosts, func(i, j int) bool { return page.Hosts[i].ID < page.Hosts[j].ID })
 	return page, nil
+}
+
+func loadExplorerEnvironments(tx *gorm.DB, actor string, ids []string, hosts []ExplorerHost) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	allowed := explorerServers(tx, actor).Where("servers.id IN (?)", authorization.New(tx).ServerQuery(actor, "inventory.export").Select("servers.id")).Select("servers.id")
+	var notes []DocumentNotes
+	if err := tx.Select("server_id", "environment").Where("server_id IN ? AND server_id IN (?) AND environment <> ''",
+		ids, allowed).Find(&notes).Error; err != nil {
+		return err
+	}
+	byHost := make(map[string]string, len(notes))
+	for _, note := range notes {
+		byHost[note.ServerID] = strings.TrimSpace(note.Metadata.Environment)
+	}
+	for i := range hosts {
+		hosts[i].Environment = byHost[hosts[i].ID]
+	}
+	return nil
+}
+
+func observedSubnet(address NetworkAddress) string {
+	ip, err := netip.ParseAddr(address.Address)
+	if err != nil || !ip.IsGlobalUnicast() {
+		return ""
+	}
+	prefix := netip.PrefixFrom(ip, address.PrefixLength)
+	if !prefix.IsValid() {
+		return ""
+	}
+	return prefix.Masked().String()
 }
 
 func explorerHostDetails(tx *gorm.DB, hosts []models.Server) ([]ExplorerHost, map[string]time.Time, error) {

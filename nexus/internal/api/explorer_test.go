@@ -9,6 +9,7 @@ import (
 
 	"github.com/xmahdi1/nexus/internal/config"
 	"github.com/xmahdi1/nexus/internal/inventory"
+	"github.com/xmahdi1/nexus/internal/models"
 )
 
 func TestExplorerScopesBothEndpointsBeforeLabelsAndPagination(t *testing.T) {
@@ -96,6 +97,121 @@ func TestExplorerScopesBothEndpointsBeforeLabelsAndPagination(t *testing.T) {
 	if r := policyRequest(router, cookie, "GET", path, ""); r.Code != 403 {
 		t.Fatal("revoked scope readable", r.Code)
 	}
+}
+
+func TestExplorerSavedViewsStayPrivateWhenHostAccessChanges(t *testing.T) {
+	database, disabled, cookie, actor := rbacFixture(t, "viewer", "server", "dev")
+	router := NewRouter(database, &config.Config{InventoryEnabled: true}, nil, nil)
+	const path = "/api/inventory/explorer/views"
+	const body = `{"name":"Routing overview","serverId":"dev","mode":"graph","layer":"network","state":"all","groupBy":"subnet","zoom":120}`
+	if r := policyRequest(disabled, cookie, "GET", path, ""); r.Code != 404 {
+		t.Fatal("feature enabled implicitly", r.Code)
+	}
+	for _, test := range []struct {
+		body string
+		code int
+	}{
+		{strings.Replace(body, `"dev"`, `"prod"`, 1), 404},
+		{strings.Replace(body, `"subnet"`, `"new-mode"`, 1), 400},
+		{strings.TrimSuffix(body, "}") + `,"userId":"other"}`, 400},
+	} {
+		r := policyRequest(router, cookie, "POST", path, test.body)
+		if r.Code != test.code {
+			t.Fatalf("save response = %d %s, want %d", r.Code, r.Body, test.code)
+		}
+	}
+	r := policyRequest(router, cookie, "POST", path, body)
+	var saved inventory.ExplorerView
+	if r.Code != 201 || json.Unmarshal(r.Body.Bytes(), &saved) != nil || saved.ID == "" || saved.GroupBy != "subnet" || saved.Zoom != 120 {
+		t.Fatalf("save view: %d %s", r.Code, r.Body)
+	}
+	if r := policyRequest(router, cookie, "POST", path, strings.Replace(body, "Routing overview", "routing overview", 1)); r.Code != 409 {
+		t.Fatal("duplicate name accepted", r.Code, r.Body)
+	}
+	other := models.User{ID: "other", Username: "other", DisplayName: "Other", Status: "active", PasswordHash: "fixture"}
+	if err := database.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	private := saved
+	private.ID, private.ActorID = "other-view", other.ID
+	if err := database.Create(&private).Error; err != nil {
+		t.Fatal(err)
+	}
+	read := func() []inventory.ExplorerView {
+		t.Helper()
+		r := policyRequest(router, cookie, "GET", path, "")
+		var views []inventory.ExplorerView
+		if r.Code != 200 || r.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(r.Body.Bytes(), &views) != nil || len(views) != 1 || views[0].ID != saved.ID {
+			t.Fatalf("list private views: %d %s", r.Code, r.Body)
+		}
+		return views
+	}
+	if views := read(); views[0].Unavailable || views[0].Name != saved.Name || views[0].ServerID != "dev" {
+		t.Fatalf("saved settings were lost: %+v", views)
+	}
+	if err := database.Exec("UPDATE role_grants SET scope_id='prod' WHERE principal_id=?", actor).Error; err != nil {
+		t.Fatal(err)
+	}
+	if views := read(); !views[0].Unavailable || views[0].Name != "" || views[0].ExplorerViewSettings != (inventory.ExplorerViewSettings{}) {
+		t.Fatalf("revoked host settings were exposed: %+v", views)
+	}
+	for id, code := range map[string]int{private.ID: 404, saved.ID: 204} {
+		if r := policyRequest(router, cookie, "DELETE", path+"/"+id, ""); r.Code != code {
+			t.Fatalf("delete %s = %d, want %d", id, r.Code, code)
+		}
+	}
+}
+
+func TestExplorerGroupingOnlyUsesAuthorizedReportLabelsAndObservedPrefixes(t *testing.T) {
+	database, _, cookie, _ := rbacFixture(t, "admin", "server", "dev")
+	router := NewRouter(database, &config.Config{InventoryEnabled: true}, nil, nil)
+	const path = "/api/inventory/explorer"
+	for i, address := range []struct {
+		host, ip, state string
+		bits            int
+	}{
+		{"dev", "10.0.2.43", "fresh", 24},
+		{"dev", "2001:db8:12::7", "fresh", 64},
+		{"dev", "fe80::1", "fresh", 64},
+		{"dev", "10.0.3.43", "retired", 24},
+		{"prod", "10.0.4.43", "fresh", 24},
+	} {
+		id := fmt.Sprintf("%064x", i+1)
+		resource := inventory.Resource{ID: id, ServerID: address.host, Kind: "address", NaturalKey: address.ip, DisplayName: address.ip, Source: "fixture", DataState: address.state, LastVerifiedAt: time.Now()}
+		if err := database.Create(&resource).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Exec("INSERT INTO inventory_addresses(resource_id,interface_name,address,prefix_length,scope) VALUES(?,'eth0',?,?,'global')", id, address.ip, address.bits).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for host, env := range map[string]string{"dev": "staging", "prod": "HIDDEN-ENV"} {
+		row := inventory.DocumentNotes{ServerID: host, Metadata: inventory.DocumentMetadata{Environment: env}, Notes: "HIDDEN-NOTES", Revision: 1, UpdatedAt: time.Now()}
+		if err := database.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(environment string) {
+		t.Helper()
+		r := policyRequest(router, cookie, "GET", path, "")
+		var page inventory.ExplorerPage
+		if r.Code != 200 || strings.Contains(r.Body.String(), "HIDDEN") || strings.Contains(r.Body.String(), "10.0.4.") || json.Unmarshal(r.Body.Bytes(), &page) != nil || len(page.Hosts) != 1 || page.Hosts[0].Environment != environment {
+			t.Fatalf("grouping scope: %d %s", r.Code, r.Body)
+		}
+		if len(page.Relationships) != 0 || len(page.Items) != 4 {
+			t.Fatalf("unexpected grouping observations: %+v", page)
+		}
+		for i, expected := range []string{"10.0.2.0/24", "2001:db8:12::/64", "", ""} {
+			if page.Items[i].Subnet != expected {
+				t.Errorf("subnet = %q, want %q", page.Items[i].Subnet, expected)
+			}
+		}
+	}
+	read("staging")
+	if err := database.Exec("DELETE FROM role_permissions WHERE role_id='admin' AND permission_key='inventory.export'").Error; err != nil {
+		t.Fatal(err)
+	}
+	read("")
 }
 
 func TestExplorerRequiresIntersectingHostPermissions(t *testing.T) {
