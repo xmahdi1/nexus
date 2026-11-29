@@ -4,7 +4,7 @@ import { api, type GitHubWorkflowFile, type GitHubChange } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { useConfirm } from '@/composables/useConfirm';
 import { yamlIssues } from '@/lib/yaml-assist';
-import { workflowDiff } from '@/lib/workflow-diff';
+import { textDiff } from '@/lib/text-diff';
 import YamlTextEditor from '@/components/YamlTextEditor.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
@@ -32,7 +32,7 @@ const readable = computed(
 );
 const writable = computed(() => readable.value && can('github.workflows.write', props.serverId));
 const sameBranch = computed(() => !!snapshot.value && snapshot.value.baseBranch === branch.value);
-const diff = computed(() => (snapshot.value ? workflowDiff(snapshot.value.content, content.value) : ''));
+const diff = computed(() => (snapshot.value ? textDiff(snapshot.value.content, content.value) : ''));
 const issues = computed(() => yamlIssues(content.value));
 const ready = computed(
   () =>

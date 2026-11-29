@@ -1,5 +1,8 @@
-// A review hunk with shared prefix/suffix elided. It is not a patch applier.
-export function workflowDiff(original: string, edited: string): string {
+export function textDiff(
+  original: string,
+  edited: string,
+  labels = { before: 'Original', after: 'Edited' },
+): string {
   if (original === edited) return '';
   const lines = (text: string) => {
     const result = text.split('\n');
@@ -23,8 +26,8 @@ export function workflowDiff(original: string, edited: string): string {
   const oldEnd = before.length - suffix,
     newEnd = after.length - suffix;
   return [
-    '--- Original',
-    '+++ Edited',
+    '--- ' + labels.before,
+    '+++ ' + labels.after,
     `@@ -${start + 1},${oldEnd - start + context} +${start + 1},${newEnd - start + context} @@`,
     ...before.slice(start, prefix).map((line) => ' ' + line),
     ...before.slice(prefix, oldEnd).map((line) => '-' + line),

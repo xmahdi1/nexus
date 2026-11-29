@@ -544,6 +544,18 @@ export interface InventoryDocumentNotes {
   notes: string;
   revision: number;
 }
+export interface InventoryDocumentRevisionInfo {
+  revision: number;
+  updatedAt: string;
+}
+export interface InventoryDocumentRevision extends InventoryDocumentRevisionInfo {
+  notes: string;
+}
+export interface InventoryDocumentHistory {
+  items: InventoryDocumentRevisionInfo[];
+  before?: number;
+  selected?: InventoryDocumentRevision;
+}
 export interface InventoryDocument {
   serverName: string;
   manual: InventoryDocumentNotes;
@@ -1652,6 +1664,19 @@ export const api = {
       request<InventoryDocument>('GET', inventoryDocumentPath(id, resourceId)),
     saveNotes: (id: string, notes: InventoryDocumentNotes, resourceId?: string) =>
       request<InventoryDocumentNotes>('PUT', inventoryDocumentPath(id, resourceId), notes),
+    documentHistory: (
+      id: string,
+      resourceId: string | undefined,
+      query: { before?: number; revision?: number } = {},
+    ) => {
+      const params = new URLSearchParams();
+      if (query.before !== undefined) params.set('before', String(query.before));
+      if (query.revision !== undefined) params.set('revision', String(query.revision));
+      return request<InventoryDocumentHistory>(
+        'GET',
+        inventoryDocumentPath(id, resourceId) + '/revisions?' + params,
+      );
+    },
   },
   audit: {
     inspect: (operationId: string) =>

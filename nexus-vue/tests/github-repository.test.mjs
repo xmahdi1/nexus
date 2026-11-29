@@ -13,9 +13,9 @@ const transpile = (source) =>
     },
   }).outputText;
 const diffModule = module(
-  transpile(readFileSync(new URL('../src/lib/workflow-diff.ts', import.meta.url), 'utf8')),
+  transpile(readFileSync(new URL('../src/lib/text-diff.ts', import.meta.url), 'utf8')),
 );
-const { workflowDiff } = await import(diffModule);
+const { textDiff } = await import(diffModule);
 async function component(name, key, fixture) {
   const cleanup = [];
   fixture.vue = {
@@ -33,7 +33,7 @@ async function component(name, key, fixture) {
     '@/lib/auth': module(`export const can=${base}.can`),
     '@/composables/useConfirm': module(`export const useConfirm=${base}.useConfirm`),
     '@/lib/yaml-assist': module('export const yamlIssues=()=>[]'),
-    '@/lib/workflow-diff': diffModule,
+    '@/lib/text-diff': diffModule,
   };
   for (const name of ['ui/Button', 'ui/Input', 'YamlTextEditor'])
     modules[`@/components/${name}.vue`] = module('export default {}');
@@ -66,11 +66,15 @@ async function component(name, key, fixture) {
   };
 }
 test('workflow diff is plain text and reports edits and final newline changes', () => {
-  const diff = workflowDiff('name: Old\non: [push]\n', 'name: New\non: [push]\n');
+  const diff = textDiff('name: Old\non: [push]\n', 'name: New\non: [push]\n');
   assert.match(diff, /-name: Old/);
   assert.match(diff, /\+name: New/);
-  assert.equal(workflowDiff('a', 'a'), '');
-  assert.match(workflowDiff('a', 'a\n'), /final newline/);
+  assert.equal(textDiff('a', 'a'), '');
+  assert.match(textDiff('a', 'a\n'), /final newline/);
+  assert.match(
+    textDiff('a', 'b', { before: 'Revision 1', after: 'Saved revision 2' }),
+    /^--- Revision 1\n\+\+\+ Saved revision 2/,
+  );
 });
 test('repository workflow review retains unknown writes and discards late file reads', async () => {
   const grants = vue.ref(new Set(['github.workflows.read', 'github.workflows.write', 'secrets.use']));
