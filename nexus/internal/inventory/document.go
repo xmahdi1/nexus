@@ -22,10 +22,11 @@ var ErrDocumentInput = errors.New("invalid inventory notes")
 var ErrDocumentConflict = errors.New("inventory notes changed")
 
 type DocumentNotes struct {
-	ServerID  string    `gorm:"primaryKey" json:"-"`
-	Notes     string    `json:"notes"`
-	Revision  int       `json:"revision"`
-	UpdatedAt time.Time `json:"-"`
+	Metadata  DocumentMetadata `gorm:"embedded" json:"metadata"`
+	ServerID  string           `gorm:"primaryKey" json:"-"`
+	Notes     string           `json:"notes"`
+	Revision  int              `json:"revision"`
+	UpdatedAt time.Time        `json:"-"`
 }
 
 func (DocumentNotes) TableName() string { return "inventory_documents" }
@@ -119,7 +120,7 @@ func validDocumentNotes(body string, revision int) bool {
 	return len(body) <= MaxNoteBytes && utf8.ValidString(body) && !strings.ContainsRune(body, 0) && revision >= 0 && revision < 1<<31-1
 }
 
-func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, server, body string, revision int) (DocumentNotes, error) {
+func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, server, body string, revision int, metadata ...*DocumentMetadata) (DocumentNotes, error) {
 	var result DocumentNotes
 	if !validDocumentNotes(body, revision) {
 		return result, ErrDocumentInput
@@ -145,14 +146,19 @@ func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, se
 		if revision != result.Revision {
 			return ErrDocumentConflict
 		}
-		if body == result.Notes {
+		details, valid := editedMetadata(result.Metadata, metadata)
+		if !valid {
+			return ErrDocumentInput
+		}
+		if body == result.Notes && details == result.Metadata {
 			return nil
 		}
+		result.Metadata = details
 		result.Notes, result.Revision, result.UpdatedAt = body, revision+1, time.Now().UTC()
 		if revision == 0 {
 			err = tx.Create(&result).Error
 		} else {
-			err = tx.Model(&result).Select("notes", "revision", "updated_at").Updates(&result).Error
+			err = tx.Model(&result).Select("notes", "revision", "updated_at", "summary", "purpose", "owner", "environment", "tags").Updates(&result).Error
 		}
 		if err != nil {
 			return err
@@ -178,7 +184,9 @@ func markdownText(value string) string {
 
 func renderDocument(report Document) string {
 	var doc strings.Builder
-	fmt.Fprintf(&doc, "# %s\n\n## Observed inventory\n\n", markdownText(report.ServerName))
+	fmt.Fprintf(&doc, "# %s\n\n", markdownText(report.ServerName))
+	writeDocumentMetadata(&doc, report.Notes.Metadata)
+	doc.WriteString("## Observed inventory\n\n")
 	writeDocumentEvidence(&doc, report)
 	if report.Limited {
 		fmt.Fprintf(&doc, "This report includes the first %d active inventory records. See Inventory for more.\n\n", documentResourceLimit)
