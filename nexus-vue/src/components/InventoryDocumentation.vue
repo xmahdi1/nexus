@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { api, type InventoryDocument } from '@/lib/api';
 import { can } from '@/lib/auth';
+import InventoryDocumentHistory from './InventoryDocumentHistory.vue';
 import Button from './ui/Button.vue';
 
 const props = defineProps<{ serverId: string; resourceId?: string }>();
@@ -132,6 +133,13 @@ function download(format: 'md' | 'json') {
           >
         </div>
       </div>
+      <InventoryDocumentHistory
+        v-if="report.manual.revision > 0"
+        :key="report.manual.revision"
+        :server-id="serverId"
+        :resource-id="resourceId"
+        :current="report.manual"
+      />
       <div class="flex flex-wrap gap-2">
         <Button variant="outline" :disabled="busy" @click="download('md')">Download Markdown</Button>
         <Button variant="outline" :disabled="busy" @click="download('json')">Download JSON</Button>

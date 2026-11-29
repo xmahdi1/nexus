@@ -99,6 +99,23 @@ try {
   assert.equal(await notes.inputValue(), '', 'manual notes carried into another asset');
   assert.equal(mutations.length, 1, 'report caused an unexpected mutation');
   assert.ok(mutations[0].endsWith('/resources/' + '1'.padStart(64, '0') + '/documentation'));
+  await page.getByRole('button', { name: unsafeName, exact: true }).click();
+  await report.getByRole('button', { name: 'Generate report', exact: true }).click();
+  const nextRunbook = 'Verify the service health after a restart.';
+  await notes.fill(nextRunbook);
+  await report.getByRole('button', { name: 'Save notes', exact: true }).click();
+  await refresh.waitFor();
+  const draft = 'Unsaved draft should stay out of the comparison.';
+  await notes.fill(draft);
+  await report.getByText('Note history', { exact: true }).click();
+  await report.getByRole('button', { name: 'Compare revision 1', exact: true }).click();
+  const changes = report.getByLabel('Note changes', { exact: true });
+  await changes.waitFor();
+  const diff = await changes.textContent();
+  assert.ok(diff.includes('-' + runbook) && diff.includes('+' + nextRunbook));
+  assert.ok(!diff.includes(draft));
+  assert.equal(await notes.inputValue(), draft);
+  assert.equal(mutations.length, 2, 'reading history should not create a revision');
   mutations.length = 0;
   assert.deepEqual(errors, []);
   await page.goto(url + '/search');
@@ -125,7 +142,7 @@ try {
   await searchReport.getByRole('button', { name: 'Generate report', exact: true }).click();
   assert.equal(
     await searchReport.getByRole('textbox', { name: 'Manual notes', exact: true }).inputValue(),
-    runbook,
+    nextRunbook,
   );
   assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
   assert.equal(await page.locator('img[src="x"]').count(), 0);

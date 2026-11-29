@@ -157,6 +157,9 @@ func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, se
 		if err != nil {
 			return err
 		}
+		if err := recordDocumentRevision(tx, hostDocumentHistory, server, result); err != nil {
+			return err
+		}
 		return policy.Record(access.User.ID, "inventory.documentation.notes", server, "saved", "")
 	})
 	return result, err

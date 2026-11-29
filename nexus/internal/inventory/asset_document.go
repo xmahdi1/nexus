@@ -32,7 +32,7 @@ func observeAsset(tx *gorm.DB, server, id string) (Resource, error) {
 
 func assetNotes(tx *gorm.DB, id string) (DocumentNotes, error) {
 	var notes DocumentNotes
-	err := tx.Table("inventory_asset_documents").Select("notes", "revision").
+	err := tx.Table(assetDocumentHistory.table).Select("notes", "revision").
 		Order("revision DESC").Take(&notes, "resource_id=?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = nil
@@ -124,9 +124,7 @@ func (s *Service) SaveAssetNotes(ctx context.Context, access *auth.Access, serve
 			return nil
 		}
 		notes = DocumentNotes{Notes: body, Revision: revision + 1, UpdatedAt: time.Now().UTC()}
-		if err := tx.Table("inventory_asset_documents").Create(map[string]any{
-			"resource_id": id, "notes": body, "revision": notes.Revision, "updated_at": notes.UpdatedAt,
-		}).Error; err != nil {
+		if err := recordDocumentRevision(tx, assetDocumentHistory, id, notes); err != nil {
 			return err
 		}
 		return policy.Record(actor, "inventory.documentation.asset.notes", id, "saved", "")

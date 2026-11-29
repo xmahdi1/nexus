@@ -93,6 +93,11 @@ func TestInventoryControlsUpgradePreservesHistoryAndDoesNotEnableSchedules(t *te
 	if trigger != "manual" || lastRun != "" || notes != "preserved notes" || after != `{"name":"preserved"}` {
 		t.Fatal("upgrade changed existing observations", trigger, lastRun, notes, after)
 	}
+	var revision int
+	err := database.Raw("SELECT notes, revision FROM inventory_document_history WHERE server_id='fixture'").Row().Scan(&notes, &revision)
+	if err != nil || notes != "preserved notes" || revision != 3 {
+		t.Fatal("upgrade lost the saved host revision", notes, revision, err)
+	}
 }
 
 func TestAnsibleMigrationPreservesExistingInvocationsAndIndexes(t *testing.T) {

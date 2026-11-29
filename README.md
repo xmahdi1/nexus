@@ -10,9 +10,9 @@ Nexus is a self-hosted dashboard for Linux infrastructure. Connect your servers 
 ![Nexus dashboard showing three fictional servers](.github/media/dashboard.png)
 
 <details>
-<summary>Watch a short tour of the dashboard, servers, and services</summary>
+<summary>Watch a tour of server inventory, topology, search, and reports</summary>
 
-![Nexus demo navigating between the dashboard, server list, and service bookmarks](.github/media/navigation.gif)
+![Nexus demo opening a server, exploring its topology, searching for a container, and comparing report notes](.github/media/navigation.gif)
 
 </details>
 
