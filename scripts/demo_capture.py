@@ -36,6 +36,9 @@ READ_PATHS = {
     "/backups",
     "/favicon.ico",
     "/logo.svg",
+    "/nexus-icon.svg",
+    "/icons/favicon-32.png",
+    "/icons/apple-touch-icon.png",
     "/icons/icon.png",
     "/api/auth/permissions",
     "/api/auth/me",
@@ -51,6 +54,7 @@ READ_PATHS = {
     "/api/servers/edge/inventory/history",
     "/api/servers/edge/inventory/relationships",
     "/api/inventory/explorer",
+    "/api/inventory/explorer/views",
     "/api/inventory/search",
     f"/api/servers/edge/inventory/resources/{'c' * 64}/documentation",
     f"/api/servers/edge/inventory/resources/{'c' * 64}/documentation/revisions",
@@ -279,6 +283,9 @@ def forward_to(host, port, origin):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                # Browser navigation can close the socket after the headers.
+                return
             except (OSError, http.client.HTTPException):
                 self.send_error(502)
             finally:
