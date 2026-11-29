@@ -85,8 +85,7 @@ func (h *DockerHandler) containerAction(
 	r *http.Request,
 	fn func(*docker.Client, string) error,
 ) {
-	if h.supervised {
-		writeErr(w, "Use supervised operation controls with a request ID.", "supervised_operation_required", 409)
+	if !legacyOperationsAllowed(w, r, h.db, h.supervised) {
 		return
 	}
 	client, ok := h.dockerClient(w, r, chi.URLParam(r, "id"))

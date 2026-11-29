@@ -6,6 +6,7 @@ import (
 
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/automation"
+	"github.com/xmahdi1/nexus/internal/features"
 )
 
 // InventorySession is only installed for the exact read-only inventory route.
@@ -23,7 +24,7 @@ func InventorySession(service *automation.InventoryService, enabled bool) func(h
 				authError(w, 401, "invalid_inventory_credential", "Inventory credential expired or revoked.")
 				return
 			}
-			if !enabled {
+			if !features.Enabled(service.DB, features.Ansible, enabled) {
 				authError(w, 404, "feature_disabled", "Automation is disabled.")
 				return
 			}

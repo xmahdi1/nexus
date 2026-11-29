@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/githubrunner"
 	"strings"
 	"sync"
@@ -54,14 +55,17 @@ func New(database *gorm.DB, key []byte, pool *nexusssh.Pool, sessions *auth.Serv
 // Allowed checks the issuing session's expiry, admission, credential epoch,
 // current grants and protected-group MFA without extending that session's life.
 func (s *Service) Allowed(run models.SupervisedRun) bool {
-	if !s.Enabled || s.Sessions == nil || run.Kind != "operation" || run.TaskID != "" {
+	if !s.enabledNow() || s.Sessions == nil || run.Kind != "operation" || run.TaskID != "" {
 		return false
 	}
 	spec, ok := remoteaction.Find(run.Action)
 	if !ok {
 		return false
 	}
-	if (strings.HasPrefix(spec.ID, "ansible-environment-") || spec.ID == "github-runner") && !s.AutomationEnabled {
+	if strings.HasPrefix(spec.ID, "ansible-environment-") && !features.Enabled(s.DB, features.Ansible, s.AutomationEnabled) {
+		return false
+	}
+	if spec.ID == "github-runner" && !features.Enabled(s.DB, features.GitHub, s.AutomationEnabled) {
 		return false
 	}
 	access, err := s.Sessions.AccessForSession(run.SourceSessionID, run.ActorID)
@@ -94,7 +98,7 @@ func (s *Service) StartRunner(ctx context.Context, actor, session, server string
 }
 func (s *Service) start(ctx context.Context, actor, session, server, id, action, path, cid string, input []byte, publicContext string, runtime int) (models.SupervisedRun, error) {
 	var run models.SupervisedRun
-	if !s.Enabled {
+	if !s.enabledNow() {
 		return run, ErrDisabled
 	}
 	if !remoteaction.ValidID(id) {
@@ -289,3 +293,5 @@ func (s *Service) Run(ctx context.Context) {
 		}
 	}()
 }
+
+func (s *Service) enabledNow() bool { return features.Enabled(s.DB, features.Operations, s.Enabled) }

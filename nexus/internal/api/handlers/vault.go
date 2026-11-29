@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/xmahdi1/nexus/internal/audit"
+	"github.com/xmahdi1/nexus/internal/features"
 	"net/http"
 	"time"
 
@@ -29,7 +30,7 @@ func NewVaultHandler(db *gorm.DB, key []byte, pool *nexusssh.Pool, enabled bool)
 }
 func (h *VaultHandler) available(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.enabled {
+	if !features.Enabled(h.db, features.Vault, h.enabled) {
 		writeErr(w, "Vault integration is disabled.", "feature_disabled", 409)
 		return false
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/jobsupervisor"
 	"github.com/xmahdi1/nexus/internal/models"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
@@ -52,7 +53,7 @@ func NewRuntime(service *Service, pool *nexusssh.Pool, supervised bool) *Runtime
 }
 
 func (r *Runtime) Allowed(run models.SupervisedRun) bool {
-	if !r.Supervised || !r.Enabled || run.Kind != "ansible" || run.TaskID != "" {
+	if !r.supervisedNow() || !r.enabledNow() || run.Kind != "ansible" || run.TaskID != "" {
 		return false
 	}
 	plan, err := r.AuthorizedPlan(run.OperationContext)
@@ -66,7 +67,7 @@ func (r *Runtime) Start(ctx context.Context, a *auth.Access, server, planID, ide
 }
 func (r *Runtime) start(ctx context.Context, a *auth.Access, server, planID, identity string, tokens map[string]string, queueID string) (models.SupervisedRun, error) {
 	var run models.SupervisedRun
-	if !r.Supervised || !r.Enabled {
+	if !r.supervisedNow() || !r.enabledNow() {
 		return run, ErrDisabled
 	}
 	if !ValidExecutionID(identity) || !idPattern.MatchString(planID) || len(tokens) > 10 {
@@ -363,4 +364,8 @@ func (r *Runtime) Run(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+func (r *Runtime) supervisedNow() bool {
+	return features.Enabled(r.DB, features.Operations, r.Supervised)
 }

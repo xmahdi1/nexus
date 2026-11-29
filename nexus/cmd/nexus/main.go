@@ -135,9 +135,7 @@ func main() {
 
 	sched := scheduler.New(database, []byte(cfg.EncryptionKey), pool, cfg.JobSupervisionEnabled)
 	sched.Start()
-	if cfg.InventoryEnabled {
-		(&inventory.Service{DB: database, Adapter: &inventory.SSHAdapter{DB: database, Key: cfg.EncryptionKey, Pool: pool}}).Run(ctx)
-	}
+	(&inventory.Service{DB: database, EnabledDefault: &cfg.InventoryEnabled, Adapter: &inventory.SSHAdapter{DB: database, Key: cfg.EncryptionKey, Pool: pool}}).Run(ctx)
 	operations.New(database, cfg.EncryptionKey, pool, auth.NewService(database, cfg), cfg.OperationSupervisionEnabled, cfg.AutomationEnabled).Run(ctx)
 	ansible.NewRuntime(&ansible.Service{DB: database, Key: cfg.EncryptionKey, Sessions: auth.NewService(database, cfg), Enabled: cfg.AutomationEnabled, VaultEnabled: cfg.VaultEnabled}, pool, cfg.OperationSupervisionEnabled).Run(ctx)
 

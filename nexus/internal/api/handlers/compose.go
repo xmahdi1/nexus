@@ -106,8 +106,7 @@ func (h *ComposeHandler) Write(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ComposeHandler) Up(w http.ResponseWriter, r *http.Request) {
-	if h.supervised {
-		writeErr(w, "Use supervised operation controls with a request ID.", "supervised_operation_required", 409)
+	if !legacyOperationsAllowed(w, r, h.db, h.supervised) {
 		return
 	}
 	h.composeAction(w, r, func(c *nexusssh.Pool, s *models.Server, pk []byte, path string) (string, error) {
@@ -120,8 +119,7 @@ func (h *ComposeHandler) Up(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ComposeHandler) Down(w http.ResponseWriter, r *http.Request) {
-	if h.supervised {
-		writeErr(w, "Use supervised operation controls with a request ID.", "supervised_operation_required", 409)
+	if !legacyOperationsAllowed(w, r, h.db, h.supervised) {
 		return
 	}
 	h.composeAction(w, r, func(c *nexusssh.Pool, s *models.Server, pk []byte, path string) (string, error) {

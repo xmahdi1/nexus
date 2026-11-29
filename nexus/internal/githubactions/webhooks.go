@@ -216,7 +216,7 @@ func (s *Service) ReceiveWebhook(ctx context.Context, endpoint, event, delivery,
 	return inside.receiveWebhook(endpoint, event, delivery, signature, body)
 }
 func (s *Service) receiveWebhook(endpoint, event, delivery, signature string, body []byte) (bool, error) {
-	if !s.Enabled {
+	if !s.enabledNow() {
 		return false, ErrDisabled
 	}
 	if !ValidRequestID(endpoint) || !validDelivery(delivery) || len(body) > 512<<10 || !utf8.Valid(body) || (event != "ping" && event != "workflow_run") {

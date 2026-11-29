@@ -14,6 +14,8 @@ import (
 )
 
 type Config struct {
+	// Tool booleans are immutable environment defaults. Persisted Settings
+	// choices take precedence when services admit work.
 	BackupsEnabled              bool
 	BackupWorkRoot              string
 	AutomationEnabled           bool

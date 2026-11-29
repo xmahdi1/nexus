@@ -185,6 +185,8 @@ func init() {
 	register("POST", "/api/automation/ansible/tokens", "collection", "ansible.inventory.read servers.read")
 	register("DELETE", "/api/automation/ansible/tokens/{tokenId}", "collection", "ansible.inventory.read servers.read")
 	self("GET", "/api/features")
+	register("GET", "/api/settings/tools", "global", "settings.manage")
+	register("PUT", "/api/settings/tools/{tool}", "global", "settings.manage")
 	self("GET", "/api/version")
 	for _, action := range remoteaction.Catalog() {
 		register("POST", "/api/servers/{id}/operations/"+action.Route, "server", strings.Join(action.Permissions, " "))

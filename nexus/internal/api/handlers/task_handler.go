@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/xmahdi1/nexus/internal/audit"
+	"github.com/xmahdi1/nexus/internal/features"
 	"net/http"
 	"strings"
 	"time"
@@ -57,7 +58,7 @@ func (h *TasksHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if input.IntervalMinutes == 0 {
 		input.IntervalMinutes = 60
 	}
-	if input.Supervised != nil && *input.Supervised && !h.supervisionEnabled {
+	if input.Supervised != nil && *input.Supervised && !features.Enabled(h.db, features.Jobs, h.supervisionEnabled) {
 		writeErr(w, "Job supervision is disabled.", "feature_disabled", 409)
 		return
 	}
@@ -86,7 +87,7 @@ func (h *TasksHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "Invalid task input.", "bad_request", 400)
 		return
 	}
-	if input.Supervised != nil && *input.Supervised && !h.supervisionEnabled {
+	if input.Supervised != nil && *input.Supervised && !features.Enabled(h.db, features.Jobs, h.supervisionEnabled) {
 		writeErr(w, "Job supervision is disabled.", "feature_disabled", 409)
 		return
 	}
@@ -155,7 +156,7 @@ func (h *TasksHandler) RunNow(w http.ResponseWriter, r *http.Request) {
 		if taskBlocked(task) {
 			return errTaskRunning
 		}
-		if task.Supervised && !h.supervisionEnabled {
+		if task.Supervised && !features.Enabled(h.db, features.Jobs, h.supervisionEnabled) {
 			return errSupervisionDisabled
 		}
 		past := time.Now().UTC().Add(-time.Second)
