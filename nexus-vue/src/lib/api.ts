@@ -489,17 +489,30 @@ export interface ExplorerResource {
   dataState: string;
   lastVerifiedAt: string;
   details: unknown;
+  subnet?: string;
 }
 export interface ExplorerHost {
   id: string;
   name: string;
   tags: string;
+  environment?: string;
   collectionStatus: string;
   collectionWarning: string;
   collectedAt: string | null;
   freshnessMinutes: number;
   sources: InventorySourceResult[];
 }
+export interface ExplorerViewSettings {
+  serverId: string;
+  mode: 'table' | 'tree' | 'graph';
+  layer: 'all' | 'network' | 'runtime' | 'storage' | 'proxy';
+  state: 'all' | 'fresh' | 'stale' | 'retired';
+  groupBy: 'host' | 'environment' | 'subnet';
+  zoom: number;
+}
+export type SavedExplorerView =
+  | { id: string; unavailable: true }
+  | (ExplorerViewSettings & { id: string; name: string; unavailable?: false });
 export interface ExplorerPage {
   items: ExplorerResource[];
   hosts: ExplorerHost[];
@@ -1670,6 +1683,11 @@ export const api = {
       request<InventorySearchPage>('GET', `/inventory/search?${new URLSearchParams(options).toString()}`),
     explorer: (options: { serverId?: string; after?: string; hostsAfter?: string } = {}) =>
       request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),
+    explorerViews: () => request<SavedExplorerView[]>('GET', '/inventory/explorer/views'),
+    saveExplorerView: (name: string, settings: ExplorerViewSettings) =>
+      request<SavedExplorerView>('POST', '/inventory/explorer/views', { name, ...settings }),
+    deleteExplorerView: (id: string) =>
+      request<void>('DELETE', `/inventory/explorer/views/${encodeURIComponent(id)}`),
     policy: (id: string) =>
       request<InventoryPolicy>('GET', `/servers/${encodeURIComponent(id)}/inventory/policy`),
     savePolicy: (id: string, input: InventoryPolicyInput) =>

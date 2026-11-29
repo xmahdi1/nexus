@@ -179,12 +179,34 @@ try {
   await page.getByText('No matches in the checked inventory.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Continue searching', exact: true }).count(), 0);
   assert.deepEqual(mutations, [], 'Search performed a mutation');
+  await page.goto(url + '/explorer');
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  const grouping = page.getByLabel('Group hosts by', { exact: true });
+  await grouping.selectOption('environment');
+  await page.getByRole('heading', { name: 'Environment unavailable', exact: true }).waitFor();
+  await page.getByText('Saved Explorer views', { exact: true }).click();
+  await page.getByLabel('View name', { exact: true }).fill('Environment overview');
+  await page.getByRole('button', { name: 'Save current view', exact: true }).click();
+  const savedViews = page.getByLabel('Saved view', { exact: true });
+  await savedViews
+    .getByRole('option', { name: 'Environment overview', exact: true, includeHidden: true })
+    .waitFor({ state: 'attached' });
+  await page.reload();
+  await page.getByText('Saved Explorer views', { exact: true }).click();
+  await savedViews.selectOption({ label: 'Environment overview' });
+  await page.getByRole('button', { name: 'Open view', exact: true }).click();
+  assert.equal(await grouping.inputValue(), 'environment');
+  await page.getByRole('button', { name: 'Remove view', exact: true }).click();
+  await savedViews
+    .getByRole('option', { name: 'Environment overview', exact: true, includeHidden: true })
+    .waitFor({ state: 'detached' });
+  assert.equal(mutations.length, 2, 'saved views made unexpected mutations');
   assert.deepEqual(errors, []);
   console.log(
     'Search browser passed: real API paging, CIDR hosts, related resources, keyboard/mobile inspection and escaped labels.',
   );
   console.log(
-    'Explorer browser passed: real API paging, table/tree/graph, keyboard/mobile inspection, stale/partial evidence and escaped labels.',
+    'Explorer browser passed: real API paging, table/tree/graph, keyboard/mobile inspection, grouped hosts, saved views and escaped labels.',
   );
   await context.close();
 } finally {

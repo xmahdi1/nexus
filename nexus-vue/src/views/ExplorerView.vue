@@ -1,16 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue';
-import { api, type ExplorerHost, type ExplorerResource, type InventoryRelationship } from '@/lib/api';
+import {
+  api,
+  type ExplorerHost,
+  type ExplorerResource,
+  type ExplorerViewSettings,
+  type InventoryRelationship,
+} from '@/lib/api';
 import { can, canAny, verifySession } from '@/lib/auth';
-import { explorerLayers, layoutObserved, observedLinks } from '@/lib/explorer';
+import { explorerLayers, groupExplorerHosts, layoutObserved, observedLinks } from '@/lib/explorer';
 import AppLayout from '@/components/AppLayout.vue';
+import ExplorerSavedViews from '@/components/ExplorerSavedViews.vue';
 import InventoryDocumentation from '@/components/InventoryDocumentation.vue';
 import Button from '@/components/ui/Button.vue';
 
 const serverId = ref(''),
-  layer = ref('all'),
-  state = ref('all');
-const view = ref<'table' | 'tree' | 'graph'>('table');
+  layer = ref<ExplorerViewSettings['layer']>('all'),
+  state = ref<ExplorerViewSettings['state']>('all');
+const view = ref<ExplorerViewSettings['mode']>('table');
+const groupBy = ref<ExplorerViewSettings['groupBy']>('host');
 const items = ref<ExplorerResource[]>([]),
   hosts = ref<ExplorerHost[]>([]);
 const hostChoices = ref<ExplorerHost[]>([]);
@@ -30,17 +38,35 @@ let generation = 0,
   alive = true,
   timer: ReturnType<typeof setInterval> | undefined;
 const allowed = (id: string) => can('servers.read', id) && can('inventory.read', id);
-const hostOptions = computed(() => hostChoices.value.filter((host) => allowed(host.id)));
+const hostOptions = computed(() => {
+  const options = hostChoices.value.filter((host) => allowed(host.id));
+  const focused = visibleHosts.value.find((host) => host.id === serverId.value);
+  return focused && !options.some((host) => host.id === focused.id) ? [...options, focused] : options;
+});
 const visibleHosts = computed(() => hosts.value.filter((host) => allowed(host.id)));
 const hostNames = computed(() => new Map(visibleHosts.value.map((host) => [host.id, host.name])));
+const scopedItems = computed(() => items.value.filter((item) => allowed(item.serverId)));
+const hostSections = computed(() => {
+  const hosts =
+    groupBy.value === 'environment'
+      ? visibleHosts.value.map((host) =>
+          can('inventory.export', host.id) ? host : { ...host, environment: undefined },
+        )
+      : visibleHosts.value;
+  return groupExplorerHosts(hosts, scopedItems.value, groupBy.value);
+});
 const visible = computed(() =>
-  items.value.filter(
+  scopedItems.value.filter(
     (item) =>
-      allowed(item.serverId) &&
       (layer.value === 'all' || explorerLayers[layer.value]?.includes(item.kind)) &&
       (state.value === 'all' || item.dataState === state.value),
   ),
 );
+const visibleCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const item of visible.value) counts.set(item.serverId, (counts.get(item.serverId) ?? 0) + 1);
+  return counts;
+});
 const visibleLinks = computed(() => observedLinks(visible.value, links.value));
 const inspected = computed(() => visible.value.find((item) => item.id === selected.value));
 const inspectedLink = computed(() => visibleLinks.value.find((link) => link.id === selectedLink.value));
@@ -143,6 +169,17 @@ async function load(mode: 'replace' | 'resources' | 'hosts' = 'replace') {
 function focusHost(id: string) {
   serverId.value = id;
   selected.value = '';
+}
+function openSavedView(settings: ExplorerViewSettings) {
+  if (settings.serverId && !allowed(settings.serverId)) return;
+  view.value = settings.mode;
+  layer.value = settings.layer;
+  state.value = settings.state;
+  groupBy.value = settings.groupBy;
+  zoom.value = settings.zoom;
+  focusHost(settings.serverId);
+  selectedLink.value = '';
+  graphPage.value = 0;
 }
 watch(serverId, () => {
   clear(true);
@@ -249,6 +286,11 @@ onUnmounted(() => {
             >{{ visible.length }} loaded resources · {{ visibleLinks.length }} loaded links</span
           >
         </div>
+        <ExplorerSavedViews
+          v-if="canAny('servers.read') && canAny('inventory.read')"
+          :settings="{ serverId, mode: view, layer, state, groupBy, zoom }"
+          @open="openSavedView"
+        />
         <p class="text-xs text-muted-foreground">
           Filters apply to the loaded window. Discovery links describe observed configuration, not verified
           physical wiring or reachability.
@@ -312,20 +354,42 @@ onUnmounted(() => {
         <div v-else class="border rounded-lg p-3 space-y-3">
           <template v-if="!serverId">
             <p class="text-sm">Choose a host group to expand its observed links.</p>
-            <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-              <button
-                v-for="host in visibleHosts"
-                :key="host.id"
-                class="border rounded-lg text-left p-3 hover:bg-accent"
-                @click="focusHost(host.id)"
+            <label class="text-sm space-y-1">
+              Group hosts by
+              <select
+                v-model="groupBy"
+                aria-label="Group hosts by"
+                class="block border rounded-md bg-background p-2"
               >
-                <span class="block font-medium break-all">{{ host.name }}</span><span
-                  class="text-xs text-muted-foreground"
-                  >{{ visible.filter((item) => item.serverId === host.id).length }} loaded ·
-                  {{ host.collectionStatus }}</span
+                <option value="host">Host</option>
+                <option value="environment">Report environment</option>
+                <option value="subnet">Observed subnet</option>
+              </select>
+            </label>
+            <p v-if="groupBy === 'subnet'" class="text-xs text-muted-foreground">
+              Subnets come from loaded address observations. A host can appear in several subnets.
+            </p>
+            <section v-for="section in hostSections" :key="section.name" class="space-y-2">
+              <h2 v-if="groupBy !== 'host'" class="text-sm font-medium">
+                {{
+                  section.name || (groupBy === 'environment' ? 'Environment unavailable' : 'No loaded subnet')
+                }}
+              </h2>
+              <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                <button
+                  v-for="host in section.hosts"
+                  :key="host.id"
+                  class="border rounded-lg text-left p-3 hover:bg-accent"
+                  @click="focusHost(host.id)"
                 >
-              </button>
-            </div>
+                  <span class="block font-medium break-all">{{ host.name }}</span><span
+                    class="text-xs text-muted-foreground"
+                  >
+                    {{ visibleCounts.get(host.id) ?? 0 }} loaded · {{ host.collectionStatus }}
+                  </span>
+                </button>
+              </div>
+            </section>
           </template>
           <template v-else>
             <label class="text-sm flex gap-3 items-center"
