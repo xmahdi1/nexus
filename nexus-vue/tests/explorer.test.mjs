@@ -7,11 +7,35 @@ const source = readFileSync(new URL('../src/lib/explorer.ts', import.meta.url), 
 const code = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { layoutObserved, observedLinks } = await import(
+const { groupExplorerHosts, layoutObserved, observedLinks } = await import(
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 );
 const item = (id, serverId = 'one', kind = 'container') => ({ id, serverId, kind, displayName: id });
 const link = (id, from, to, serverId = 'one') => ({ id, sourceId: from, targetId: to, serverId });
+
+test('host grouping preserves multiple observed subnets and separates hosts without evidence', () => {
+  const hosts = [
+    { id: 'one', environment: 'staging' },
+    { id: 'two' },
+    { id: 'three', environment: 'staging' },
+  ];
+  const items = [
+    { serverId: 'one', subnet: '10.0.0.0/24' },
+    { serverId: 'one', subnet: '2001:db8::/64' },
+    { serverId: 'one', subnet: '10.0.0.0/24' },
+    { serverId: 'three', subnet: '10.0.0.0/24' },
+  ];
+  assert.deepEqual(groupExplorerHosts(hosts, items, 'host'), [{ name: '', hosts }]);
+  assert.deepEqual(groupExplorerHosts(hosts, items, 'environment'), [
+    { name: 'staging', hosts: [hosts[0], hosts[2]] },
+    { name: '', hosts: [hosts[1]] },
+  ]);
+  assert.deepEqual(groupExplorerHosts(hosts, items, 'subnet'), [
+    { name: '10.0.0.0/24', hosts: [hosts[0], hosts[2]] },
+    { name: '2001:db8::/64', hosts: [hosts[0]] },
+    { name: '', hosts: [hosts[1]] },
+  ]);
+});
 
 test('topology uses observed same-host endpoints without deriving identity from labels', () => {
   const nodes = [item('host', 'one', 'host'), item('a'), item('b', 'two')];

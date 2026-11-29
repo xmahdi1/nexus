@@ -1,4 +1,33 @@
-import type { ExplorerResource, InventoryRelationship } from './api';
+import type { ExplorerHost, ExplorerResource, ExplorerViewSettings, InventoryRelationship } from './api';
+
+export function groupExplorerHosts(
+  hosts: ExplorerHost[],
+  items: ExplorerResource[],
+  groupBy: ExplorerViewSettings['groupBy'],
+) {
+  if (groupBy === 'host') return [{ name: '', hosts }];
+  const subnets = new Map<string, Set<string>>();
+  if (groupBy === 'subnet') {
+    for (const { serverId, subnet } of items) {
+      if (!subnet) continue;
+      const prefixes = subnets.get(serverId) ?? new Set<string>();
+      prefixes.add(subnet);
+      subnets.set(serverId, prefixes);
+    }
+  }
+  const groups = new Map<string, ExplorerHost[]>();
+  for (const host of hosts) {
+    const names = groupBy === 'environment' ? [host.environment ?? ''] : (subnets.get(host.id) ?? ['']);
+    for (const name of names) {
+      const members = groups.get(name) ?? [];
+      members.push(host);
+      groups.set(name, members);
+    }
+  }
+  return Array.from(groups, ([name, hosts]) => ({ name, hosts })).sort(
+    (a, b) => Number(!a.name) - Number(!b.name) || a.name.localeCompare(b.name),
+  );
+}
 
 export const explorerLayers: Record<string, readonly string[]> = {
   network: ['host', 'interface', 'address', 'route', 'resolver', 'port'],

@@ -219,6 +219,18 @@ func TestActivationReconcilesCredentialsAndGatesAccounts(t *testing.T) {
 func TestActivationFailureRollsBack(t *testing.T) {
 	s, cfg := sessionFixture(t)
 	token := mustLogin(t, s, "", "current legacy password")
+	if err := s.DB.Exec(`INSERT INTO inventory_explorer_views(id,actor_id,name,server_id,mode,layer,state,group_by,zoom)
+		VALUES('fixture-view',?,'Overview','','graph','all','all','host',100)`, LegacyPrincipal).Error; err != nil {
+		t.Fatal(err)
+	}
+	viewActor := func() string {
+		t.Helper()
+		var actor string
+		if err := s.DB.Raw("SELECT actor_id FROM inventory_explorer_views WHERE id='fixture-view'").Scan(&actor).Error; err != nil {
+			t.Fatal(err)
+		}
+		return actor
+	}
 	if _, err := identity.BootstrapOwner(s.DB, identity.BootstrapOptions{Username: "owner", PasswordHash: cfg.PasswordHash}); err != nil {
 		t.Fatal(err)
 	}
@@ -234,9 +246,16 @@ func TestActivationFailureRollsBack(t *testing.T) {
 	if count != 0 {
 		t.Fatal("partial credential import retained")
 	}
+	if viewActor() != LegacyPrincipal {
+		t.Fatal("failed activation reassigned the view")
+	}
 	s.DB.Exec("DROP TRIGGER fail_activation")
 	if err := ActivateOwner(s.DB, cfg, "owner"); err != nil {
 		t.Fatal(err)
+	}
+	owner := mustAccess(t, s, mustLogin(t, s, "owner", "current legacy password"))
+	if viewActor() != owner.User.ID {
+		t.Fatal("activation did not carry over the saved view")
 	}
 }
 func TestMFAMigrationChallengesAndReplay(t *testing.T) {

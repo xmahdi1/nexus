@@ -63,6 +63,58 @@ func (h *InventoryHandler) Explorer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (h *InventoryHandler) ExplorerViews(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
+		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
+		return
+	}
+	access, ok := auth.FromContext(r.Context())
+	if !ok || !access.AuthorizedNow() {
+		writeErr(w, "Inventory access revoked.", "forbidden", 403)
+		return
+	}
+
+	var result any
+	var err error
+	status := http.StatusOK
+	switch r.Method {
+	case http.MethodGet:
+		result, err = h.service.ExplorerViews(r.Context(), access.User.ID)
+	case http.MethodPost:
+		var input inventory.ExplorerViewInput
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+			writeErr(w, "Invalid Explorer view.", "bad_request", 400)
+			return
+		}
+		result, err = h.service.CreateExplorerView(r.Context(), access, input)
+		status = http.StatusCreated
+	case http.MethodDelete:
+		err = h.service.DeleteExplorerView(r.Context(), access, chi.URLParam(r, "viewId"))
+		status = http.StatusNoContent
+	}
+	switch {
+	case !access.AuthorizedNow():
+		writeErr(w, "Inventory access revoked.", "forbidden", 403)
+	case errors.Is(err, authorization.ErrDenied) || errors.Is(err, gorm.ErrRecordNotFound):
+		writeErr(w, "Explorer view unavailable.", "not_found", 404)
+	case errors.Is(err, inventory.ErrExplorerViewName):
+		writeErr(w, "You already saved a view with that name.", "explorer_view_name", 409)
+	case errors.Is(err, inventory.ErrExplorerViewLimit):
+		writeErr(w, "Delete a saved view before adding another.", "explorer_view_limit", 409)
+	case errors.Is(err, inventory.ErrExplorerViewInput):
+		writeErr(w, "Invalid Explorer view.", "bad_request", 400)
+	case err != nil:
+		writeErr(w, "Explorer views unavailable.", "inventory_unavailable", 503)
+	case status == http.StatusNoContent:
+		w.WriteHeader(status)
+	default:
+		writeJSON(w, result, status)
+	}
+}
+
 func (h *InventoryHandler) Search(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
