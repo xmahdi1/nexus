@@ -214,19 +214,20 @@ func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request)
 	var err error
 	if r.Method == http.MethodPut {
 		var input struct {
-			Notes    *string `json:"notes"`
-			Revision *int    `json:"revision"`
+			Metadata *inventory.DocumentMetadata `json:"metadata"`
+			Notes    *string                     `json:"notes"`
+			Revision *int                        `json:"revision"`
 		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*inventory.MaxNoteBytes+1024))
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*(inventory.MaxNoteBytes+inventory.MaxDocumentMetadataBytes)+1024))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || input.Notes == nil || input.Revision == nil {
 			writeErr(w, "Provide notes and their current revision.", "bad_request", 400)
 			return
 		}
 		if resource == "" {
-			result, err = h.service.SaveDocumentNotes(r.Context(), access, server, *input.Notes, *input.Revision)
+			result, err = h.service.SaveDocumentNotes(r.Context(), access, server, *input.Notes, *input.Revision, input.Metadata)
 		} else {
-			result, err = h.service.SaveAssetNotes(r.Context(), access, server, resource, *input.Notes, *input.Revision)
+			result, err = h.service.SaveAssetNotes(r.Context(), access, server, resource, *input.Notes, *input.Revision, input.Metadata)
 		}
 	} else if resource != "" {
 		result, err = h.service.AssetDocument(r.Context(), access.User.ID, server, resource)
@@ -237,7 +238,7 @@ func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request)
 	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
 		writeErr(w, "Inventory access revoked.", "forbidden", 403)
 	case errors.Is(err, inventory.ErrDocumentInput):
-		writeErr(w, "Notes must be valid text and at most 32 KiB.", "bad_request", 400)
+		writeErr(w, "Use valid text within the report field limits. Notes may contain at most 32 KiB.", "bad_request", 400)
 	case errors.Is(err, inventory.ErrDocumentConflict):
 		writeErr(w, "The saved notes changed. Load the latest revision before saving.", "inventory_document_conflict", 409)
 	case resource != "" && errors.Is(err, gorm.ErrRecordNotFound):
