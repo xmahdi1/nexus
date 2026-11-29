@@ -74,7 +74,7 @@ class DemoProxyTests(unittest.TestCase):
                     finally:
                         connection.close()
 
-    def test_mutations_and_foreign_origins_never_reach_the_upstream(self):
+    def test_privileged_routes_and_foreign_origins_never_reach_the_upstream(self):
         requests = []
 
         class Upstream(BaseHTTPRequestHandler):
@@ -95,6 +95,12 @@ class DemoProxyTests(unittest.TestCase):
             for method, path, headers in (
                 ("PUT", "/api/servers/edge/inventory/documentation", {}),
                 ("POST", "/api/servers/edge/execute", {}),
+                ("POST", "/api/servers/not-demo/test", {}),
+                ("GET", "/ws/terminal/edge", {}),
+                ("GET", "/api/servers/edge/files", {}),
+                ("PUT", "/api/settings/tools/jobSupervision", {}),
+                ("POST", "/api/backups/nexus/policies/" + "e" * 32 + "/runs", {}),
+                ("PUT", "/api/servers/edge/inventory/resources/" + "d" * 64 + "/documentation", {}),
                 ("GET", "/api/auth/me", {"Host": "example.test"}),
                 ("GET", "/api/auth/me", {"Origin": "https://example.test"}),
                 ("GET", "/assets/../.env", {}),
@@ -109,6 +115,44 @@ class DemoProxyTests(unittest.TestCase):
                     finally:
                         connection.close()
         self.assertEqual(requests, [])
+
+    def test_only_owned_demo_writes_are_forwarded(self):
+        requests = []
+
+        class Upstream(BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append(
+                    (self.command, self.path, self.rfile.read(int(self.headers["Content-Length"])))
+                )
+                self.send_response(200)
+                self.end_headers()
+
+            do_PUT = do_POST
+
+            def log_message(self, *_args):
+                pass
+
+        paths = [
+            ("POST", "/api/servers/edge/test"),
+            ("PUT", "/api/settings/tools/ansible"),
+            ("PUT", "/api/servers/edge/inventory/resources/" + "c" * 64 + "/documentation"),
+            ("POST", "/api/backups/nexus/discover"),
+            ("POST", "/api/backups/nexus/policies"),
+        ]
+        with listener(Upstream) as upstream, listener(BaseHTTPRequestHandler) as proxy:
+            origin = f"127.0.0.1:{proxy.server_port}"
+            proxy.RequestHandlerClass = forward_to("127.0.0.1", upstream.server_port, origin)
+            for method, path in paths:
+                with self.subTest(method=method, path=path):
+                    connection = http.client.HTTPConnection("127.0.0.1", proxy.server_port)
+                    try:
+                        connection.request(method, path, body=b"{}")
+                        response = connection.getresponse()
+                        response.read()
+                        self.assertEqual(response.status, 200)
+                    finally:
+                        connection.close()
+        self.assertEqual(requests, [(method, path, b"{}") for method, path in paths])
 
 
 if __name__ == "__main__":
