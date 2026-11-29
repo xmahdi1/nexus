@@ -150,11 +150,6 @@ def main():
     if not 1024 <= port <= 65535:
         raise RuntimeError("Choose a port between 1024 and 65535.")
     proxy = yes("Will a trusted HTTPS proxy forward requests to Nexus?", True)
-    automation = yes("Enable Ansible and GitHub tools?")
-    backups = yes("Enable guided backups?")
-    vault = yes("Enable Vault tools?")
-    inventory = yes("Enable server inventory?")
-    supervised = yes("Enable tracked jobs and operations?", automation or backups)
     source_env = source_db = old_binary = None
     old_container = old_image = ""
     if mode == "migrate":
@@ -284,12 +279,6 @@ def main():
         "NEXUS_DB_PATH": "/data/nexus.db",
         "NEXUS_PORT": "8080",
         "NEXUS_TRUST_PROXY": str(proxy).lower(),
-        "NEXUS_ENABLE_AUTOMATION": str(automation).lower(),
-        "NEXUS_ENABLE_BACKUPS": str(backups).lower(),
-        "NEXUS_ENABLE_VAULT": str(vault).lower(),
-        "NEXUS_ENABLE_INVENTORY": str(inventory).lower(),
-        "NEXUS_ENABLE_JOB_SUPERVISION": str(supervised).lower(),
-        "NEXUS_ENABLE_OPERATION_SUPERVISION": str(supervised).lower(),
     }
     with (destination / ".env").open("ab") as output:
         output.write(("\n" + "\n".join(f"{k}={v}" for k, v in additions.items()) + "\n").encode())
@@ -346,6 +335,7 @@ services:
         )
     print(f"\nNexus is ready. Files: {destination}")
     print("Point your private HTTPS proxy at the loopback port before signing in.")
+    print("Choose optional tools in Settings > Tools after signing in.")
     print(
         "Manage this installation with docker compose -f "
         + str(destination / "compose.yaml")
