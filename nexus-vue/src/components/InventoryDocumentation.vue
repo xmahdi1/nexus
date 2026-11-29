@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { api, type InventoryDocument } from '@/lib/api';
 import { can } from '@/lib/auth';
+import { documentMetadata, documentMetadataFields } from '@/lib/inventory-document';
 import InventoryDocumentHistory from './InventoryDocumentHistory.vue';
 import Button from './ui/Button.vue';
 
@@ -10,6 +11,8 @@ const title = computed(() => (props.resourceId ? 'Asset report' : 'Infrastructur
 const report = ref<InventoryDocument | null>(null);
 const notes = ref('');
 const savedNotes = ref('');
+const metadata = ref(documentMetadata());
+const savedMetadata = ref(documentMetadata());
 const revision = ref(0);
 const busy = ref(false);
 const error = ref('');
@@ -20,7 +23,11 @@ const canExport = computed(
     (!props.resourceId || can('servers.read', props.serverId)),
 );
 const canEdit = computed(() => can('inventory.edit', props.serverId));
-const dirty = computed(() => notes.value !== savedNotes.value);
+const dirty = computed(
+  () =>
+    notes.value !== savedNotes.value ||
+    documentMetadataFields.some((field) => metadata.value[field.key] !== savedMetadata.value[field.key]),
+);
 let generation = 0;
 
 function reset() {
@@ -28,6 +35,8 @@ function reset() {
   report.value = null;
   notes.value = '';
   savedNotes.value = '';
+  metadata.value = documentMetadata();
+  savedMetadata.value = documentMetadata();
   revision.value = 0;
   busy.value = false;
   error.value = '';
@@ -51,6 +60,8 @@ async function refresh(discardDraft = false) {
     report.value = result;
     if (discardDraft || !dirty.value) {
       notes.value = savedNotes.value = result.manual.notes;
+      metadata.value = documentMetadata(result.manual.metadata);
+      savedMetadata.value = documentMetadata(result.manual.metadata);
       revision.value = result.manual.revision;
     }
   } catch (cause) {
@@ -71,11 +82,13 @@ async function save() {
   try {
     const result = await api.inventory.saveNotes(
       props.serverId,
-      { notes: notes.value, revision: revision.value },
+      { notes: notes.value, revision: revision.value, metadata: metadata.value },
       props.resourceId,
     );
     if (!current(version)) return;
     notes.value = savedNotes.value = result.notes;
+    metadata.value = documentMetadata(result.metadata);
+    savedMetadata.value = documentMetadata(result.metadata);
     revision.value = result.revision;
     report.value = null;
   } catch (cause) {
@@ -114,6 +127,30 @@ function download(format: 'md' | 'json') {
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <template v-if="report">
       <div v-if="canEdit" class="space-y-2">
+        <fieldset :disabled="busy" class="space-y-3">
+          <legend class="text-sm font-medium">Manual report details</legend>
+          <p class="text-xs text-muted-foreground">
+            Descriptive labels, saved with your notes. They do not change access or manage these resources.
+          </p>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label v-for="field in documentMetadataFields" :key="field.key" class="block text-sm"
+              >{{ field.label }}
+              <textarea
+                v-if="field.key === 'purpose'"
+                v-model="metadata[field.key]"
+                :maxlength="field.limit"
+                rows="2"
+                class="mt-1 block w-full rounded-md border bg-background p-2 text-sm"
+              />
+              <input
+                v-else
+                v-model="metadata[field.key]"
+                :maxlength="field.limit"
+                class="mt-1 block w-full rounded-md border bg-background p-2 text-sm"
+              />
+            </label>
+          </div>
+        </fieldset>
         <label class="block text-sm font-medium">
           Manual notes
           <textarea
