@@ -32,6 +32,7 @@ test('inventory search isolates queries, preserves host matches and rejects obso
     '@/lib/api': mod('export const api=globalThis.__inventorySearch.api'),
     '@/lib/auth': mod('export const {can,canAny,verifySession}=globalThis.__inventorySearch'),
     '@/components/AppLayout.vue': mod('export default {}'),
+    '@/components/InventoryDocumentation.vue': mod('export default {}'),
     '@/components/ui/Button.vue': mod('export default {}'),
   };
   const { descriptor } = parse(

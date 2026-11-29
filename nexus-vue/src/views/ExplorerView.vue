@@ -4,6 +4,7 @@ import { api, type ExplorerHost, type ExplorerResource, type InventoryRelationsh
 import { can, canAny, verifySession } from '@/lib/auth';
 import { explorerLayers, layoutObserved, observedLinks } from '@/lib/explorer';
 import AppLayout from '@/components/AppLayout.vue';
+import InventoryDocumentation from '@/components/InventoryDocumentation.vue';
 import Button from '@/components/ui/Button.vue';
 
 const serverId = ref(''),
@@ -490,6 +491,7 @@ onUnmounted(() => {
                 </button>
               </li>
             </ul>
+            <InventoryDocumentation :server-id="inspected.serverId" :resource-id="inspected.id" />
             <RouterLink
               :to="`/servers/${encodeURIComponent(inspected.serverId)}`"
               class="text-sm text-primary underline"

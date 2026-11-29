@@ -4,7 +4,8 @@ import { api, type InventoryDocument } from '@/lib/api';
 import { can } from '@/lib/auth';
 import Button from './ui/Button.vue';
 
-const props = defineProps<{ serverId: string }>();
+const props = defineProps<{ serverId: string; resourceId?: string }>();
+const title = computed(() => (props.resourceId ? 'Asset report' : 'Infrastructure documentation'));
 const report = ref<InventoryDocument | null>(null);
 const notes = ref('');
 const savedNotes = ref('');
@@ -12,7 +13,10 @@ const revision = ref(0);
 const busy = ref(false);
 const error = ref('');
 const canExport = computed(
-  () => can('inventory.read', props.serverId) && can('inventory.export', props.serverId),
+  () =>
+    can('inventory.read', props.serverId) &&
+    can('inventory.export', props.serverId) &&
+    (!props.resourceId || can('servers.read', props.serverId)),
 );
 const canEdit = computed(() => can('inventory.edit', props.serverId));
 const dirty = computed(() => notes.value !== savedNotes.value);
@@ -28,55 +32,58 @@ function reset() {
   error.value = '';
 }
 
-watch([() => props.serverId, canExport, canEdit], reset, { flush: 'sync' });
+watch([() => props.serverId, () => props.resourceId, canExport, canEdit], reset, { flush: 'sync' });
 onUnmounted(reset);
 
-function current(version: number, server: string) {
-  return version === generation && server === props.serverId && canExport.value;
+function current(version: number) {
+  return version === generation && canExport.value;
 }
 
 async function refresh(discardDraft = false) {
   if (busy.value || !canExport.value) return;
   const version = generation;
-  const server = props.serverId;
   busy.value = true;
   error.value = '';
   try {
-    const result = await api.inventory.document(server);
-    if (!current(version, server)) return;
+    const result = await api.inventory.document(props.serverId, props.resourceId);
+    if (!current(version)) return;
     report.value = result;
     if (discardDraft || !dirty.value) {
       notes.value = savedNotes.value = result.manual.notes;
       revision.value = result.manual.revision;
     }
   } catch (cause) {
-    if (current(version, server))
+    if (current(version)) {
+      report.value = null;
       error.value = cause instanceof Error ? cause.message : 'Could not load the report.';
+    }
   } finally {
-    if (current(version, server)) busy.value = false;
+    if (current(version)) busy.value = false;
   }
 }
 
 async function save() {
   if (busy.value || !dirty.value || !canEdit.value || !canExport.value) return;
   const version = generation;
-  const server = props.serverId;
   busy.value = true;
   error.value = '';
   try {
-    const result = await api.inventory.saveNotes(server, { notes: notes.value, revision: revision.value });
-    if (!current(version, server)) return;
+    const result = await api.inventory.saveNotes(
+      props.serverId,
+      { notes: notes.value, revision: revision.value },
+      props.resourceId,
+    );
+    if (!current(version)) return;
     notes.value = savedNotes.value = result.notes;
     revision.value = result.revision;
     report.value = null;
   } catch (cause) {
-    if (current(version, server))
-      error.value = cause instanceof Error ? cause.message : 'Could not save notes.';
+    if (current(version)) error.value = cause instanceof Error ? cause.message : 'Could not save notes.';
     return;
   } finally {
-    if (current(version, server)) busy.value = false;
+    if (current(version)) busy.value = false;
   }
-  if (current(version, server)) await refresh();
+  if (current(version)) await refresh();
 }
 
 function download(format: 'md' | 'json') {
@@ -88,16 +95,17 @@ function download(format: 'md' | 'json') {
   );
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'nexus-inventory.' + format;
+  link.download =
+    (props.resourceId ? `nexus-asset-${props.resourceId.slice(0, 12)}` : 'nexus-inventory') + '.' + format;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 </script>
 
 <template>
-  <section v-if="canExport" class="space-y-3 rounded-md border p-3" aria-label="Infrastructure documentation">
+  <section v-if="canExport" class="space-y-3 rounded-md border p-3" :aria-label="title">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 class="font-medium">Infrastructure documentation</h3>
+      <h3 class="font-medium">{{ title }}</h3>
       <Button variant="outline" :disabled="busy" @click="refresh()">
         {{ report ? 'Refresh report' : 'Generate report' }}
       </Button>

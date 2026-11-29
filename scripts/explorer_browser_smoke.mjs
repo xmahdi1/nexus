@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { launchBrowser } from './browser_tools.mjs';
 
 const url = process.env.NEXUS_LAB_URL;
@@ -69,6 +70,36 @@ try {
     .click();
   await page.getByText('nginx · unavailable ·', { exact: false }).waitFor();
   assert.deepEqual(mutations, [], 'Explorer performed a mutation');
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByRole('button', { name: unsafeName, exact: true }).click();
+  const report = inspection.getByRole('region', { name: 'Asset report', exact: true });
+  await report.getByRole('button', { name: 'Generate report', exact: true }).click();
+  const notes = report.getByRole('textbox', { name: 'Manual notes', exact: true });
+  const runbook = 'Verify the application after a restart.';
+  await notes.fill(runbook);
+  await report.getByRole('button', { name: 'Save notes', exact: true }).click();
+  const refresh = report.getByRole('button', { name: 'Refresh report', exact: true });
+  await refresh.click();
+  await report.getByText('View report text', { exact: true }).click();
+  await report.getByText(runbook, { exact: false }).waitFor();
+  for (const [label, extension] of [
+    ['Markdown', 'md'],
+    ['JSON', 'json'],
+  ]) {
+    const pending = page.waitForEvent('download');
+    await report.getByRole('button', { name: 'Download ' + label, exact: true }).click();
+    const download = await pending;
+    assert.equal(download.suggestedFilename(), 'nexus-asset-000000000000.' + extension);
+    const contents = await readFile(await download.path(), 'utf8');
+    assert.ok(contents.includes(runbook), 'report export lost the saved notes');
+    assert.ok(contents.includes('demo-104.service'), 'report export lost the observed dependency');
+  }
+  await page.getByRole('button', { name: 'demo-001.service', exact: true }).click();
+  await report.getByRole('button', { name: 'Generate report', exact: true }).click();
+  assert.equal(await notes.inputValue(), '', 'manual notes carried into another asset');
+  assert.equal(mutations.length, 1, 'report caused an unexpected mutation');
+  assert.ok(mutations[0].endsWith('/resources/' + '1'.padStart(64, '0') + '/documentation'));
+  mutations.length = 0;
   assert.deepEqual(errors, []);
   await page.goto(url + '/search');
   await page.getByRole('heading', { name: 'Infrastructure search', exact: true }).waitFor();
@@ -88,6 +119,14 @@ try {
     .getByRole('heading', { name: unsafeName, exact: true })
     .waitFor();
   await result.getByText(/demo-104.service · observed-dependency/).waitFor();
+  const searchReport = page
+    .getByRole('region', { name: 'Search resource inspection', exact: true })
+    .getByRole('region', { name: 'Asset report', exact: true });
+  await searchReport.getByRole('button', { name: 'Generate report', exact: true }).click();
+  assert.equal(
+    await searchReport.getByRole('textbox', { name: 'Manual notes', exact: true }).inputValue(),
+    runbook,
+  );
   assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
   assert.equal(await page.locator('img[src="x"]').count(), 0);
   await search.fill('127.0.0.0/8');
