@@ -466,7 +466,23 @@ export interface AnsibleInventoryPreview {
     };
   };
 }
+export interface ResourceAnnotations {
+  label: string;
+  revision: number;
+  pinned: boolean;
+}
 export interface InventoryRelationship {
+  evidence?: {
+    confidence: 'observed' | 'unknown';
+    run?: {
+      id: string;
+      status: string;
+      startedAt: string;
+      finishedAt: string | null;
+      sourceStatus?: string;
+      collectedAt?: string;
+    };
+  };
   id: string;
   serverId: string;
   sourceId: string;
@@ -490,6 +506,7 @@ export interface ExplorerResource {
   lastVerifiedAt: string;
   details: unknown;
   subnet?: string;
+  annotations?: ResourceAnnotations;
 }
 export interface ExplorerHost {
   id: string;
@@ -503,6 +520,7 @@ export interface ExplorerHost {
   sources: InventorySourceResult[];
 }
 export interface ExplorerViewSettings {
+  pinnedOnly?: boolean;
   serverId: string;
   mode: 'table' | 'tree' | 'graph';
   layer: 'all' | 'network' | 'runtime' | 'storage' | 'proxy';
@@ -1681,8 +1699,27 @@ export const api = {
   inventory: {
     search: (options: { q: string; serverId?: string; cursor?: string }) =>
       request<InventorySearchPage>('GET', `/inventory/search?${new URLSearchParams(options).toString()}`),
-    explorer: (options: { serverId?: string; after?: string; hostsAfter?: string } = {}) =>
-      request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),
+    explorer: (
+      options: { serverId?: string; after?: string; hostsAfter?: string; pinnedOnly?: string } = {},
+    ) => request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),
+    annotations: (server: string, resource: string) =>
+      request<ResourceAnnotations>(
+        'GET',
+        `/servers/${encodeURIComponent(server)}/inventory/resources/${encodeURIComponent(resource)}/annotations`,
+      ),
+    saveResourceLabel: (server: string, resource: string, label: string, revision: number) =>
+      request<ResourceAnnotations>(
+        'PUT',
+        `/servers/${encodeURIComponent(server)}/inventory/resources/${encodeURIComponent(resource)}/annotations`,
+        { label, revision },
+      ),
+    pinResource: (server: string, resource: string, pinned: boolean) =>
+      request<ResourceAnnotations>(
+        'PUT',
+        `/servers/${encodeURIComponent(server)}/inventory/resources/${encodeURIComponent(resource)}/pin`,
+        { pinned },
+      ),
+    clearExplorerPins: () => request<void>('DELETE', '/inventory/explorer/pins'),
     explorerViews: () => request<SavedExplorerView[]>('GET', '/inventory/explorer/views'),
     saveExplorerView: (name: string, settings: ExplorerViewSettings) =>
       request<SavedExplorerView>('POST', '/inventory/explorer/views', { name, ...settings }),

@@ -41,15 +41,17 @@ with tempfile.TemporaryDirectory(prefix="nexus-schema8-source-") as directory:
     # The current owner cutover transfers newer Explorer preferences. Schema8
     # predates that table; omit the transfer only in this compatibility copy.
     path = source / "nexus/internal/auth/credentials.go"
-    transfer = """\t\tif err := tx.Exec("UPDATE inventory_explorer_views SET actor_id=? WHERE actor_id=?", user.ID, LegacyPrincipal).Error; err != nil {
-\t\t\treturn err
-\t\t}
-"""
     text = path.read_text()
-    assert text.count(transfer) == 1, (
-        "review schema8 owner cutover after changing Explorer transfers"
-    )
-    path.write_text(text.replace(transfer, ""))
+    for table in ("inventory_explorer_views", "inventory_explorer_pins"):
+        transfer = f"""\t\tif err := tx.Exec("UPDATE {table} SET actor_id=? WHERE actor_id=?", user.ID, LegacyPrincipal).Error; err != nil {{
+\t\t\treturn err
+\t\t}}
+"""
+        assert text.count(transfer) == 1, (
+            "review schema8 owner cutover after changing Explorer transfers"
+        )
+        text = text.replace(transfer, "")
+    path.write_text(text)
     (
         source / "Dockerfile.schema8"
     ).write_text("""FROM golang:1.26-alpine@sha256:30b1e546a9c7fa3b747c2bdba3a0c7bdf3a02ebb4c5b8405d2f948d7e8aac4ec AS build

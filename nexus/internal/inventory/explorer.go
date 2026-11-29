@@ -17,6 +17,7 @@ const explorerLinkLimit = 1000
 
 type ExplorerOptions struct {
 	ServerID, After, HostsAfter string
+	PinnedOnly                  bool
 	Limit                       int
 }
 
@@ -34,7 +35,8 @@ type ExplorerHost struct {
 
 type ExplorerItem struct {
 	Item
-	Subnet string `json:"subnet,omitempty"`
+	Subnet      string               `json:"subnet,omitempty"`
+	Annotations *ResourceAnnotations `json:"annotations,omitempty"`
 }
 
 type ExplorerPage struct {
@@ -95,7 +97,11 @@ func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOp
 			page.HostsNext = hosts[len(hosts)-1].ID
 		}
 		var resources []Resource
-		if err := tx.Where("server_id IN (?) AND id>?", allowed().Select("servers.id"), options.After).
+		resourceQuery := tx.Where("server_id IN (?) AND id>?", allowed().Select("servers.id"), options.After)
+		if options.PinnedOnly {
+			resourceQuery = resourceQuery.Where("data_state<>'retired' AND id IN (?)", tx.Model(&ExplorerPin{}).Select("resource_id").Where("actor_id=?", actor))
+		}
+		if err := resourceQuery.
 			Order("id").Limit(options.Limit + 1).Find(&resources).Error; err != nil {
 			return err
 		}
@@ -132,6 +138,10 @@ func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOp
 		if err != nil {
 			return err
 		}
+		annotations, err := resourceAnnotations(tx, actor, resources)
+		if err != nil {
+			return err
+		}
 		nodes := make([]string, 0, len(resources))
 		for _, resource := range resources {
 			if resource.DataState == "fresh" && resource.LastVerifiedAt.Before(cutoffs[resource.ServerID]) {
@@ -141,7 +151,7 @@ func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOp
 			if err != nil {
 				return err
 			}
-			item := ExplorerItem{Item: Item{resource, details}}
+			item := ExplorerItem{Item: Item{resource, details}, Annotations: annotations[resource.ID]}
 			if address, ok := details.(NetworkAddress); ok && resource.DataState != "retired" {
 				item.Subnet = observedSubnet(address)
 			}
@@ -273,6 +283,9 @@ func explorerRelationships(tx *gorm.DB, allowed *gorm.DB, nodes []string, cutoff
 		}
 	}
 
+	if err := relationshipEvidence(tx, items); err != nil {
+		return nil, false, err
+	}
 	return items, limited, nil
 }
 

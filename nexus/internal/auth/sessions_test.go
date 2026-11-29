@@ -223,6 +223,21 @@ func TestActivationFailureRollsBack(t *testing.T) {
 		VALUES('fixture-view',?,'Overview','','graph','all','all','host',100)`, LegacyPrincipal).Error; err != nil {
 		t.Fatal(err)
 	}
+	resourceID := strings.Repeat("a", 64)
+	if err := s.DB.Exec("INSERT INTO inventory_resources(id,server_id,kind,natural_key,display_name,source,last_run_id,fingerprint,first_seen_at,last_seen_at,last_verified_at,data_state) VALUES(?,'fixture','service','fixture','fixture','systemd','','',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh')", resourceID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Exec("INSERT INTO inventory_explorer_pins(actor_id,resource_id,created_at) VALUES(?,?,CURRENT_TIMESTAMP)", LegacyPrincipal, resourceID).Error; err != nil {
+		t.Fatal(err)
+	}
+	pinActor := func() string {
+		t.Helper()
+		var actor string
+		if err := s.DB.Raw("SELECT actor_id FROM inventory_explorer_pins WHERE resource_id=?", resourceID).Scan(&actor).Error; err != nil {
+			t.Fatal(err)
+		}
+		return actor
+	}
 	viewActor := func() string {
 		t.Helper()
 		var actor string
@@ -246,7 +261,7 @@ func TestActivationFailureRollsBack(t *testing.T) {
 	if count != 0 {
 		t.Fatal("partial credential import retained")
 	}
-	if viewActor() != LegacyPrincipal {
+	if viewActor() != LegacyPrincipal || pinActor() != LegacyPrincipal {
 		t.Fatal("failed activation reassigned the view")
 	}
 	s.DB.Exec("DROP TRIGGER fail_activation")
@@ -254,7 +269,7 @@ func TestActivationFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := mustAccess(t, s, mustLogin(t, s, "owner", "current legacy password"))
-	if viewActor() != owner.User.ID {
+	if viewActor() != owner.User.ID || pinActor() != owner.User.ID {
 		t.Fatal("activation did not carry over the saved view")
 	}
 }

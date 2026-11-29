@@ -1,0 +1,74 @@
+package inventory
+
+import (
+	"slices"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// Provenance contains collection metadata only: no actor, raw output or warning text.
+type RelationshipEvidence struct {
+	Confidence string           `json:"confidence"`
+	Run        *RelationshipRun `json:"run,omitempty"`
+}
+
+type RelationshipRun struct {
+	ID           string     `json:"id"`
+	Status       string     `json:"status"`
+	StartedAt    time.Time  `json:"startedAt"`
+	FinishedAt   *time.Time `json:"finishedAt"`
+	SourceStatus string     `json:"sourceStatus,omitempty"`
+	CollectedAt  *time.Time `json:"collectedAt,omitempty"`
+}
+
+// Call only after both endpoints have been joined to the authorized host. Match
+// provenance on host AND run; a foreign run ID must never disclose its metadata.
+func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
+	if len(links) == 0 {
+		return nil
+	}
+	ids := []string{}
+	hosts := []string{}
+	for _, link := range links {
+		ids = append(ids, link.LastRunID)
+		hosts = append(hosts, link.ServerID)
+	}
+	var runs []Run
+	if err := tx.Select("id", "server_id", "status", "started_at", "finished_at").Where("id IN ? AND server_id IN ?", ids, hosts).Find(&runs).Error; err != nil {
+		return err
+	}
+	byRun := map[string]Run{}
+	for _, run := range runs {
+		byRun[run.ServerID+"\x00"+run.ID] = run
+	}
+	var sources []SourceResult
+	if err := tx.Where("run_id IN ? AND server_id IN ?", ids, hosts).Find(&sources).Error; err != nil {
+		return err
+	}
+	bySource := map[string]SourceResult{}
+	for _, source := range sources {
+		bySource[source.ServerID+"\x00"+source.RunID+"\x00"+source.Source] = source
+	}
+	for i := range links {
+		link := &links[i]
+		link.Evidence = &RelationshipEvidence{Confidence: "unknown"}
+		run, ok := byRun[link.ServerID+"\x00"+link.LastRunID]
+		if !ok {
+			link.LastRunID = ""
+			continue
+		}
+		evidence := &RelationshipRun{ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
+		link.Evidence.Run = evidence
+		if slices.Contains(collectorSources[:], link.Source) {
+			if source, ok := bySource[link.ServerID+"\x00"+run.ID+"\x00"+link.Source]; ok {
+				evidence.SourceStatus = source.Status
+				evidence.CollectedAt = &source.CollectedAt
+				if source.Status == "ok" {
+					link.Evidence.Confidence = "observed"
+				}
+			}
+		}
+	}
+	return nil
+}

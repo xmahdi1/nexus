@@ -6,10 +6,18 @@ import {
   type ExplorerResource,
   type ExplorerViewSettings,
   type InventoryRelationship,
+  type ResourceAnnotations,
 } from '@/lib/api';
 import { can, canAny, verifySession } from '@/lib/auth';
-import { explorerLayers, groupExplorerHosts, layoutObserved, observedLinks } from '@/lib/explorer';
+import {
+  explorerLayers,
+  groupExplorerHosts,
+  layoutObserved,
+  observedLinks,
+  explorerName,
+} from '@/lib/explorer';
 import AppLayout from '@/components/AppLayout.vue';
+import ExplorerAnnotations from '@/components/ExplorerAnnotations.vue';
 import ExplorerSavedViews from '@/components/ExplorerSavedViews.vue';
 import InventoryDocumentation from '@/components/InventoryDocumentation.vue';
 import Button from '@/components/ui/Button.vue';
@@ -17,6 +25,7 @@ import Button from '@/components/ui/Button.vue';
 const serverId = ref(''),
   layer = ref<ExplorerViewSettings['layer']>('all'),
   state = ref<ExplorerViewSettings['state']>('all');
+const pinnedOnly = ref(false);
 const view = ref<ExplorerViewSettings['mode']>('table');
 const groupBy = ref<ExplorerViewSettings['groupBy']>('host');
 const items = ref<ExplorerResource[]>([]),
@@ -59,7 +68,8 @@ const visible = computed(() =>
   scopedItems.value.filter(
     (item) =>
       (layer.value === 'all' || explorerLayers[layer.value]?.includes(item.kind)) &&
-      (state.value === 'all' || item.dataState === state.value),
+      (state.value === 'all' || item.dataState === state.value) &&
+      (!pinnedOnly.value || !!item.annotations?.pinned),
   ),
 );
 const visibleCounts = computed(() => {
@@ -132,6 +142,7 @@ async function load(mode: 'replace' | 'resources' | 'hosts' = 'replace') {
       throw new Error('Inventory access is no longer available.');
     const page = await api.inventory.explorer({
       serverId: server,
+      pinnedOnly: String(pinnedOnly.value),
       after: mode === 'resources' ? next.value : '',
       hostsAfter: mode === 'hosts' ? hostsNext.value : '',
     });
@@ -166,6 +177,24 @@ async function load(mode: 'replace' | 'resources' | 'hosts' = 'replace') {
     if (alive && version === generation) loading.value = false;
   }
 }
+function annotationsChanged(id: string, value: ResourceAnnotations) {
+  items.value = items.value.map((item) =>
+    item.id === id && allowed(item.serverId) ? { ...item, annotations: value } : item,
+  );
+}
+async function clearPins() {
+  if (loading.value) return;
+  try {
+    if (!(await verifySession())) {
+      clear();
+      return;
+    }
+    await api.inventory.clearExplorerPins();
+    if (alive) await load();
+  } catch (cause) {
+    if (alive) error.value = cause instanceof Error ? cause.message : 'Could not clear pins.';
+  }
+}
 function focusHost(id: string) {
   serverId.value = id;
   selected.value = '';
@@ -177,11 +206,12 @@ function openSavedView(settings: ExplorerViewSettings) {
   state.value = settings.state;
   groupBy.value = settings.groupBy;
   zoom.value = settings.zoom;
+  pinnedOnly.value = settings.pinnedOnly ?? false;
   focusHost(settings.serverId);
   selectedLink.value = '';
   graphPage.value = 0;
 }
-watch(serverId, () => {
+watch([serverId, pinnedOnly], () => {
   clear(true);
   void load();
 });
@@ -264,6 +294,13 @@ onUnmounted(() => {
               <option value="retired">Retired</option>
             </select></label
           >
+          <label class="text-sm flex items-center gap-2"
+            ><input v-model="pinnedOnly" type="checkbox" aria-label="My pinned resources" /> My pinned
+            resources</label
+          >
+          <Button v-if="pinnedOnly" :disabled="loading" variant="outline" @click="clearPins"
+            >Clear my pins</Button
+          >
           <Button :disabled="loading" @click="load()">Refresh</Button>
           <Button
             v-if="hostsNext && hostChoices.length < 500"
@@ -288,7 +325,7 @@ onUnmounted(() => {
         </div>
         <ExplorerSavedViews
           v-if="canAny('servers.read') && canAny('inventory.read')"
-          :settings="{ serverId, mode: view, layer, state, groupBy, zoom }"
+          :settings="{ serverId, mode: view, layer, state, groupBy, zoom, pinnedOnly }"
           @open="openSavedView"
         />
         <p class="text-xs text-muted-foreground">
@@ -318,8 +355,16 @@ onUnmounted(() => {
                     class="text-primary text-left break-all underline underline-offset-4"
                     @click="inspect(item)"
                   >
-                    {{ item.displayName }}
+                    {{ explorerName(item) }}
                   </button>
+                  <span v-if="item.annotations?.pinned && item.dataState !== 'retired'" class="ml-2 text-xs"
+                    >Pinned</span
+                  >
+                  <span
+                    v-if="item.annotations?.label && item.dataState !== 'retired'"
+                    class="block text-xs text-muted-foreground"
+                    >Observed: {{ item.displayName }}</span
+                  >
                 </td>
                 <td class="p-3">{{ hostNames.get(item.serverId) }}</td>
                 <td class="p-3">{{ item.kind }}</td>
@@ -341,7 +386,7 @@ onUnmounted(() => {
               <ul class="ml-4 space-y-1">
                 <li v-for="item in kind.items" :key="item.id">
                   <button class="text-primary text-sm break-all underline" @click="inspect(item)">
-                    {{ item.displayName }} · {{ item.dataState }}
+                    {{ explorerName(item) }} · {{ item.dataState }}
                   </button>
                 </li>
               </ul>
@@ -484,7 +529,7 @@ onUnmounted(() => {
                   :key="node.id"
                   tabindex="0"
                   role="button"
-                  :aria-label="`Inspect ${node.displayName}`"
+                  :aria-label="`Inspect ${explorerName(node)}`"
                   class="cursor-pointer"
                   @click="inspect(node)"
                   @keydown.enter="inspect(node)"
@@ -502,11 +547,14 @@ onUnmounted(() => {
                   />
                   <text :x="node.x" :y="node.y - 1" text-anchor="middle" fill="currentColor" font-size="11">
                     {{
-                      node.displayName.length > 23 ? node.displayName.slice(0, 20) + '…' : node.displayName
+                      explorerName(node).length > 23
+                        ? explorerName(node).slice(0, 20) + '…'
+                        : explorerName(node)
                     }}
                   </text>
                   <text :x="node.x" :y="node.y + 13" text-anchor="middle" fill="currentColor" font-size="9">
-                    {{ node.kind }} · {{ node.dataState }}
+                    {{ node.annotations?.pinned && node.dataState !== 'retired' ? '★ ' : ''
+                    }}{{ node.kind }} · {{ node.dataState }}
                   </text>
                   <title>{{ node.displayName }} · {{ node.source }}</title>
                 </g>
@@ -530,7 +578,10 @@ onUnmounted(() => {
           class="border rounded-lg p-4 space-y-2 break-words"
         >
           <template v-if="inspected"
-            ><h2 class="font-semibold">{{ inspected.displayName }}</h2>
+            ><h2 class="font-semibold">{{ explorerName(inspected) }}</h2>
+            <p v-if="inspected.annotations?.label && inspected.dataState !== 'retired'" class="text-sm">
+              Observed name: {{ inspected.displayName }}
+            </p>
             <p class="text-sm">
               {{ hostNames.get(inspected.serverId) }} · {{ inspected.kind }} · {{ inspected.dataState }}
             </p>
@@ -555,6 +606,7 @@ onUnmounted(() => {
                 </button>
               </li>
             </ul>
+            <ExplorerAnnotations :resource="inspected" @changed="annotationsChanged" />
             <InventoryDocumentation :server-id="inspected.serverId" :resource-id="inspected.id" />
             <RouterLink
               :to="`/servers/${encodeURIComponent(inspected.serverId)}`"
@@ -568,7 +620,28 @@ onUnmounted(() => {
               {{ inspectedLink.kind }} · observed by {{ inspectedLink.source }} ·
               {{ inspectedLink.dataState }}
             </p>
-            <p class="text-sm">{{ new Date(inspectedLink.lastVerifiedAt).toLocaleString() }}</p>
+            <p class="text-sm">Verified: {{ new Date(inspectedLink.lastVerifiedAt).toLocaleString() }}</p>
+            <p class="text-sm">
+              Evidence:
+              {{
+                inspectedLink.evidence?.confidence === 'observed'
+                  ? 'Observed by collector'
+                  : 'Unverified attribution'
+              }}. Freshness is shown separately above.
+            </p>
+            <div v-if="inspectedLink.evidence?.run" class="text-sm space-y-1">
+              <p class="break-all">
+                Collection run {{ inspectedLink.evidence.run.id }} · {{ inspectedLink.evidence.run.status }}
+              </p>
+              <p>Started {{ new Date(inspectedLink.evidence.run.startedAt).toLocaleString() }}</p>
+              <p v-if="inspectedLink.evidence.run.finishedAt">
+                Finished {{ new Date(inspectedLink.evidence.run.finishedAt).toLocaleString() }}
+              </p>
+              <p v-if="inspectedLink.evidence.run.sourceStatus">
+                Collector outcome: {{ inspectedLink.evidence.run.sourceStatus }}
+              </p>
+            </div>
+            <p v-else class="text-xs text-muted-foreground">Matching collection provenance is unavailable.</p>
           </template>
           <Button
             variant="outline"
