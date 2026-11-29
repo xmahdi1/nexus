@@ -12,7 +12,12 @@ try {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
   const errors = [],
-    mutations = [];
+    mutations = [],
+    viewResponses = [];
+  page.on('response', (response) => {
+    if (new URL(response.url()).pathname === '/api/inventory/explorer/views')
+      viewResponses.push(response.status());
+  });
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('request', (request) => {
     if (request.url().includes('/api/') && request.method() !== 'GET') mutations.push(request.url());
@@ -186,7 +191,19 @@ try {
   await page.getByRole('heading', { name: 'Environment unavailable', exact: true }).waitFor();
   await page.getByText('Saved Explorer views', { exact: true }).click();
   await page.getByLabel('View name', { exact: true }).fill('Environment overview');
-  await page.getByRole('button', { name: 'Save current view', exact: true }).click();
+  try {
+    await page.getByRole('button', { name: 'Save current view', exact: true }).click();
+  } catch (cause) {
+    console.error(
+      JSON.stringify({
+        viewResponses,
+        viewName: await page.getByLabel('View name', { exact: true }).inputValue(),
+        alerts: await page.getByRole('alert').allTextContents(),
+        errors,
+      }),
+    );
+    throw cause;
+  }
   const savedViews = page.getByLabel('Saved view', { exact: true });
   await savedViews
     .getByRole('option', { name: 'Environment overview', exact: true, includeHidden: true })
@@ -244,6 +261,43 @@ try {
   await inspection.getByRole('heading', { name: unsafeName, exact: true }).waitFor();
   console.log(
     'Annotations browser passed: private pin, shared label, observed name, table/tree/graph, saved pinned filter and escaped markup.',
+  );
+  mutations.length = 0;
+  await host.selectOption('prod');
+  await page.getByRole('button', { name: 'fixture-data', exact: true }).click();
+  const impact = inspection.getByRole('region', { name: 'Impact preview', exact: true });
+  await impact.getByRole('button', { name: 'Load impact preview', exact: true }).click();
+  const dependents = impact.getByRole('list', { name: 'Direct dependents', exact: true });
+  await dependents.getByRole('heading', { name: 'fixture-database', exact: true }).waitFor();
+  await impact.getByText('Resource fresh · relationship stale', { exact: true }).waitFor();
+  await impact
+    .getByText('Some relevant collectors have missing or unsuccessful results.', { exact: true })
+    .waitFor();
+  await impact.getByText('Collection run impact-previous · succeeded · ok', { exact: true }).waitFor();
+  assert.equal(await dependents.getByRole('listitem').count(), 1);
+  await page.getByRole('button', { name: 'fixture-database', exact: true }).click();
+  assert.equal(
+    await impact.getByRole('heading', { name: 'fixture-database', exact: true }).count(),
+    0,
+    'preview carried into a new resource',
+  );
+  await impact.getByRole('button', { name: 'Load impact preview', exact: true }).click();
+  await impact
+    .getByText(
+      'No supported direct dependents were found in this window. This does not establish that changing this resource is safe.',
+      { exact: true },
+    )
+    .waitFor();
+  await host.selectOption('dev');
+  await page.getByRole('button', { name: unsafeName, exact: true }).click();
+  await impact.getByRole('button', { name: 'Load impact preview', exact: true }).click();
+  await impact
+    .getByText('Dependency directions are not defined for this resource type.', { exact: true })
+    .waitFor();
+  assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
+  assert.deepEqual(mutations, [], 'Impact preview performed a mutation');
+  console.log(
+    'Impact browser passed: scoped volume consumer, collector provenance, freshness gaps, unsupported type, cleared resource selection and read-only requests.',
   );
   assert.deepEqual(errors, []);
   console.log(

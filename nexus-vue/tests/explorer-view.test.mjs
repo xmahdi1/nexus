@@ -41,6 +41,7 @@ test('Explorer discards replies from old hosts, revoked scopes and unmounted vie
     '@/lib/auth': mod('export const {can,canAny,verifySession}=globalThis.__explorerView'),
     '@/lib/explorer': helper,
     '@/components/AppLayout.vue': mod('export default {}'),
+    '@/components/InventoryImpact.vue': mod('export default {}'),
     '@/components/InventoryDocumentation.vue': mod('export default {}'),
     '@/components/ExplorerAnnotations.vue': mod('export default {}'),
     '@/components/ExplorerSavedViews.vue': mod('export default {}'),

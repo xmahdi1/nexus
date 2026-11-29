@@ -19,6 +19,7 @@ import {
 import AppLayout from '@/components/AppLayout.vue';
 import ExplorerAnnotations from '@/components/ExplorerAnnotations.vue';
 import ExplorerSavedViews from '@/components/ExplorerSavedViews.vue';
+import InventoryImpact from '@/components/InventoryImpact.vue';
 import InventoryDocumentation from '@/components/InventoryDocumentation.vue';
 import Button from '@/components/ui/Button.vue';
 
@@ -606,6 +607,7 @@ onUnmounted(() => {
                 </button>
               </li>
             </ul>
+            <InventoryImpact :server-id="inspected.serverId" :resource-id="inspected.id" />
             <ExplorerAnnotations :resource="inspected" @changed="annotationsChanged" />
             <InventoryDocumentation :server-id="inspected.serverId" :resource-id="inspected.id" />
             <RouterLink

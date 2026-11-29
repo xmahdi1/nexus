@@ -145,6 +145,45 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
             "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state,last_run_id) VALUES(?,'dev',?,?,'observed-dependency','services',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','explorer-run')",
             ("f" * 64, f"{1:064x}", f"{105:064x}"),
         )
+        volume, consumer = "e" * 64, "d" * 64
+        db.execute(
+            "INSERT INTO discovery_runs(id,server_id,actor_id,status,started_at,finished_at,warning)VALUES('impact-previous','prod',?,'succeeded',datetime('now','-1 hour'),datetime('now','-1 hour'),'')",
+            (actor,),
+        )
+        db.execute(
+            "INSERT INTO inventory_collection_sources(run_id,source,server_id,status,collected_at)VALUES('impact-previous','docker','prod','ok',datetime('now','-1 hour')),('impact-previous','docker-volume','prod','ok',datetime('now','-1 hour'))"
+        )
+        db.execute(
+            "INSERT INTO discovery_runs(id,server_id,actor_id,status,started_at,finished_at,warning)VALUES('impact-run','prod',?,'partial',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'Fixture volume collector unavailable')",
+            (actor,),
+        )
+        for resource, kind, name, source in [
+            (volume, "docker_volume", "fixture-data", "docker-volume"),
+            (consumer, "container", "fixture-database", "docker"),
+        ]:
+            db.execute(
+                "INSERT INTO inventory_resources(id,server_id,kind,natural_key,display_name,source,fingerprint,first_seen_at,last_seen_at,last_verified_at,data_state,last_run_id)VALUES(?,'prod',?,?,?,?,'fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','impact-run')",
+                (resource, kind, resource, name, source),
+            )
+        db.execute(
+            "UPDATE inventory_resources SET data_state='stale',last_verified_at=datetime('now','-1 hour'),last_run_id='impact-previous' WHERE id=?",
+            (volume,),
+        )
+        db.execute(
+            "INSERT INTO inventory_docker_volumes(resource_id,name,driver,scope)VALUES(?,'fixture-data','local','local')",
+            (volume,),
+        )
+        db.execute(
+            "INSERT INTO inventory_containers(resource_id,engine_id,image,state,image_id,health,compose_project)VALUES(?,?,'postgres:fixture','running','','healthy','')",
+            (consumer, "a" * 64),
+        )
+        db.execute(
+            "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state,last_run_id)VALUES(?,'prod',?,?,'mounts_volume','docker',CURRENT_TIMESTAMP,datetime('now','-1 hour'),'stale','impact-previous')",
+            ("e" * 63 + "1", consumer, volume),
+        )
+        db.execute(
+            "INSERT INTO inventory_collection_sources(run_id,source,server_id,status,collected_at)VALUES('impact-run','docker','prod','ok',CURRENT_TIMESTAMP),('impact-run','docker-volume','prod','unavailable',CURRENT_TIMESTAMP)"
+        )
     with open(directory + "/server.log", "w") as log:
         process = subprocess.Popen([str(binary)], env=env, cwd=directory, stdout=log, stderr=log)
         try:

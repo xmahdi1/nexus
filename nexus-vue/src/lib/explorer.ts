@@ -96,7 +96,7 @@ export function layoutObserved(items: ExplorerResource[], links: InventoryRelati
   };
 }
 
-export function explorerName(resource: ExplorerResource) {
+export function explorerName(resource: Pick<ExplorerResource, 'displayName' | 'dataState' | 'annotations'>) {
   return resource.dataState === 'retired'
     ? resource.displayName
     : resource.annotations?.label || resource.displayName;
