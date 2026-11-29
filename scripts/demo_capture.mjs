@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as hold } from 'node:timers/promises';
@@ -46,12 +47,19 @@ try {
   await login.getByRole('button', { name: 'Sign in', exact: true }).click();
   await login.waitForURL('**/dashboard');
   await login.getByRole('link', { name: 'Explorer', exact: true }).waitFor();
+  for (const alias of ['edge', 'build', 'archive']) {
+    const response = await auth.request.post(url + '/api/servers/' + alias + '/test');
+    assert.equal(response.status(), 200);
+    assert.equal((await response.json()).ok, true, 'Owned demo SSH fixture is not healthy');
+  }
   for (const [method, path] of [
     ['POST', '/api/servers'],
     ['POST', '/api/servers/edge/inventory/discover'],
-    ['PUT', '/api/servers/edge/inventory/resources/' + 'c'.repeat(64) + '/documentation'],
+    ['PUT', '/api/servers/edge/inventory/resources/' + 'd'.repeat(64) + '/documentation'],
     ['GET', '/api/servers/edge/files'],
     ['GET', '/ws/terminal/edge'],
+    ['POST', '/api/backups/nexus/policies/' + 'e'.repeat(32) + '/runs'],
+    ['POST', '/api/servers/not-demo/test'],
   ]) {
     const response = await auth.request.fetch(url + path, { method });
     assert.equal(response.status(), 403, path);
@@ -91,10 +99,24 @@ try {
   });
 
   const page = await context.newPage();
+  const recordingStarted = Date.now();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(url + '/dashboard');
   await page.getByText('Edge gateway', { exact: true }).first().waitFor();
+  await page
+    .locator('span.rounded-full')
+    .filter({ hasText: /^\s*Online\s*$/ })
+    .nth(2)
+    .waitFor();
+  assert.equal(
+    await page
+      .locator('span.rounded-full')
+      .filter({ hasText: /^\s*Offline\s*$/ })
+      .count(),
+    0,
+  );
+  const trimStart = (Date.now() - recordingStarted) / 1000;
   await page.screenshot({ path: join(output, 'dashboard.png') });
   await hold(2600);
 
@@ -134,13 +156,77 @@ try {
   await reportText.scrollIntoViewIfNeeded();
   await hold(3300);
   await click(page, report.getByText('View report text', { exact: true }));
+  const notes = report.getByLabel('Manual notes', { exact: true });
+  await click(page, notes);
+  await notes.fill(
+    'Check /health and confirm queued jobs resume.\nAfter an upgrade, review worker health before opening traffic.',
+  );
+  await hold(1800);
+  const savedNotes = page.waitForResponse(
+    (response) => response.request().method() === 'PUT' && response.url().endsWith('/documentation'),
+  );
+  await click(page, report.getByRole('button', { name: 'Save notes', exact: true }));
+  assert.equal((await savedNotes).status(), 200);
+  await hold(1600);
   await click(page, report.getByText('Note history', { exact: true }));
   await click(page, report.getByRole('button', { name: 'Compare revision 1', exact: true }));
   const changes = report.getByLabel('Note changes', { exact: true });
   await changes.scrollIntoViewIfNeeded();
   assert.match(await changes.textContent(), /Check \/health and confirm queued jobs resume/);
   assert.deepEqual(errors, []);
-  await hold(5000);
+  await hold(3600);
+
+  await click(page, page.getByRole('link', { name: 'Settings', exact: true }));
+  const tools = page.getByRole('region', { name: 'Tool availability', exact: true });
+  await tools.scrollIntoViewIfNeeded();
+  await hold(1900);
+  for (const name of ['Ansible', 'Backups']) {
+    await click(page, tools.getByLabel('Enable ' + name, { exact: true }));
+    await hold(1700);
+  }
+  await page.getByRole('link', { name: 'Automation', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Backups', exact: true }).waitFor();
+  await hold(2000);
+  await click(page, page.getByRole('link', { name: 'Backups', exact: true }));
+  await page.getByLabel('Backup target', { exact: true }).selectOption('nexus');
+  const workspace = page.getByRole('region', { name: 'Backup workspace', exact: true });
+  await click(page, workspace.getByRole('button', { name: 'Set up a backup', exact: true }));
+  await click(page, workspace.getByRole('button', { name: 'Detect backup sources', exact: true }));
+  await workspace
+    .getByRole('checkbox', { name: /Nexus database, matching key and recovery metadata/ })
+    .check();
+  await hold(1900);
+  await click(page, workspace.getByRole('button', { name: 'Continue setup', exact: true }));
+  await workspace.getByLabel('Repository location', { exact: true }).fill('/data/demo-recovery');
+  await workspace
+    .getByLabel('Repository password', { exact: true })
+    .fill(randomBytes(24).toString('base64url'));
+  await hold(1500);
+  await click(page, workspace.getByRole('button', { name: 'Continue setup', exact: true }));
+  await workspace.getByLabel('Backup timing', { exact: true }).selectOption('manual');
+  await hold(1500);
+  await click(page, workspace.getByRole('button', { name: 'Continue setup', exact: true }));
+  await workspace.getByLabel('Backup name', { exact: true }).fill('Nexus recovery');
+  await hold(2500);
+  await click(page, workspace.getByRole('button', { name: 'Save backup policy', exact: true }));
+  const savedPolicy = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && response.url().endsWith('/api/backups/nexus/policies'),
+  );
+  await click(
+    page,
+    page
+      .getByRole('alertdialog', { name: 'Save this backup policy?', exact: true })
+      .getByRole('button', { name: 'Save backup policy', exact: true }),
+  );
+  assert.equal((await savedPolicy).status(), 201);
+  await workspace.getByRole('heading', { name: 'Nexus recovery', exact: true }).waitFor();
+  const policies = await (await context.request.get(url + '/api/backups/nexus/policies')).json();
+  assert.equal(policies.length, 1);
+  assert.equal(policies[0].enabled, false, 'Demo enabled a background backup');
+  assert.deepEqual(await (await context.request.get(url + '/api/backups/nexus/runs')).json(), []);
+  assert.deepEqual(errors, []);
+  await hold(4200);
 
   const video = page.video();
   await context.close();
@@ -150,6 +236,8 @@ try {
     '-loglevel',
     'error',
     '-y',
+    '-ss',
+    String(trimStart),
     '-i',
     clip,
     '-filter_complex_threads',
@@ -166,6 +254,16 @@ try {
     '75',
     join(output, 'navigation.gif'),
   ]);
+} catch (error) {
+  const page = browser
+    .contexts()
+    .flatMap((context) => context.pages())
+    .at(-1);
+  if (page) {
+    await page.screenshot({ path: join(output, 'failure.png'), fullPage: true });
+    writeFileSync(join(output, 'failure.txt'), await page.locator('body').innerText());
+  }
+  throw error;
 } finally {
   await browser.close();
   rmSync(temp, { recursive: true, force: true });
