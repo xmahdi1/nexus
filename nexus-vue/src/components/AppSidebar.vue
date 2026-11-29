@@ -99,7 +99,7 @@ function handleNav() {
     ]"
   >
     <div class="flex items-center gap-2 px-3 py-3 border-b h-12">
-      <img src="/logo.svg" alt="Nexus" class="h-8 w-8 shrink-0 rounded-xl object-cover" />
+      <img src="/logo.svg" alt="Nexus" class="h-8 w-8 shrink-0 rounded-lg bg-white object-contain" />
       <div v-if="!collapsed" class="flex flex-col leading-tight overflow-hidden">
         <span class="text-sm font-semibold truncate">{{ t('app.name') }}</span>
         <span class="text-[10px] text-muted-foreground truncate">{{ t('app.tagline') }}</span>

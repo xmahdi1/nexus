@@ -22,6 +22,7 @@ const props = defineProps<{ serverId?: string; serverName?: string }>();
 const scope = computed(() => props.serverId ?? '');
 const { confirm } = useConfirm();
 const enabled = ref(false),
+  availabilityLoaded = ref(false),
   supervised = ref(false),
   busy = ref(false),
   error = ref(''),
@@ -185,6 +186,7 @@ async function load() {
     const flags = await api.features();
     if (!current(v)) return;
     enabled.value = flags.backups;
+    availabilityLoaded.value = true;
     supervised.value = flags.operationSupervision;
     if (enabled.value) await refresh(sid, v);
   });
@@ -448,8 +450,8 @@ onUnmounted(() => {
       Retained {{ pending.kind }} request: {{ pending.id }}. Refresh history before submitting another
       request.
     </p>
-    <p v-if="!enabled && readable" class="text-sm">
-      Enable backups in Nexus configuration. Source selection and repository access require explicit backup
+    <p v-if="availabilityLoaded && !enabled && readable" class="text-sm">
+      Enable Backups in Settings → Tools. Source selection and repository access require explicit backup
       roles.
     </p>
     <p v-if="serverId && !supervised && enabled" class="text-sm">

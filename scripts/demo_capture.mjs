@@ -42,6 +42,11 @@ try {
   await restrict(auth);
   const login = await auth.newPage();
   await login.goto(url + '/login');
+  const logo = login.getByRole('img', { name: 'Nexus', exact: true });
+  await logo.waitFor();
+  await logo.evaluate((image) => image.decode());
+  assert.equal(await logo.evaluate((image) => image.naturalWidth), 1254);
+  await login.screenshot({ path: join(output, 'login.png') });
   await login.getByLabel('Username', { exact: true }).fill('demo');
   await login.getByLabel('Password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
   await login.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -67,6 +72,11 @@ try {
   }
   await click(login, login.getByRole('link', { name: 'Settings', exact: true }));
   await login.getByRole('checkbox', { name: 'Show Metrics', exact: true }).uncheck();
+  await login.goto(url + '/dashboard');
+  await login.getByText('Edge gateway', { exact: true }).first().waitFor();
+  await login.getByRole('button', { name: 'Light', exact: true }).click();
+  await login.screenshot({ path: join(output, 'dashboard-light.png') });
+  await login.getByRole('button', { name: 'Dark', exact: true }).click();
   const storageState = await auth.storageState();
   await auth.close();
 
@@ -298,6 +308,7 @@ try {
     '75',
     join(output, 'navigation.gif'),
   ]);
+  console.log('Demo capture passed: supplied Nexus logo, three online hosts and complete workflow tour.');
 } catch (error) {
   const page = browser
     .contexts()

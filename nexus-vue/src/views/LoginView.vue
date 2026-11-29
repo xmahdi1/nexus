@@ -69,7 +69,7 @@ function backToPassword() {
           class="inline-flex items-center justify-center h-16 w-16 rounded-2xl mx-auto mb-2 overflow-hidden"
         >
           <Shield v-if="mfaStep" class="h-8 w-8 text-primary" />
-          <img v-else src="/icons/icon.png" alt="Nexus" class="h-full w-full object-cover rounded-2xl" />
+          <img v-else src="/logo.svg" alt="Nexus" class="h-full w-full rounded-2xl bg-white object-contain" />
         </div>
         <h1 class="text-2xl font-semibold tracking-tight">
           {{ mfaStep ? 'Two-factor auth' : 'Nexus' }}
