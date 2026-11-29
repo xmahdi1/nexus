@@ -100,6 +100,7 @@ async function finishMFA() {
 <template>
   <main class="min-h-screen bg-background p-4 flex items-center justify-center">
     <div class="w-full max-w-md space-y-5">
+      <img src="/logo.svg" alt="Nexus" class="h-12 w-12 rounded-xl bg-white object-contain" />
       <h1 class="text-2xl font-semibold">
         {{ joining ? 'Accept your invitation' : 'Recover your account' }}
       </h1>

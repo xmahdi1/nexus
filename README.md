@@ -1,6 +1,6 @@
 # Nexus
 
-<img src="nexus-vue/public/logo.svg" width="72" height="72" alt="Nexus logo">
+<img src="nexus-vue/public/logo-white.png" width="96" height="96" alt="Nexus logo">
 
 Nexus is a self-hosted dashboard for Linux infrastructure. Connect your servers over SSH to inspect what runs on them, manage containers, run approved automation, and back up selected data. Nexus runs on infrastructure you control and works without a Nexus cloud account.
 
