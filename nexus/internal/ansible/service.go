@@ -4,6 +4,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/audit"
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
+	"github.com/xmahdi1/nexus/internal/features"
 	"gorm.io/gorm"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ type Service struct {
 }
 
 func (s *Service) require(a *auth.Access, server string, high bool, permissions ...string) error {
-	if !s.Enabled {
+	if !s.enabledNow() {
 		return ErrDisabled
 	}
 	if a == nil || !a.AuthorizedNow() || !authorization.New(s.DB).All(a.User.ID, server, permissions...) {
@@ -204,4 +205,9 @@ func (s *Service) Content(a *auth.Access, server, project, id string) (Bundle, e
 		err = s.require(a, server, true, "ansible.projects.read", "secrets.reveal")
 	}
 	return bundle, err
+}
+
+func (s *Service) enabledNow() bool { return features.Enabled(s.DB, features.Ansible, s.Enabled) }
+func (s *Service) vaultEnabledNow() bool {
+	return features.Enabled(s.DB, features.Vault, s.VaultEnabled)
 }

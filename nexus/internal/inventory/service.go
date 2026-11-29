@@ -14,6 +14,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/audit"
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
+	"github.com/xmahdi1/nexus/internal/features"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -155,9 +156,18 @@ func hash(value string) string {
 }
 
 type Service struct {
-	DB       *gorm.DB
-	Adapter  Adapter
-	Sessions *auth.Service
+	DB             *gorm.DB
+	Adapter        Adapter
+	Sessions       *auth.Service
+	EnabledDefault *bool
+}
+
+func (s *Service) enabledNow(db *gorm.DB) bool {
+	fallback := true
+	if s.EnabledDefault != nil {
+		fallback = *s.EnabledDefault
+	}
+	return features.Enabled(db, features.Inventory, fallback)
 }
 
 func (s *Service) Discover(ctx context.Context, actor, server string) (Run, error) {
@@ -167,7 +177,7 @@ func (s *Service) Discover(ctx context.Context, actor, server string) (Run, erro
 func (s *Service) discover(ctx context.Context, actor, server, trigger string, guard func(*gorm.DB) bool) (Run, error) {
 	var run Run
 	allowedNow := func(tx *gorm.DB) bool {
-		return authorization.New(tx).All(actor, server, "inventory.discover", "secrets.use") && (guard == nil || guard(tx))
+		return s.enabledNow(tx) && authorization.New(tx).All(actor, server, "inventory.discover", "secrets.use") && (guard == nil || guard(tx))
 	}
 	id, err := audit.NewID()
 	if err != nil {

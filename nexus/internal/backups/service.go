@@ -12,6 +12,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/models"
 	"golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
@@ -75,7 +76,7 @@ func (s *Service) config(row Policy) (sealedDefinition, error) {
 	return result, nil
 }
 func (s *Service) require(a *auth.Access, server string, high bool, permissions ...string) error {
-	if !s.Enabled {
+	if !s.enabledNow() {
 		return ErrDisabled
 	}
 	if server == "" {
@@ -123,7 +124,7 @@ func (s *Service) ownerAllowed(row Policy, config sealedDefinition) bool {
 	} else {
 		permissions = append(permissions, "backups.nexus.manage", "secrets.reveal")
 	}
-	if !s.Enabled || !authorization.New(s.DB).All(row.ActorID, row.ServerID, permissions...) {
+	if !s.enabledNow() || !authorization.New(s.DB).All(row.ActorID, row.ServerID, permissions...) {
 		return false
 	}
 	current, err := s.hostBinding(row.ServerID)
@@ -343,3 +344,5 @@ func (s *Service) Archive(a *auth.Access, server, id string) error {
 		return authorization.New(tx).Record(a.User.ID, "backup.policy.archive", id, "archived", "", a.Session.ID)
 	})
 }
+
+func (s *Service) enabledNow() bool { return features.Enabled(s.DB, features.Backups, s.Enabled) }

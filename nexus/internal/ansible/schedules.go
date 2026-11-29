@@ -162,7 +162,7 @@ func (s *Service) SetSchedule(a *auth.Access, server, id string, enabled bool) e
 	})
 }
 func (r *Runtime) TickSchedules(ctx context.Context) {
-	if !r.Enabled || r.Sessions == nil {
+	if !r.enabledNow() || r.Sessions == nil {
 		return
 	}
 	var rows []Schedule

@@ -152,7 +152,7 @@ func (r *Runtime) Health(a *auth.Access, server string) (HealthReport, error) {
 	return result, r.require(a, server, false, "backups.read")
 }
 func (r *Runtime) SweepHealth(now time.Time) {
-	if !r.Enabled {
+	if !r.enabledNow() {
 		return
 	}
 	var policies []Policy

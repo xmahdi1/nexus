@@ -74,7 +74,7 @@ func (r *Runtime) cleanStaging(ctx context.Context, run models.SupervisedRun, se
 	return r.DB.Exec("UPDATE backup_run_cleanup SET cleaned=1 WHERE run_id=?", run.ID).Error
 }
 func (r *Runtime) Tick(ctx context.Context) {
-	if !r.Enabled {
+	if !r.enabledNow() {
 		return
 	}
 	var policies []Policy

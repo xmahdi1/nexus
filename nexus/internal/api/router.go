@@ -51,6 +51,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 
 	authH := handlers.NewAuthHandler(cfg, db)
 	policyH := handlers.NewAuthorizationHandler(db, cfg)
+	toolsH := &handlers.ToolSettingsHandler{DB: db, Config: cfg}
 	accountsH := handlers.NewAccountHandler(db, cfg)
 	serversH := handlers.NewServersHandler(db, cfg.EncryptionKey, pool, mon)
 	metricsH := metrics.NewHandler(db, cfg.EncryptionKey, pool)
@@ -195,10 +196,9 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(buildinfo.Current())
 		})
-		r.Get("/api/features", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]bool{"backups": cfg.BackupsEnabled, "automation": cfg.AutomationEnabled, "inventory": cfg.InventoryEnabled, "jobSupervision": cfg.JobSupervisionEnabled, "operationSupervision": cfg.OperationSupervisionEnabled, "vault": cfg.VaultEnabled})
-		})
+		r.Get("/api/features", toolsH.Features)
+		r.Get("/api/settings/tools", toolsH.Read)
+		r.Put("/api/settings/tools/{tool}", toolsH.Update)
 		for _, action := range remoteaction.Catalog() {
 			if action.ID == "github-runner" {
 				continue
