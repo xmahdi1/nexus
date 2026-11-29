@@ -95,3 +95,9 @@ export function layoutObserved(items: ExplorerResource[], links: InventoryRelati
     limited: items.length > bounded.length || allLinks.length > safeLinks.length,
   };
 }
+
+export function explorerName(resource: ExplorerResource) {
+  return resource.dataState === 'retired'
+    ? resource.displayName
+    : resource.annotations?.label || resource.displayName;
+}

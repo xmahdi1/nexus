@@ -201,6 +201,50 @@ try {
     .getByRole('option', { name: 'Environment overview', exact: true, includeHidden: true })
     .waitFor({ state: 'detached' });
   assert.equal(mutations.length, 2, 'saved views made unexpected mutations');
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await host.selectOption('dev');
+  await page.getByRole('button', { name: unsafeName, exact: true }).click();
+  const annotations = inspection.getByRole('region', { name: 'Resource annotations', exact: true });
+  await annotations.getByRole('button', { name: 'Pin for me', exact: true }).click();
+  await annotations.getByRole('button', { name: 'Unpin for me', exact: true }).waitFor();
+  const alias = '<svg onload="window.explorerXSS=true">';
+  await annotations.getByLabel('Shared display label', { exact: true }).fill(alias);
+  await annotations.getByRole('button', { name: 'Save label', exact: true }).click();
+  await inspection.getByRole('heading', { name: alias, exact: true }).waitFor();
+  await inspection.getByText('Observed name: ' + unsafeName, { exact: true }).waitFor();
+  await page.getByLabel('My pinned resources', { exact: true }).check();
+  await page.getByText('1 loaded resources · 0 loaded links', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Tree', exact: true }).click();
+  await page.getByRole('button', { name: alias + ' · stale', exact: true }).click();
+  await inspection.getByRole('heading', { name: alias, exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  await page.getByRole('button', { name: 'Inspect ' + alias, exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await inspection.getByRole('heading', { name: alias, exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
+  assert.equal(await page.locator('img[src="x"]').count(), 0);
+  await page.getByLabel('View name', { exact: true }).fill('Pinned resources');
+  await page.getByRole('button', { name: 'Save current view', exact: true }).click();
+  await savedViews
+    .getByRole('option', { name: 'Pinned resources', exact: true, includeHidden: true })
+    .waitFor({ state: 'attached' });
+  await page.reload();
+  await page.getByText('Saved Explorer views', { exact: true }).click();
+  await savedViews.selectOption({ label: 'Pinned resources' });
+  await page.getByRole('button', { name: 'Open view', exact: true }).click();
+  assert.equal(await page.getByLabel('My pinned resources', { exact: true }).isChecked(), true);
+  await page.getByRole('button', { name: 'Inspect ' + alias, exact: true }).click();
+  await annotations.getByRole('button', { name: 'Unpin for me', exact: true }).click();
+  await page.getByText('0 loaded resources · 0 loaded links', { exact: true }).waitFor();
+  await page.getByLabel('My pinned resources', { exact: true }).uncheck();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByRole('button', { name: alias, exact: true }).click();
+  await annotations.getByLabel('Shared display label', { exact: true }).fill('');
+  await annotations.getByRole('button', { name: 'Save label', exact: true }).click();
+  await inspection.getByRole('heading', { name: unsafeName, exact: true }).waitFor();
+  console.log(
+    'Annotations browser passed: private pin, shared label, observed name, table/tree/graph, saved pinned filter and escaped markup.',
+  );
   assert.deepEqual(errors, []);
   console.log(
     'Search browser passed: real API paging, CIDR hosts, related resources, keyboard/mobile inspection and escaped labels.',
