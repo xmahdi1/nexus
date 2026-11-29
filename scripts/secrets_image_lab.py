@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline schema-8 → schema-37 image upgrade and matching-old-image rollback.
+"""Offline schema-8 → schema-38 image upgrade and matching-old-image rollback.
 Requires local Docker, bcrypt, cryptography, and an already-local schema-8 image.
 Never starts application workers, publishes ports, or reads a deployment .env.
 """
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             .decode()
             == notification_token
         )
-        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 37
+        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 38
         assert database.execute(
             "SELECT engine_id,image,state,image_id,health,compose_project FROM inventory_containers WHERE resource_id=?",
             (legacy_container_id,),
@@ -612,7 +612,17 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             (network_id, "b" * 64),
         )
         database.execute(
-            "INSERT INTO inventory_documents(server_id,notes,revision,updated_at)VALUES('fixture','Fixture maintenance notes',1,CURRENT_TIMESTAMP)"
+            "INSERT INTO inventory_documents(server_id,notes,revision,updated_at)VALUES('fixture','Fixture maintenance notes',2,CURRENT_TIMESTAMP)"
+        )
+        database.execute(
+            "INSERT INTO inventory_document_history(server_id,revision,notes,updated_at)VALUES"
+            "('fixture',1,'Prior host notes',CURRENT_TIMESTAMP),"
+            "('fixture',2,'Fixture maintenance notes',CURRENT_TIMESTAMP)"
+        )
+        database.execute(
+            "INSERT INTO inventory_asset_documents(resource_id,revision,notes,updated_at)VALUES"
+            "(?,1,'Prior service notes',CURRENT_TIMESTAMP),(?,2,'Current service notes',CURRENT_TIMESTAMP)",
+            (service_id, service_id),
         )
         database.execute(
             "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state)VALUES(?,'fixture',?,?,'manages','systemd',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh')",
@@ -656,6 +666,8 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             "containers": "SELECT * FROM inventory_containers ORDER BY resource_id",
             "docker_networks": "SELECT * FROM inventory_docker_networks ORDER BY resource_id",
             "documents": "SELECT * FROM inventory_documents ORDER BY server_id",
+            "host_notes_history": "SELECT * FROM inventory_document_history ORDER BY server_id,revision",
+            "asset_notes_history": "SELECT * FROM inventory_asset_documents ORDER BY resource_id,revision",
             "relationships": "SELECT * FROM inventory_relationships ORDER BY id",
             "changes": "SELECT * FROM inventory_changes ORDER BY id",
             "runs": "SELECT * FROM discovery_runs ORDER BY id",

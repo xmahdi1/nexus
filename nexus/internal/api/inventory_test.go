@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -274,6 +275,14 @@ func TestAssetDocumentationScopeAndSavedRevisions(t *testing.T) {
 	if len(history) != 2 || history[0] != "Run the staging checklist." || history[1] != latest {
 		t.Fatal("revision history discarded", history)
 	}
+	revisions := path + "/revisions"
+	if r := policyRequest(router, cookie, "GET", revisions+"?revision=1", ""); r.Code != 200 ||
+		!strings.Contains(r.Body.String(), history[0]) || strings.Contains(r.Body.String(), latest) {
+		t.Fatal("asset comparison loaded the wrong notes", r.Code, r.Body.String())
+	}
+	if r := policyRequest(router, cookie, "GET", root+"dev"+resources+hiddenID+"/documentation/revisions", ""); r.Code != 404 {
+		t.Fatal("unrelated asset history accessible", r.Code)
+	}
 	if err := database.Exec("DELETE FROM role_permissions WHERE role_id='admin' AND permission_key='inventory.edit'").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +293,69 @@ func TestAssetDocumentationScopeAndSavedRevisions(t *testing.T) {
 	if err := database.Exec("DELETE FROM role_permissions WHERE role_id='admin' AND permission_key='inventory.export'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if r := policyRequest(router, cookie, "GET", path, ""); r.Code != 403 {
-		t.Fatal("report available without export permission", r.Code)
+	for _, route := range []string{path, revisions + "?revision=1"} {
+		if r := policyRequest(router, cookie, "GET", route, ""); r.Code != 403 {
+			t.Fatal("report or history available without export permission", r.Code, route)
+		}
+	}
+}
+
+func TestHostDocumentHistoryPagination(t *testing.T) {
+	database, disabled, cookie, _ := rbacFixture(t, "admin", "server", "dev")
+	router := NewRouter(database, &config.Config{InventoryEnabled: true}, nil, nil)
+	const doc = "/api/servers/dev/inventory/documentation"
+	const history = doc + "/revisions"
+	for i := 1; i <= 23; i++ {
+		payload := fmt.Sprintf(`{"notes":"Runbook line %d","revision":%d}`, i, i-1)
+		if r := policyRequest(router, cookie, "PUT", doc, payload); r.Code != 200 {
+			t.Fatal(r.Code, r.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{"notes":"Obsolete draft","revision":22}`, 409},
+		{`{"notes":"Runbook line 23","revision":23}`, 200},
+	} {
+		if r := policyRequest(router, cookie, "PUT", doc, tc.body); r.Code != tc.code {
+			t.Fatal(r.Code, r.Body.String())
+		}
+	}
+	read := func(query string) inventory.DocumentHistory {
+		t.Helper()
+		r := policyRequest(router, cookie, "GET", history+query, "")
+		var result inventory.DocumentHistory
+		if err := json.Unmarshal(r.Body.Bytes(), &result); r.Code != 200 || err != nil {
+			t.Fatal(r.Code, err, r.Body.String())
+		}
+		if r.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("revision may be cached")
+		}
+		return result
+	}
+	if first := read(""); len(first.Items) != 20 || first.Items[0].Revision != 23 || first.Before != 4 || first.Selected != nil {
+		t.Fatal("history page is out of sequence or unbounded", first)
+	}
+	if older := read("?before=4"); len(older.Items) != 3 || older.Items[0].Revision != 3 || older.Items[2].Revision != 1 || older.Before != 0 {
+		t.Fatal("history paging lost older revisions", older)
+	}
+	if old := read("?revision=1"); old.Selected == nil || old.Selected.Revision != 1 ||
+		old.Selected.Notes != "Runbook line 1" || len(old.Items) != 0 || old.Selected.UpdatedAt.IsZero() {
+		t.Fatal("exact revision unavailable", old)
+	}
+	if r := policyRequest(disabled, cookie, "GET", history, ""); r.Code != 404 {
+		t.Fatal("history bypassed feature flag", r.Code)
+	}
+	for _, query := range []string{"?before=-1", "?revision=0", "?before=2&revision=1", "?revision=1&revision=2"} {
+		if r := policyRequest(router, cookie, "GET", history+query, ""); r.Code != 400 {
+			t.Fatal("invalid revision query accepted", query, r.Code)
+		}
+	}
+	if r := policyRequest(router, cookie, "GET", history+"?revision=24", ""); r.Code != 404 {
+		t.Fatal("unsaved revision was returned", r.Code)
+	}
+	if r := policyRequest(router, cookie, "GET", "/api/servers/prod/inventory/documentation/revisions", ""); r.Code != 404 {
+		t.Fatal("history available across hosts", r.Code)
 	}
 }

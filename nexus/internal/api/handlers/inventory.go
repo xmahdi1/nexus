@@ -246,6 +246,45 @@ func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, result, 200)
 	}
 }
+func (h *InventoryHandler) DocumentRevisions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !h.enabled {
+		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
+		return
+	}
+	access, ok := auth.FromContext(r.Context())
+	if !ok || !access.AuthorizedNow() {
+		writeErr(w, "Inventory access revoked.", "forbidden", 403)
+		return
+	}
+	query := r.URL.Query()
+	parse := func(key string) (uint64, bool) {
+		if !query.Has(key) {
+			return 0, true
+		}
+		value, err := strconv.ParseUint(query.Get(key), 10, 31)
+		return value, err == nil && value > 0 && len(query[key]) == 1
+	}
+	before, validBefore := parse("before")
+	revision, validRevision := parse("revision")
+	if !validBefore || !validRevision || (before > 0 && revision > 0) {
+		writeErr(w, "Choose a revision or a page cursor.", "bad_request", 400)
+		return
+	}
+	result, err := h.service.DocumentHistory(r.Context(), access.User.ID, chi.URLParam(r, "id"),
+		chi.URLParam(r, "resource"), int(before), int(revision))
+	switch {
+	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
+		writeErr(w, "Inventory access revoked.", "forbidden", 403)
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		writeErr(w, "Report or revision unavailable.", "not_found", 404)
+	case err != nil:
+		writeErr(w, "Could not load note history.", "inventory_unavailable", 503)
+	default:
+		writeJSON(w, result, 200)
+	}
+}
+
 func (h *InventoryHandler) Read(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !h.enabled {

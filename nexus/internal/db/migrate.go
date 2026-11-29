@@ -52,6 +52,7 @@ var schemaMigrations = []migration{
 	{35, "inventory_controls", migrations.InventoryControls},
 	{36, "encrypted_notification_tokens", func(tx *gorm.DB) error { return migrations.NotificationSecrets(tx, nil) }},
 	{37, "inventory_asset_documents", migrations.InventoryAssetDocuments},
+	{38, "inventory_document_history", migrations.InventoryDocumentHistory},
 }
 
 type schemaMigration struct {
