@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline schema-8 → schema-41 image upgrade and matching-old-image rollback.
+"""Offline schema-8 → schema-42 image upgrade and matching-old-image rollback.
 Requires local Docker, bcrypt, cryptography, and an already-local schema-8 image.
 Never starts application workers, publishes ports, or reads a deployment .env.
 """
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             .decode()
             == notification_token
         )
-        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 41
+        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 42
         assert database.execute(
             "SELECT revision,overrides FROM tool_settings WHERE id=1"
         ).fetchone() == (1, "{}")
@@ -671,7 +671,20 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             "INSERT INTO inventory_explorer_views(id,actor_id,name,server_id,mode,layer,state,group_by,zoom)VALUES('fixture-view',?,'Routing overview','fixture','graph','network','all','subnet',120)",
             (owner[0],),
         )
+        database.execute(
+            "INSERT INTO inventory_resource_labels(resource_id,label,revision,updated_by,updated_at)VALUES(?,'Gateway',3,?,CURRENT_TIMESTAMP)",
+            (service_id, owner[0]),
+        )
+        database.execute(
+            "INSERT INTO inventory_explorer_pins(actor_id,resource_id,created_at)VALUES(?,?,CURRENT_TIMESTAMP)",
+            (owner[0], service_id),
+        )
+        database.execute(
+            "UPDATE inventory_explorer_views SET pinned_only=1 WHERE id='fixture-view'"
+        )
         inventory_queries = {
+            "resource_labels": "SELECT * FROM inventory_resource_labels ORDER BY resource_id",
+            "explorer_pins": "SELECT * FROM inventory_explorer_pins ORDER BY actor_id,resource_id",
             "explorer_views": "SELECT * FROM inventory_explorer_views ORDER BY id",
             "policies": "SELECT server_id,actor_id,interval_minutes,freshness_minutes,retention_days,revision,next_run_at,updated_at FROM inventory_policies ORDER BY server_id",
             "sources": "SELECT * FROM inventory_collection_sources ORDER BY run_id,source",

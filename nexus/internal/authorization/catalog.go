@@ -215,6 +215,10 @@ func init() {
 	for _, op := range vault.AdminOperations() {
 		register("POST", "/api/servers/{id}/vault/admin/"+op.ID, "server", strings.Join(op.Permissions, " "))
 	}
+	register("DELETE", "/api/inventory/explorer/pins", "collection", "inventory.read servers.read")
+	register("GET", "/api/servers/{id}/inventory/resources/{resource}/annotations", "server", "servers.read inventory.read")
+	register("PUT", "/api/servers/{id}/inventory/resources/{resource}/annotations", "server", "servers.read inventory.read inventory.edit")
+	register("PUT", "/api/servers/{id}/inventory/resources/{resource}/pin", "server", "servers.read inventory.read")
 	register("GET", "/api/inventory/explorer", "collection", "inventory.read servers.read")
 	register("GET", "/api/inventory/explorer/views", "collection", "inventory.read servers.read")
 	register("POST", "/api/inventory/explorer/views", "collection", "inventory.read servers.read")

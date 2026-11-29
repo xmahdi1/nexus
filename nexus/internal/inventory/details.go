@@ -29,18 +29,19 @@ type serviceRow struct {
 func (serviceRow) TableName() string { return "inventory_services" }
 
 type Relationship struct {
-	ID             string    `gorm:"primaryKey" json:"id"`
-	ServerID       string    `json:"serverId"`
-	SourceID       string    `json:"sourceId"`
-	TargetID       string    `json:"targetId"`
-	Kind           string    `json:"kind"`
-	Source         string    `json:"source"`
-	LastRunID      string    `json:"lastRunId"`
-	FirstSeenAt    time.Time `json:"firstSeenAt"`
-	LastVerifiedAt time.Time `json:"lastVerifiedAt"`
-	DataState      string    `json:"dataState"`
-	SourceName     string    `gorm:"->;-:migration" json:"sourceName"`
-	TargetName     string    `gorm:"->;-:migration" json:"targetName"`
+	Evidence       *RelationshipEvidence `gorm:"-" json:"evidence,omitempty"`
+	ID             string                `gorm:"primaryKey" json:"id"`
+	ServerID       string                `json:"serverId"`
+	SourceID       string                `json:"sourceId"`
+	TargetID       string                `json:"targetId"`
+	Kind           string                `json:"kind"`
+	Source         string                `json:"source"`
+	LastRunID      string                `json:"lastRunId"`
+	FirstSeenAt    time.Time             `json:"firstSeenAt"`
+	LastVerifiedAt time.Time             `json:"lastVerifiedAt"`
+	DataState      string                `json:"dataState"`
+	SourceName     string                `gorm:"->;-:migration" json:"sourceName"`
+	TargetName     string                `gorm:"->;-:migration" json:"targetName"`
 }
 
 func (Relationship) TableName() string { return "inventory_relationships" }

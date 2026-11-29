@@ -23,12 +23,13 @@ var (
 )
 
 type ExplorerViewSettings struct {
-	ServerID string `json:"serverId"`
-	Mode     string `json:"mode"`
-	Layer    string `json:"layer"`
-	State    string `json:"state"`
-	GroupBy  string `json:"groupBy"`
-	Zoom     int    `json:"zoom"`
+	PinnedOnly bool   `json:"pinnedOnly"`
+	ServerID   string `json:"serverId"`
+	Mode       string `json:"mode"`
+	Layer      string `json:"layer"`
+	State      string `json:"state"`
+	GroupBy    string `json:"groupBy"`
+	Zoom       int    `json:"zoom"`
 }
 
 type ExplorerViewInput struct {

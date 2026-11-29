@@ -45,11 +45,16 @@ func (h *InventoryHandler) Explorer(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
+	pinnedOnly := r.URL.Query().Get("pinnedOnly")
+	if pinnedOnly != "" && pinnedOnly != "true" && pinnedOnly != "false" {
+		writeErr(w, "Invalid Explorer page.", "bad_request", 400)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	page, err := h.service.Explorer(ctx, access.User.ID, inventory.ExplorerOptions{
 		ServerID: r.URL.Query().Get("serverId"), After: r.URL.Query().Get("after"),
-		HostsAfter: r.URL.Query().Get("hostsAfter"), Limit: limit,
+		HostsAfter: r.URL.Query().Get("hostsAfter"), Limit: limit, PinnedOnly: pinnedOnly == "true",
 	})
 	switch {
 	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
