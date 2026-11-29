@@ -306,5 +306,11 @@ try {
     'Chrome backups passed: real policy save/discovery, one-time timing, source selection, S3 secret clearing, history/restore, coverage/settings and retention preview/cancel/exact application.',
   );
 } finally {
-  await browser.close();
+  try {
+    for (const context of browser.contexts()) {
+      for (const page of context.pages()) await page.unrouteAll({ behavior: 'wait' });
+    }
+  } finally {
+    await browser.close();
+  }
 }
