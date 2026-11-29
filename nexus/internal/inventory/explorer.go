@@ -116,16 +116,14 @@ func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOp
 			}
 			hosts = append(hosts, extra...)
 		}
-		cutoffs := map[string]time.Time{}
 		for _, host := range hosts {
 			ids = append(ids, host.ID)
-			p, err := collectionPolicy(tx, host.ID)
-			if err != nil {
-				return err
-			}
-			cutoffs[host.ID] = time.Now().UTC().Add(-time.Duration(p.FreshnessMinutes) * time.Minute)
-			page.Hosts = append(page.Hosts, ExplorerHost{ID: host.ID, Name: host.Name, Tags: host.Tags,
-				FreshnessMinutes: p.FreshnessMinutes, CollectionStatus: "never_collected", Sources: []SourceResult{}})
+		}
+		var cutoffs map[string]time.Time
+		var err error
+		page.Hosts, cutoffs, err = explorerHostDetails(tx, hosts)
+		if err != nil {
+			return err
 		}
 		nodes := make([]string, 0, len(resources))
 		for _, resource := range resources {
@@ -139,56 +137,9 @@ func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOp
 			page.Items = append(page.Items, Item{resource, details})
 			nodes = append(nodes, resource.ID)
 		}
-		if len(nodes) != 0 {
-			if err := tx.Table("inventory_relationships AS link").
-				Select("link.*, src.display_name AS source_name, dst.display_name AS target_name").
-				Joins("JOIN inventory_resources src ON src.id=link.source_id AND src.server_id=link.server_id").
-				Joins("JOIN inventory_resources dst ON dst.id=link.target_id AND dst.server_id=link.server_id").
-				Where("link.server_id IN (?) AND (src.id IN ? OR dst.id IN ?)", allowed().Select("servers.id"), nodes, nodes).
-				Order("link.id").Limit(explorerLinkLimit + 1).Scan(&page.Relationships).Error; err != nil {
-				return err
-			}
-			if len(page.Relationships) > explorerLinkLimit {
-				page.LinksLimited = true
-				page.Relationships = page.Relationships[:explorerLinkLimit]
-			}
-			for i := range page.Relationships {
-				link := &page.Relationships[i]
-				if link.DataState == "fresh" && link.LastVerifiedAt.Before(cutoffs[link.ServerID]) {
-					link.DataState = "stale"
-				}
-			}
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		var runs []Run
-		if err := tx.Table("discovery_runs AS run").Where("run.server_id IN ?", ids).
-			Where("run.id=(SELECT latest.id FROM discovery_runs latest WHERE latest.server_id=run.server_id ORDER BY latest.started_at DESC, latest.id DESC LIMIT 1)").Find(&runs).Error; err != nil {
+		page.Relationships, page.LinksLimited, err = explorerRelationships(tx, allowed(), nodes, cutoffs, explorerLinkLimit)
+		if err != nil {
 			return err
-		}
-		latest := map[string]Run{}
-		runIDs := []string{}
-		for _, run := range runs {
-			latest[run.ServerID] = run
-			runIDs = append(runIDs, run.ID)
-		}
-		sources := []SourceResult{}
-		if len(runIDs) != 0 {
-			if err := tx.Where("run_id IN ? AND server_id IN ?", runIDs, ids).Order("source").Find(&sources).Error; err != nil {
-				return err
-			}
-		}
-		for i := range page.Hosts {
-			host := &page.Hosts[i]
-			if run, ok := latest[host.ID]; ok {
-				host.CollectionStatus, host.CollectionWarning, host.CollectedAt = run.Status, run.Warning, run.FinishedAt
-				for _, source := range sources {
-					if source.ServerID == host.ID && source.RunID == run.ID {
-						host.Sources = append(host.Sources, source)
-					}
-				}
-			}
 		}
 		return nil
 	})
@@ -197,15 +148,97 @@ func (s *Service) Explorer(ctx context.Context, actor string, options ExplorerOp
 	}
 	// A collection permission can remain valid while access to one returned
 	// host is revoked. Recheck the complete returned scope before serialization.
-	if len(ids) != 0 {
-		var count int64
-		if err := explorerServers(s.DB.WithContext(ctx), actor).Where("servers.id IN ?", ids).Count(&count).Error; err != nil {
-			return ExplorerPage{}, err
-		}
-		if count != int64(len(ids)) {
-			return ExplorerPage{}, authorization.ErrDenied
-		}
+	if err := s.checkExplorerScope(ctx, actor, ids); err != nil {
+		return ExplorerPage{}, err
 	}
 	sort.Slice(page.Hosts, func(i, j int) bool { return page.Hosts[i].ID < page.Hosts[j].ID })
 	return page, nil
+}
+
+func explorerHostDetails(tx *gorm.DB, hosts []models.Server) ([]ExplorerHost, map[string]time.Time, error) {
+	result := make([]ExplorerHost, 0, len(hosts))
+	ids := []string{}
+	cutoffs := map[string]time.Time{}
+	if len(hosts) == 0 {
+		return result, cutoffs, nil
+	}
+	for _, host := range hosts {
+		ids = append(ids, host.ID)
+		p, err := collectionPolicy(tx, host.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		cutoffs[host.ID] = time.Now().UTC().Add(-time.Duration(p.FreshnessMinutes) * time.Minute)
+		result = append(result, ExplorerHost{ID: host.ID, Name: host.Name, Tags: host.Tags,
+			FreshnessMinutes: p.FreshnessMinutes, CollectionStatus: "never_collected", Sources: []SourceResult{}})
+	}
+	var runs []Run
+	if err := tx.Table("discovery_runs AS run").Where("run.server_id IN ?", ids).
+		Where("run.id=(SELECT latest.id FROM discovery_runs latest WHERE latest.server_id=run.server_id ORDER BY latest.started_at DESC, latest.id DESC LIMIT 1)").Find(&runs).Error; err != nil {
+		return nil, nil, err
+	}
+	latest := map[string]Run{}
+	runIDs := []string{}
+	for _, run := range runs {
+		latest[run.ServerID] = run
+		runIDs = append(runIDs, run.ID)
+	}
+	sources := []SourceResult{}
+	if len(runIDs) != 0 {
+		if err := tx.Where("run_id IN ? AND server_id IN ?", runIDs, ids).Order("source").Find(&sources).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	for i := range result {
+		host := &result[i]
+		if run, ok := latest[host.ID]; ok {
+			host.CollectionStatus, host.CollectionWarning, host.CollectedAt = run.Status, run.Warning, run.FinishedAt
+			for _, source := range sources {
+				if source.ServerID == host.ID && source.RunID == run.ID {
+					host.Sources = append(host.Sources, source)
+				}
+			}
+		}
+	}
+	return result, cutoffs, nil
+}
+
+func explorerRelationships(tx *gorm.DB, allowed *gorm.DB, nodes []string, cutoffs map[string]time.Time, limit int) ([]Relationship, bool, error) {
+	items := []Relationship{}
+	limited := false
+	if len(nodes) != 0 {
+		if err := tx.Table("inventory_relationships AS link").
+			Select("link.*, src.display_name AS source_name, dst.display_name AS target_name").
+			Joins("JOIN inventory_resources src ON src.id=link.source_id AND src.server_id=link.server_id").
+			Joins("JOIN inventory_resources dst ON dst.id=link.target_id AND dst.server_id=link.server_id").
+			Where("link.server_id IN (?) AND (src.id IN ? OR dst.id IN ?)", allowed.Select("servers.id"), nodes, nodes).
+			Order("link.id").Limit(limit + 1).Scan(&items).Error; err != nil {
+			return nil, false, err
+		}
+		if len(items) > limit {
+			limited = true
+			items = items[:limit]
+		}
+		for i := range items {
+			link := &items[i]
+			if link.DataState == "fresh" && link.LastVerifiedAt.Before(cutoffs[link.ServerID]) {
+				link.DataState = "stale"
+			}
+		}
+	}
+
+	return items, limited, nil
+}
+
+func (s *Service) checkExplorerScope(ctx context.Context, actor string, ids []string) error {
+	if len(ids) != 0 {
+		var count int64
+		if err := explorerServers(s.DB.WithContext(ctx), actor).Where("servers.id IN ?", ids).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != int64(len(ids)) {
+			return authorization.ErrDenied
+		}
+	}
+	return nil
 }

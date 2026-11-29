@@ -214,6 +214,7 @@ func init() {
 		register("POST", "/api/servers/{id}/vault/admin/"+op.ID, "server", strings.Join(op.Permissions, " "))
 	}
 	register("GET", "/api/inventory/explorer", "collection", "inventory.read servers.read")
+	register("GET", "/api/inventory/search", "collection", "inventory.read servers.read")
 	register("GET", "/api/servers/{id}/inventory", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/policy", "server", "inventory.read")
 	register("PUT", "/api/servers/{id}/inventory/policy", "server", "inventory.read inventory.edit inventory.discover secrets.use")

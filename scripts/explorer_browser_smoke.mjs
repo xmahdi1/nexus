@@ -70,6 +70,41 @@ try {
   await page.getByText('nginx · unavailable ·', { exact: false }).waitFor();
   assert.deepEqual(mutations, [], 'Explorer performed a mutation');
   assert.deepEqual(errors, []);
+  await page.goto(url + '/search');
+  await page.getByRole('heading', { name: 'Infrastructure search', exact: true }).waitFor();
+  const search = page.getByLabel('Search inventory', { exact: true });
+  await search.fill('demo');
+  await search.press('Enter');
+  await page.getByText('25 loaded resource matches · 0 loaded host matches', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Continue searching', exact: true }).click();
+  await page.getByText('50 loaded resource matches · 0 loaded host matches', { exact: true }).waitFor();
+  await search.fill('img');
+  await search.press('Enter');
+  const result = page.getByRole('region', { name: 'Matching observed resources', exact: true });
+  await result.getByRole('button', { name: unsafeName, exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page
+    .getByRole('region', { name: 'Search resource inspection', exact: true })
+    .getByRole('heading', { name: unsafeName, exact: true })
+    .waitFor();
+  await result.getByText(/demo-104.service · observed-dependency/).waitFor();
+  assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
+  assert.equal(await page.locator('img[src="x"]').count(), 0);
+  await search.fill('127.0.0.0/8');
+  await search.press('Enter');
+  await page
+    .getByRole('region', { name: 'Matching registered hosts', exact: true })
+    .getByRole('link', { name: 'Fixture dev', exact: true })
+    .waitFor();
+  await search.fill('no-such-observation');
+  await search.press('Enter');
+  await page.getByText('No matches in the checked inventory.', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Continue searching', exact: true }).count(), 0);
+  assert.deepEqual(mutations, [], 'Search performed a mutation');
+  assert.deepEqual(errors, []);
+  console.log(
+    'Search browser passed: real API paging, CIDR hosts, related resources, keyboard/mobile inspection and escaped labels.',
+  );
   console.log(
     'Explorer browser passed: real API paging, table/tree/graph, keyboard/mobile inspection, stale/partial evidence and escaped labels.',
   );
