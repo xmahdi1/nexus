@@ -2,10 +2,13 @@ import { test, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { featuresModuleURL } from './features-module.mjs';
 
 // Load the real TypeScript client without a browser or an additional test runner.
 const source = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
+const compiled = ts
+  .transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } })
+  .outputText.replaceAll("'./features'", JSON.stringify(featuresModuleURL));
 const { api } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
