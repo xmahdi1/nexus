@@ -87,6 +87,7 @@ jobs:
           python scripts/ci/test_release.py
           python scripts/ci/validate_compose.py
           python scripts/deploy_test.py
+          python scripts/demo_capture_test.py
           python scripts/ansible_collections_test.py
           python scripts/ansible_callback_test.py
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

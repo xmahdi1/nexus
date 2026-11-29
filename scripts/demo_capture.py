@@ -5,6 +5,7 @@ import argparse
 import base64
 from contextlib import ExitStack
 import http.client
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -45,6 +46,14 @@ READ_PATHS = {
     f"/api/servers/edge/inventory/resources/{'c' * 64}/documentation/revisions",
     "/api/monitor/status",
     "/api/services",
+}
+ASSET_TYPES = {
+    ".css": "text/css",
+    ".ico": "image/x-icon",
+    ".js": "text/javascript",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
 }
 SEED = r"""
 import json
@@ -154,6 +163,21 @@ def docker(*args, **kwargs):
     return subprocess.run(["docker", *args], check=True, text=True, **kwargs)
 
 
+def session_cookie(headers):
+    for value in headers.get_all("Set-Cookie", ()):
+        cookie = SimpleCookie()
+        try:
+            cookie.load(value)
+            if "nexus_session" not in cookie:
+                continue
+            token = bytes.fromhex(cookie["nexus_session"].value)
+        except (CookieError, ValueError):
+            continue
+        if len(token) == 32:
+            return f"nexus_session={token.hex()}; Path=/; HttpOnly; Secure; SameSite=Strict"
+    return None
+
+
 def forward_to(host, port, origin):
     class Proxy(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -204,11 +228,15 @@ def forward_to(host, port, origin):
                 result = conn.getresponse()
                 data = result.read()
                 self.send_response(result.status)
-                headers = result.getheaders()
-                for name in ("Content-Type", "Cache-Control", "Set-Cookie"):
-                    for header, value in headers:
-                        if header.lower() == name.lower() and re.fullmatch(r"[ -~]*", value):
-                            self.send_header(name, value)
+                content_type = (
+                    "application/json"
+                    if path.startswith("/api/")
+                    else ASSET_TYPES.get(Path(path).suffix, "text/html; charset=utf-8")
+                )
+                self.send_header("Content-Type", content_type)
+                self.send_header("Cache-Control", "no-store")
+                if login and (cookie := session_cookie(result.headers)) is not None:
+                    self.send_header("Set-Cookie", cookie)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
