@@ -17,6 +17,16 @@ spec.loader.exec_module(deploy)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_module_switch_cleanup_preserves_credentials_and_other_values(self):
+        preserved = b"NEXUS_PASSWORD_HASH='fixture=hash'\r\nNEXUS_ENCRYPTION_KEY='fixture-key'\r\n"
+        suffix = b"NEXUS_NOTE='NEXUS_ENABLE_EXAMPLE=true'\r\nNEXUS_SESSION_IDLE_TTL=2h"
+        source = (
+            preserved
+            + b" export NEXUS_ENABLE_EXAMPLE=true\r\n # NEXUS_ENABLE_EXAMPLE=false\r\n"
+            + suffix
+        )
+        self.assertEqual(deploy.deployment_config(source), preserved + suffix)
+
     def test_snapshot_includes_wal_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -69,7 +79,7 @@ class DeploymentTests(unittest.TestCase):
             config = root / "old.env"
             config.write_text(
                 "NEXUS_PASSWORD_HASH='fixture-hash'\nNEXUS_ENCRYPTION_KEY=fixture-key\n"
-                "NEXUS_ENABLE_AUTOMATION=true\nNEXUS_ENABLE_INVENTORY=false\n"
+                "NEXUS_ENABLE_EXAMPLE=true\nNEXUS_SESSION_IDLE_TTL=1h\n"
             )
             binary = root / "old-nexus"
             binary.write_bytes(b"fixture executable")
@@ -133,8 +143,10 @@ class DeploymentTests(unittest.TestCase):
                     os.umask(old_umask)
             self.assertEqual(config.read_text(), (destination / "recovery" / ".env").read_text())
             self.assertIn("NEXUS_ENCRYPTION_KEY=fixture-key", (destination / ".env").read_text())
-            for original in ("NEXUS_ENABLE_AUTOMATION=true", "NEXUS_ENABLE_INVENTORY=false"):
-                self.assertEqual((destination / ".env").read_text().count(original), 1)
+            self.assertEqual(
+                (destination / ".env").read_text().count("NEXUS_SESSION_IDLE_TTL=1h"), 1
+            )
+            self.assertNotIn("NEXUS_ENABLE_", (destination / ".env").read_text())
             self.assertFalse(any("Enable " in question for question in choices))
             self.assertNotIn("setup", [part for command in commands for part in command])
             self.assertEqual(any("up" in command for command in commands), not fails)

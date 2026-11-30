@@ -75,11 +75,93 @@ func TestSettingsFailClosedOnCorruptOrUnavailableState(t *testing.T) {
 		if _, err := features.Read(database, features.Values{features.Ansible: true}); err == nil {
 			t.Fatal("corrupt settings read succeeded")
 		}
+		if err := features.Initialize(database); err == nil {
+			t.Fatal("initialization replaced corrupt settings")
+		}
 	}
 	if err := connection.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if features.Enabled(database, features.Ansible, true) || features.Enabled(nil, features.Ansible, true) {
 		t.Fatal("unavailable state enabled a tool")
+	}
+}
+
+func TestInitializeKeepsSavedChoicesAndDisablesUnconfiguredTools(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tools.db")
+	database, err := db.Init(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, _ := database.DB()
+	t.Cleanup(func() { connection.Close() })
+	if err := database.Transaction(func(tx *gorm.DB) error {
+		if err := features.Update(tx, 1, features.Vault, true, "owner"); err != nil {
+			return err
+		}
+		return features.Update(tx, 2, features.Inventory, false, "owner")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := features.Initialize(database); err != nil {
+		t.Fatal(err)
+	}
+	state, err := features.Read(database, features.Values{features.Inventory: true, features.Ansible: true})
+	if err != nil || state.Revision != 4 || !state.Tools[features.Vault] || !state.Tools[features.Jobs] || !state.Tools[features.Operations] || state.Tools[features.Inventory] || state.Tools[features.Ansible] || state.Tools[features.GitHub] || state.Tools[features.Backups] {
+		t.Fatal("saved choices changed or an unconfigured tool enabled", state, err)
+	}
+	if err := connection.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := db.Init(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := reopened.DB()
+	t.Cleanup(func() { second.Close() })
+	if err := features.Initialize(reopened); err != nil {
+		t.Fatal(err)
+	}
+	after, err := features.Read(reopened, nil)
+	if err != nil || after.Revision != state.Revision {
+		t.Fatal("restart rewrote choices", after, err)
+	}
+	for key, value := range state.Tools {
+		if after.Tools[key] != value {
+			t.Fatal("restart changed a saved toggle", key)
+		}
+	}
+}
+
+func TestInitializeFreshToolsStayOffAndCanBeToggled(t *testing.T) {
+	database, err := db.Init(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, _ := database.DB()
+	t.Cleanup(func() { connection.Close() })
+	if err := features.Initialize(database); err != nil {
+		t.Fatal(err)
+	}
+	state, err := features.Read(database, features.Values{features.Vault: true})
+	if err != nil || len(state.Tools) != 7 {
+		t.Fatal(state, err)
+	}
+	for key, enabled := range state.Tools {
+		if enabled {
+			t.Fatal("fresh module enabled without Settings", key)
+		}
+	}
+	if err := database.Transaction(func(tx *gorm.DB) error { return features.Update(tx, state.Revision, features.Ansible, true, "owner") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := features.Initialize(database); err != nil {
+		t.Fatal(err)
+	}
+	if !features.Enabled(database, features.Ansible, false) || !features.Enabled(database, features.Operations, false) || features.Enabled(database, features.GitHub, true) {
+		t.Fatal("saved toggles or internal execution support changed")
+	}
+	if err := features.Initialize(nil); err == nil {
+		t.Fatal("unavailable settings initialized")
 	}
 }

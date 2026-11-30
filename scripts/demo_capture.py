@@ -330,6 +330,8 @@ def prepare_hosts(controller, host, password, ssh_image, cleanup):
             conn.close()
 
     api("/auth/login", {"username": "demo", "password": password})
+    tools = api("/settings/tools", method="GET")
+    api("/settings/tools/inventory", {"revision": tools["revision"], "enabled": True}, method="PUT")
     for alias, label, tags in [
         ("edge", "Edge gateway", "edge,production"),
         ("build", "Build host", "ci,staging"),
@@ -476,7 +478,6 @@ def main():
         "NEXUS_TRUST_PROXY": "true",
         "NEXUS_TOTP_ENABLED": "false",
         "NEXUS_PORT": "8080",
-        "NEXUS_ENABLE_INVENTORY": "true",
     }
     env = {**os.environ, **config}
     config_args = [argument for key in config for argument in ("--env", key)]

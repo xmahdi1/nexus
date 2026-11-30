@@ -1,4 +1,4 @@
-// Package features resolves persistent tool choices over immutable legacy defaults.
+// Package features stores and resolves persistent tool choices.
 package features
 
 import (
@@ -21,6 +21,8 @@ const (
 
 var ErrInput = errors.New("invalid tool setting")
 var ErrConflict = errors.New("tool settings changed")
+
+var toolKeys = [...]string{Ansible, GitHub, Backups, Vault, Inventory, Jobs, Operations}
 
 type Values map[string]bool
 
@@ -70,8 +72,47 @@ func load(db *gorm.DB) (row, Values, error) {
 	return saved, overrides, nil
 }
 
-// Enabled deliberately fails closed on read errors. A missing override uses the
-// caller's existing environment setting; configuration booleans are never mutated.
+// Initialize fills previously missing choices before the listener or workers
+// start. Existing choices always win; a fully initialized row is never rewritten.
+// Tools without a saved choice start disabled.
+func Initialize(db *gorm.DB) error {
+	if db == nil {
+		return ErrInput
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		saved, values, err := load(tx)
+		if err != nil {
+			return err
+		}
+		changed := false
+		for _, key := range toolKeys {
+			if _, exists := values[key]; !exists {
+				values[key] = false
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		payload, err := json.Marshal(values)
+		if err != nil {
+			return err
+		}
+		result := tx.Model(&row{}).Where("id=1 AND revision=?", saved.Revision).Updates(map[string]any{
+			"revision": saved.Revision + 1, "overrides": string(payload), "updated_at": time.Now().UTC(),
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrConflict
+		}
+		return nil
+	})
+}
+
+// Enabled deliberately fails closed on read errors. Startup materializes every
+// choice; fallbacks support callers constructing services before initialization.
 func Enabled(db *gorm.DB, key string, fallback bool) bool {
 	if !validKey(key) {
 		return false
@@ -92,7 +133,7 @@ func Read(db *gorm.DB, defaults Values) (State, error) {
 		return State{}, err
 	}
 	resolved := Values{}
-	for _, key := range []string{Ansible, GitHub, Backups, Vault, Inventory, Jobs, Operations} {
+	for _, key := range toolKeys {
 		value, exists := values[key]
 		if !exists {
 			value = defaults[key]

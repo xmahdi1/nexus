@@ -26,6 +26,15 @@ RELEASE_TAG = (
 )
 
 
+def deployment_config(source):
+    """Keep the matching credentials; omit obsolete module switches."""
+    return re.sub(
+        rb"(?m)^[\t ]*(?:#[\t ]*)?(?:export[\t ]+)?NEXUS_ENABLE_[A-Z_]+[\t ]*=[^\r\n]*(?:\r?\n|$)",
+        b"",
+        source,
+    )
+
+
 def release_reference(value):
     if re.fullmatch(DIGEST, value):
         return f"{RELEASE_IMAGE}@{value}"
@@ -244,7 +253,7 @@ def main():
             command(["docker", "stop", old_container], capture=True)
         saved_config = source_env.read_bytes()
         private_write(recovery / ".env", saved_config)
-        private_write(destination / ".env", saved_config)
+        private_write(destination / ".env", deployment_config(saved_config))
         if old_container:
             with tempfile.TemporaryDirectory(prefix="nexus-import-", dir=destination) as temp:
                 copied = Path(temp) / "source.db"
