@@ -380,6 +380,49 @@ try {
   console.log(
     'Explorer browser passed: real API paging, table/tree/graph, keyboard/mobile inspection, grouped hosts, saved views and escaped labels.',
   );
+  await host.selectOption('prod');
+  await page.getByRole('button', { name: 'calendar', exact: true }).click();
+  await report.getByRole('button', { name: 'Generate report', exact: true }).click();
+  const related = report.getByRole('region', { name: 'Related inventory', exact: true });
+  await related.getByText('3 related resources · 3 recorded relationships', { exact: true }).waitFor();
+  const contextRunbook = 'Check the calendar database backup before maintenance.';
+  await notes.fill(contextRunbook);
+  await report.getByRole('button', { name: 'Save notes', exact: true }).click();
+  await report.getByRole('button', { name: 'Refresh report', exact: true }).click();
+  assert.equal(await notes.inputValue(), contextRunbook);
+  for (const [label, extension] of [
+    ['Markdown', 'md'],
+    ['JSON', 'json'],
+  ]) {
+    const pending = page.waitForEvent('download');
+    await report.getByRole('button', { name: 'Download ' + label, exact: true }).click();
+    const download = await pending;
+    const contents = await readFile(await download.path(), 'utf8');
+    for (const text of [contextRunbook, 'calendar-network', 'fixture-database', 'fixture-data'])
+      assert.ok(contents.includes(text), 'Context export lost ' + text);
+    if (extension === 'json') {
+      const data = JSON.parse(contents);
+      assert.equal(data.context.resources.length, 3);
+      assert.equal(data.context.resources.find((item) => item.kind === 'docker_volume').dataState, 'stale');
+      assert.equal(data.context.limited, false);
+    } else assert.ok(contents.includes('## Related inventory'));
+  }
+  await page.getByRole('button', { name: 'calendar-network', exact: true }).click();
+  await report.getByRole('button', { name: 'Generate report', exact: true }).click();
+  await related.getByText('3 related resources · 3 recorded relationships', { exact: true }).waitFor();
+  assert.equal(await notes.inputValue(), '', 'Network inherited another report’s manual notes');
+  const networkDownload = page.waitForEvent('download');
+  await report.getByRole('button', { name: 'Download JSON', exact: true }).click();
+  const networkReport = JSON.parse(await readFile(await (await networkDownload).path(), 'utf8'));
+  assert.equal(networkReport.context.resources.length, 3);
+  assert.ok(
+    !JSON.stringify(networkReport).includes(contextRunbook),
+    'Related project notes leaked into network context',
+  );
+  assert.deepEqual(errors, []);
+  console.log(
+    'Context reports browser passed: application/network facts, stale observations, preserved root runbook and Markdown/JSON exports without neighboring notes.',
+  );
   await context.close();
 } finally {
   await browser.close();

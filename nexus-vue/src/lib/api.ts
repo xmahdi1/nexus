@@ -667,6 +667,12 @@ export interface InventoryDocument {
     details: unknown;
   }>;
   limited: boolean;
+  context?: {
+    scope: string;
+    resources: InventoryDocument['resources'];
+    relationships: InventoryRelationship[];
+    limited: boolean;
+  };
   collectionStatus?: string;
   collectionWarning?: string;
   markdown: string;
