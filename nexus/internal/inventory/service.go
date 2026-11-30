@@ -452,6 +452,11 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		}); err != nil {
 			return err
 		}
+		if gateway, ok := configuredGateway(route); ok {
+			if err := put("gateway_address", gateway.key(), gateway.name(), route.source(), gateway, func(id string) any { return &gatewayRow{ResourceID: id, GatewayAddress: gateway} }); err != nil {
+				return err
+			}
+		}
 	}
 	if obs.BlockDevicesOK {
 		for _, device := range obs.BlockDevices {

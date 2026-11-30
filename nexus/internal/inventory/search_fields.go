@@ -95,6 +95,10 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 	case NetworkAddress:
 		ip("address", row.Address)
 		text("interface", row.InterfaceName)
+	case GatewayAddress:
+		ip("gateway", row.Address)
+		text("interface", row.InterfaceName)
+		text("route family", strconv.Itoa(row.RouteFamily))
 	case NetworkRoute:
 		ip("destination", row.Destination)
 		ip("gateway", row.Gateway)
@@ -143,7 +147,7 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 
 func searchableKind(kind string) bool {
 	switch kind {
-	case "host", "container", "port", "service", "interface", "address", "route", "block_device", "mount", "resolver", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "tls_certificate":
+	case "host", "container", "port", "service", "interface", "address", "route", "gateway_address", "block_device", "mount", "resolver", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "tls_certificate":
 		return true
 	default:
 		return false
