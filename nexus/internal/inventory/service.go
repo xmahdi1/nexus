@@ -518,6 +518,15 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		}); err != nil {
 			return err
 		}
+		for _, address := range route.Upstreams {
+			if upstream, ok := configuredUpstream(route.Engine, address); ok {
+				if err := put("proxy_upstream", upstream.key(), upstream.name(), route.source(), upstream, func(id string) any {
+					return &proxyUpstreamRow{ResourceID: id, ProxyUpstream: upstream}
+				}); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	for _, certificate := range obs.ProxyCertificates {
 		if err := put("tls_certificate", certificate.key(), certificate.name(), certificate.source(), certificate, func(id string) any {

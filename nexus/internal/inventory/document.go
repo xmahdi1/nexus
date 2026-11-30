@@ -197,6 +197,7 @@ func renderDocument(report Document) string {
 	sections := map[string]string{
 		"host": "Host", "interface": "Interfaces", "address": "IP addresses",
 		"route": "Routes", "service": "Services", "container": "Containers", "port": "Ports",
+		"gateway_address": "Configured gateway addresses", "proxy_upstream": "Configured proxy upstreams",
 		"block_device": "Block devices", "mount": "Mounts", "resolver": "Configured DNS resolvers",
 		"docker_network": "Docker networks", "docker_volume": "Docker volumes", "docker_image": "Docker images",
 		"compose_project": "Observed Compose projects",
@@ -284,6 +285,8 @@ func documentFacts(facts any) string {
 		return strings.Join(v.References, ", ")
 	case ProxyRoute:
 		return fmt.Sprintf("%s, %s match, TLS configured: %t, upstreams %s", v.Engine, v.MatchKind, v.TLS, strings.Join(v.Upstreams, ", "))
+	case ProxyUpstream:
+		return v.Engine + " configured destination; backend identity and reachability unverified"
 	case ProxyCertificate:
 		return fmt.Sprintf("%s, issuer %s, name matches: %t, expires %s, SHA-256 %s", v.Engine, v.Issuer,
 			v.NameMatches, v.NotAfter.UTC().Format(time.RFC3339), v.FingerprintSHA256)

@@ -176,6 +176,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row proxyRouteRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxyRoute, err
+	case "proxy_upstream":
+		var row proxyUpstreamRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.ProxyUpstream, err
 	case "tls_certificate":
 		var row proxyCertificateRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error

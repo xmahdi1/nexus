@@ -232,20 +232,24 @@ func validProxyRoute(route ProxyRoute) bool {
 		return false
 	}
 	for _, address := range route.Upstreams {
-		if len(address) > 270 {
-			return false
-		}
-		u, err := url.Parse(address)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
-			u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || !validProxyHost(u.Hostname(), false) {
-			return false
-		}
-		port, err := strconv.Atoi(u.Port())
-		if err != nil || port < 1 || port > 65535 || net.JoinHostPort(u.Hostname(), strconv.Itoa(port)) != u.Host {
+		if !validProxyUpstream(address) {
 			return false
 		}
 	}
 	return true
+}
+
+func validProxyUpstream(address string) bool {
+	if len(address) > 270 {
+		return false
+	}
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || !validProxyHost(u.Hostname(), false) {
+		return false
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port >= 1 && port <= 65535 && net.JoinHostPort(u.Hostname(), strconv.Itoa(port)) == u.Host
 }
 
 func validProxyHost(host string, wildcard bool) bool {
@@ -280,6 +284,13 @@ func proxyRelationships(server, host string, obs Observation, put func(from, to,
 		id := resourceID(server, "proxy_route", route.key())
 		if err := put(host, id, "has_configured_route", route.source()); err != nil {
 			return err
+		}
+		for _, address := range route.Upstreams {
+			if upstream, ok := configuredUpstream(route.Engine, address); ok {
+				if err := put(id, resourceID(server, "proxy_upstream", upstream.key()), "uses_configured_upstream", route.source()); err != nil {
+					return err
+				}
+			}
 		}
 		if !route.TLS {
 			continue

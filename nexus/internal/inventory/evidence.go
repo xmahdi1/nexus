@@ -9,8 +9,9 @@ import (
 
 // Provenance contains collection metadata only: no actor, raw output or warning text.
 type RelationshipEvidence struct {
-	Confidence string           `json:"confidence"`
-	Run        *RelationshipRun `json:"run,omitempty"`
+	Confidence  string           `json:"confidence"`
+	Description string           `json:"description,omitempty"`
+	Run         *RelationshipRun `json:"run,omitempty"`
 }
 
 type RelationshipRun struct {
@@ -53,6 +54,12 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 	for i := range links {
 		link := &links[i]
 		link.Evidence = &RelationshipEvidence{Confidence: "unknown"}
+		switch link.Kind {
+		case "uses_gateway":
+			link.Evidence.Description = "Configured next-hop address; router identity and reachability are unverified."
+		case "uses_configured_upstream":
+			link.Evidence.Description = "Configured proxy destination; backend identity and reachability are unverified."
+		}
 		run, ok := byRun[link.ServerID+"\x00"+link.LastRunID]
 		if !ok {
 			link.LastRunID = ""

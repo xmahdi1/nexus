@@ -34,6 +34,7 @@ var impactRules = []impactRule{
 	{"has_docker_image", "host", "docker_image", "containment", []string{dockerImageSource}, true},
 	{"uses_interface", "route", "interface", "reference", []string{routes4Source, routes6Source}, false},
 	{"uses_gateway", "route", "gateway_address", "reference", []string{routes4Source, routes6Source}, false},
+	{"uses_configured_upstream", "proxy_route", "proxy_upstream", "reference", []string{nginxSource, caddySource}, false},
 	{"uses_device", "mount", "block_device", "reference", []string{mountsSource}, false},
 	{"attached_to_network", "container", "docker_network", "reference", []string{"docker"}, false},
 	{"mounts_volume", "container", "docker_volume", "reference", []string{"docker"}, false},
@@ -97,6 +98,8 @@ func impactSources(kind string) []string {
 		return []string{addressSource, routes4Source, routes6Source}
 	case "gateway_address":
 		return []string{routes4Source, routes6Source}
+	case "proxy_upstream":
+		return []string{nginxSource, caddySource}
 	case "block_device":
 		return []string{blockDevicesSource, mountsSource}
 	case "docker_network":
