@@ -122,11 +122,30 @@ def main():
                 ],
             )
             with sqlite3.connect(original / "data" / "nexus.db") as db:
+                initial = json.loads(
+                    db.execute("SELECT overrides FROM tool_settings WHERE id=1").fetchone()[0]
+                )
+                if len(initial) != 7 or any(initial.values()):
+                    raise RuntimeError(
+                        "Fresh setup did not leave optional tools disabled in Settings."
+                    )
                 db.execute("CREATE TABLE deployment_fixture(value text)")
                 db.execute("INSERT INTO deployment_fixture VALUES('preserved fixture')")
                 db.execute(
                     "UPDATE tool_settings SET revision=2,overrides=? WHERE id=1",
-                    ('{"backups":true,"jobSupervision":true,"operationSupervision":true}',),
+                    (
+                        json.dumps(
+                            {
+                                "ansible": False,
+                                "github": False,
+                                "backups": True,
+                                "vault": False,
+                                "inventory": False,
+                                "jobSupervision": True,
+                                "operationSupervision": True,
+                            }
+                        ),
+                    ),
                 )
             config = (original / ".env").read_bytes()
             if b"NEXUS_ENABLE_" in config:

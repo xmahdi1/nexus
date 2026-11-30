@@ -5,6 +5,7 @@ Requires scripts/requirements-ci.txt and the pinned frontend Playwright install.
 """
 
 import base64
+import json
 import os
 from pathlib import Path
 import socket
@@ -39,11 +40,6 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
         NEXUS_TOTP_ENABLED="false",
         NEXUS_TRUST_PROXY="false",
         NEXUS_LAB_PASSWORD=password,
-        NEXUS_ENABLE_INVENTORY="true",
-        NEXUS_ENABLE_JOB_SUPERVISION="true",
-        NEXUS_ENABLE_VAULT="true",
-        NEXUS_ENABLE_AUTOMATION="true",
-        NEXUS_ENABLE_BACKUPS="true",
         NEXUS_LAB_BACKUP_REPOSITORY=directory + "/repository",
         NEXUS_LAB_URL=f"http://127.0.0.1:{port}",
     )
@@ -59,6 +55,22 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
             [str(binary), *args], env=env, cwd=directory, check=True, stdout=subprocess.DEVNULL
         )
     with sqlite3.connect(env["NEXUS_DB_PATH"]) as db:
+        db.execute(
+            "UPDATE tool_settings SET revision=revision+1,overrides=? WHERE id=1",
+            (
+                json.dumps(
+                    {
+                        "ansible": True,
+                        "github": True,
+                        "backups": True,
+                        "vault": True,
+                        "inventory": True,
+                        "jobSupervision": True,
+                        "operationSupervision": False,
+                    }
+                ),
+            ),
+        )
         for target in ["dev", "prod"]:
             db.execute(
                 "INSERT INTO servers(id,name,host,port,username) VALUES(?,?,?,1,'fixture')",
