@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { Loader2, Shield } from '@lucide/vue';
 import { api } from '@/lib/api';
-import { markAuthed } from '@/lib/auth';
+import { can, markAuthed } from '@/lib/auth';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
@@ -20,6 +20,18 @@ const mfaStep = ref(false);
 const usingRecovery = ref(false);
 const pendingToken = ref('');
 
+async function enterWorkspace() {
+  let target = '/dashboard';
+  if (can('servers.create') && can('settings.manage')) {
+    try {
+      if ((await api.servers.list()).length === 0) target = '/welcome';
+    } catch {
+      /* Sign-in succeeds even if the optional guide check is unavailable. */
+    }
+  }
+  await router.replace(target);
+}
+
 async function submitPassword() {
   const res = await api.auth.login(password.value, username.value, deviceLabel.value);
   if ((res as any).mfaRequired) {
@@ -29,14 +41,14 @@ async function submitPassword() {
     return;
   }
   await markAuthed();
-  router.replace('/dashboard');
+  await enterWorkspace();
 }
 
 async function verifyOTP() {
   if (usingRecovery.value) await api.auth.recoveryLogin(pendingToken.value, otpCode.value, deviceLabel.value);
   else await api.auth.mfaVerify(pendingToken.value, otpCode.value, deviceLabel.value);
   await markAuthed();
-  router.replace('/dashboard');
+  await enterWorkspace();
 }
 
 async function submit() {
@@ -93,7 +105,7 @@ function backToPassword() {
               id="username"
               v-model="username"
               autocomplete="username"
-              placeholder="Leave empty for the legacy administrator"
+              placeholder="Your administrator username"
             />
           </div>
           <div class="space-y-1.5">

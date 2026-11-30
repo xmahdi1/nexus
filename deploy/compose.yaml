@@ -1,0 +1,16 @@
+# Download the versioned release copy. Its image is pinned to the tested digest.
+services:
+  nexus:
+    image: __IMAGE__
+    user: "${NEXUS_UID:-1000}:${NEXUS_GID:-1000}"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8080"
+    env_file:
+      - .env
+    environment:
+      NEXUS_DB_PATH: /data/nexus.db
+      NEXUS_PORT: "8080"
+    volumes:
+      - ./data:/data
+      - ./.env:/app/.env

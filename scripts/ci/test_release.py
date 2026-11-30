@@ -89,5 +89,25 @@ class ReleaseTests(unittest.TestCase):
             write.assert_not_called()
 
 
+class InstallationAssetsTests(unittest.TestCase):
+    def test_versioned_files_pin_image_and_checksums(self):
+        import release_assets
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "assets"
+            release_assets.assemble(output, "1.2.3-rc.1", "sha256:" + "a" * 64)
+            compose = (output / "compose.yaml").read_text()
+            self.assertIn("ghcr.io/xmahdi1/nexus@sha256:" + "a" * 64, compose)
+            self.assertNotIn("build:", compose)
+            self.assertIn("127.0.0.1:8090:8080", compose)
+            for line in (output / "SHA256SUMS").read_text().splitlines():
+                checksum, name = line.split("  ")
+                self.assertEqual(
+                    checksum, __import__("hashlib").sha256((output / name).read_bytes()).hexdigest()
+                )
+            with self.assertRaises(FileExistsError):
+                release_assets.assemble(output, "1.2.3", "sha256:" + "a" * 64)
+
+
 if __name__ == "__main__":
     unittest.main()

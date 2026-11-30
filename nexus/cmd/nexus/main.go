@@ -16,6 +16,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/ansible"
 	"github.com/xmahdi1/nexus/internal/api"
 	"github.com/xmahdi1/nexus/internal/auth"
+	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/backups"
 	"github.com/xmahdi1/nexus/internal/buildinfo"
 	"github.com/xmahdi1/nexus/internal/config"
@@ -32,6 +33,16 @@ import (
 var mountFrontend = func(r http.Handler, cfg *config.Config) http.Handler { return r }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "api-catalog" {
+		if err := json.NewEncoder(os.Stdout).Encode(struct {
+			Build  buildinfo.Info         `json:"build"`
+			Routes []authorization.Policy `json:"routes"`
+		}{buildinfo.Current(), authorization.Policies}); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	if len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
 		if err := json.NewEncoder(os.Stdout).Encode(buildinfo.Current()); err != nil {
 			log.Fatal(err)

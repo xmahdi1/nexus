@@ -3,7 +3,11 @@ import { verifySession, can, canAny } from '@/lib/auth';
 
 const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior(to) {
+    if (['#security', '#tools'].includes(to.hash)) return { el: to.hash, top: 16 };
+  },
   routes: [
+    { path: '/welcome', component: () => import('@/views/WelcomeView.vue'), meta: { requiresAuth: true } },
     { path: '/', redirect: '/dashboard' },
     { path: '/join', component: () => import('@/views/AccountFlowView.vue') },
     { path: '/recover', component: () => import('@/views/AccountFlowView.vue') },
