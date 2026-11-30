@@ -15,13 +15,28 @@ import (
 
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/config"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/githubactions"
+	"gorm.io/gorm"
 )
 
 func TestGitHubSignedIntakeAndManagementBoundaries(t *testing.T) {
 	database, _, cookie, actor := rbacFixture(t, "admin", "server", "dev")
-	cfg := &config.Config{EncryptionKey: bytes.Repeat([]byte{9}, 32), AutomationEnabled: true}
+	cfg := &config.Config{EncryptionKey: bytes.Repeat([]byte{9}, 32)}
 	router := NewRouter(database, cfg, nil, nil)
+	setGitHub := func(enabled bool) {
+		t.Helper()
+		if err := database.Transaction(func(tx *gorm.DB) error {
+			state, err := features.Read(tx, nil)
+			if err != nil {
+				return err
+			}
+			return features.Update(tx, state.Revision, features.GitHub, enabled, actor)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setGitHub(true)
 	conn := githubactions.Connection{ID: strings.Repeat("a", 32), ServerID: "dev", Owner: "fixture", Name: "repository", RepositoryID: 123, InstallationID: 42, CreatedBy: actor, CreatedAt: time.Now().UTC()}
 	if err := database.Create(&conn).Error; err != nil {
 		t.Fatal(err)
@@ -71,6 +86,14 @@ func TestGitHubSignedIntakeAndManagementBoundaries(t *testing.T) {
 	defer log.SetOutput(old)
 	if response := send(nil); response.Code != 202 {
 		t.Fatal("signed originless event rejected", response.Code, response.Body.String())
+	}
+	setGitHub(false)
+	if response := send(nil); response.Code != 404 {
+		t.Fatal("disabled GitHub still received webhooks", response.Code)
+	}
+	setGitHub(true)
+	if response := send(nil); response.Code != 202 {
+		t.Fatal("live Settings activation did not restore signed intake", response.Code)
 	}
 	if strings.Contains(captured.String(), setup.Secret) || strings.Contains(captured.String(), setup.Webhook.Path) || !strings.Contains(captured.String(), "/api/hooks/github/{endpoint}") {
 		t.Fatal("raw hook identity in logs", captured.String())

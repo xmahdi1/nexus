@@ -20,6 +20,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/buildinfo"
 	"github.com/xmahdi1/nexus/internal/config"
 	"github.com/xmahdi1/nexus/internal/db"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/inventory"
 	"github.com/xmahdi1/nexus/internal/monitor"
 	"github.com/xmahdi1/nexus/internal/operations"
@@ -122,6 +123,9 @@ func main() {
 	database, err := db.Init(cfg.DBPath, cfg.EncryptionKey)
 	if err != nil {
 		log.Fatalf("database: %v", err)
+	}
+	if err := features.Initialize(database); err != nil {
+		log.Fatalf("tool settings: %v", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

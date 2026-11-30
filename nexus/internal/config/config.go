@@ -14,8 +14,8 @@ import (
 )
 
 type Config struct {
-	// Tool booleans are immutable environment defaults. Persisted Settings
-	// choices take precedence when services admit work.
+	// Internal service defaults remain off in Load. Startup materializes tool
+	// choices in persistent Settings before any listener or worker starts.
 	BackupsEnabled              bool
 	BackupWorkRoot              string
 	AutomationEnabled           bool
@@ -90,15 +90,9 @@ func Load() (*Config, error) {
 		return nil, errors.New("NEXUS_BACKUP_WORK_ROOT must be an absolute private directory")
 	}
 	return &Config{
-		BackupsEnabled:              os.Getenv("NEXUS_ENABLE_BACKUPS") == "true",
-		BackupWorkRoot:              os.Getenv("NEXUS_BACKUP_WORK_ROOT"),
-		AutomationEnabled:           os.Getenv("NEXUS_ENABLE_AUTOMATION") == "true",
-		ACME:                        acme,
-		VaultEnabled:                os.Getenv("NEXUS_ENABLE_VAULT") == "true",
-		InventoryEnabled:            os.Getenv("NEXUS_ENABLE_INVENTORY") == "true",
-		JobSupervisionEnabled:       os.Getenv("NEXUS_ENABLE_JOB_SUPERVISION") == "true",
-		OperationSupervisionEnabled: os.Getenv("NEXUS_ENABLE_OPERATION_SUPERVISION") == "true",
-		SessionIdleTTL:              idle, SessionAbsoluteTTL: absolute,
+		BackupWorkRoot: os.Getenv("NEXUS_BACKUP_WORK_ROOT"),
+		ACME:           acme,
+		SessionIdleTTL: idle, SessionAbsoluteTTL: absolute,
 		PasswordHash:  hash,
 		EncryptionKey: key,
 		Port:          port,

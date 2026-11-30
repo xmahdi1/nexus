@@ -61,7 +61,7 @@ func (r *Runtime) nexusPackage(run models.SupervisedRun, data sealedDefinition) 
 	}
 	if r.RecoveryAuth != nil {
 		hash, totpSecret, totpEnabled := r.RecoveryAuth()
-		config := []byte("NEXUS_PASSWORD_HASH='" + strings.ReplaceAll(hash, "'", "") + "'\nNEXUS_ENCRYPTION_KEY='" + base64.StdEncoding.EncodeToString(r.Key) + "'\nNEXUS_TOTP_ENABLED='" + strconv.FormatBool(totpEnabled) + "'\nNEXUS_TOTP_SECRET='" + strings.ReplaceAll(totpSecret, "'", "") + "'\nNEXUS_ENABLE_BACKUPS='false'\nNEXUS_ENABLE_AUTOMATION='false'\nNEXUS_ENABLE_JOB_SUPERVISION='false'\nNEXUS_ENABLE_OPERATION_SUPERVISION='false'\n")
+		config := []byte("NEXUS_PASSWORD_HASH='" + strings.ReplaceAll(hash, "'", "") + "'\nNEXUS_ENCRYPTION_KEY='" + base64.StdEncoding.EncodeToString(r.Key) + "'\nNEXUS_TOTP_ENABLED='" + strconv.FormatBool(totpEnabled) + "'\nNEXUS_TOTP_SECRET='" + strings.ReplaceAll(totpSecret, "'", "") + "'\n")
 		defer clear(config)
 		if err := os.WriteFile(filepath.Join(directory, "recovery.env"), config, 0600); err != nil {
 			return "", err

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/xmahdi1/nexus/internal/features"
 	"github.com/xmahdi1/nexus/internal/githubactions"
 )
 
@@ -28,10 +29,6 @@ func NewGitHubWebhookHandler(service *githubactions.Service) *GitHubWebhookHandl
 }
 func (h *GitHubWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.Service.Enabled {
-		writeErr(w, "Webhook unavailable.", "not_found", 404)
-		return
-	}
 	h.mu.Lock()
 	now := time.Now()
 	if now.Sub(h.window) >= time.Minute {
@@ -53,6 +50,10 @@ func (h *GitHubWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		defer func() { <-h.slots }()
 	default:
 		writeErr(w, "Webhook capacity reached.", "unavailable", 503)
+		return
+	}
+	if !features.Enabled(h.Service.DB.WithContext(r.Context()), features.GitHub, h.Service.Enabled) {
+		writeErr(w, "Webhook unavailable.", "not_found", 404)
 		return
 	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
