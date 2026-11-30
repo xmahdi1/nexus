@@ -352,6 +352,34 @@ try {
   console.log(
     'Explorer browser passed: real API paging, table/tree/graph, keyboard/mobile inspection, grouped hosts, saved views and escaped labels.',
   );
+  await host.selectOption('dev');
+  await page.getByRole('button', { name: unsafeName, exact: true }).click();
+  const searchableLabel = 'Search label <svg onload="window.explorerXSS=true">';
+  await annotations.getByLabel('Shared display label', { exact: true }).fill(searchableLabel);
+  await annotations.getByRole('button', { name: 'Save label', exact: true }).click();
+  await inspection.getByRole('heading', { name: searchableLabel, exact: true }).waitFor();
+  await page.goto(url + '/search');
+  await search.fill('Search label');
+  await search.press('Enter');
+  await result.getByText('Shared label: ' + searchableLabel, { exact: true }).waitFor();
+  await result.getByText(/Matched shared label/).waitFor();
+  await result.getByRole('button', { name: unsafeName, exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
+  await search.fill('internal');
+  await search.press('Enter');
+  await result.getByText('Report tags: notes, internal', { exact: true }).waitFor();
+  await result.getByText(/Matched report tag/).waitFor();
+  assert.equal(await page.locator('svg[onload]').count(), 0);
+  await page.goto(url + '/explorer');
+  await host.selectOption('dev');
+  await page.getByRole('button', { name: searchableLabel, exact: true }).click();
+  await annotations.getByLabel('Shared display label', { exact: true }).fill('');
+  await annotations.getByRole('button', { name: 'Save label', exact: true }).click();
+  await inspection.getByRole('heading', { name: unsafeName, exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log(
+    'Label search browser passed: live shared labels, current report tags, distinct match fields, observed names and escaped markup.',
+  );
   await context.close();
 } finally {
   await browser.close();

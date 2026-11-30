@@ -135,6 +135,58 @@ test('inventory search isolates queries, preserves host matches and rejects obso
     );
     assert.deepEqual(model.matchedHosts.value[0].matchedFields, ['host name']);
 
+    const tagPage = {
+      ...page('tag'),
+      items: [
+        {
+          id: 'tag-only',
+          serverId: 'one',
+          displayName: 'Tag match',
+          matchedFields: ['report tag'],
+          reportTags: 'private-report-tag',
+        },
+      ],
+      hosts: [
+        {
+          id: 'one',
+          name: 'One',
+          sources: [],
+          matchedFields: ['report tag'],
+          reportTags: 'private-host-tag',
+        },
+      ],
+      repositories: [],
+    };
+    grants.value.add('one:inventory.export');
+    model.items.value = tagPage.items;
+    model.hosts.value = tagPage.hosts;
+    model.repositories.value = [];
+    model.selection.value = 'tag-only';
+    await settle();
+    assert.equal(model.visible.value[0].reportTags, 'private-report-tag');
+    assert.equal(model.matchedHosts.value.length, 1);
+    grants.value.delete('one:inventory.export');
+    await settle();
+    assert.deepEqual(model.visible.value, []);
+    assert.deepEqual(model.visibleHosts.value, [], 'tag-only parent association remained visible');
+    assert.equal(model.hasResults.value, false);
+    assert.equal(model.inspected.value, undefined);
+
+    grants.value.add('one:inventory.export');
+    model.query.value = 'tag';
+    const staleTags = model.search();
+    await settle();
+    grants.value.delete('one:inventory.export');
+    pending[3].resolve(tagPage);
+    await staleTags;
+    assert.deepEqual(model.items.value, []);
+    assert.deepEqual(model.visibleHosts.value, []);
+    assert.equal(model.hosts.value[0].reportTags, undefined, 'late private host tag was stored');
+    model.items.value = page('new').items;
+    model.hosts.value = page('new').hosts;
+    model.repositories.value = page('new').repositories;
+    model.relationships.value = page('new').relationships;
+
     model.selection.value = 'new';
     grants.value.delete('one:inventory.read');
     await settle();
@@ -145,7 +197,7 @@ test('inventory search isolates queries, preserves host matches and rejects obso
     assert.equal(model.inspected.value, undefined);
     const revoked = model.search();
     await settle();
-    pending[3].resolve(page('revoked'));
+    pending[4].resolve(page('revoked'));
     await revoked;
     assert.deepEqual(model.items.value, []);
     assert.deepEqual(model.hosts.value, []);
@@ -153,7 +205,7 @@ test('inventory search isolates queries, preserves host matches and rejects obso
     const closing = model.search();
     await settle();
     for (const fn of cleanup) fn();
-    pending[4].resolve(page('late'));
+    pending[5].resolve(page('late'));
     await closing;
     assert.deepEqual(model.items.value, []);
   } finally {
