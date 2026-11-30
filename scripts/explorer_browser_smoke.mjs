@@ -313,6 +313,26 @@ try {
   await page.keyboard.press('Enter');
   await inspection.getByRole('heading', { name: gatewayName, exact: true }).waitFor();
   await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByLabel('Explorer layer', { exact: true }).selectOption('proxy');
+  const upstreamName = 'nginx upstream http://backend.example.test:8080';
+  const routeName = 'app.example.test:443/';
+  const upstreamEvidence = 'Configured proxy destination; backend identity and reachability are unverified.';
+  await page.getByRole('button', { name: upstreamName, exact: true }).click();
+  await inspection.getByRole('heading', { name: upstreamName, exact: true }).waitFor();
+  await impact.getByRole('button', { name: 'Load impact preview', exact: true }).click();
+  await impact.getByRole('heading', { name: routeName, exact: true }).waitFor();
+  await impact.getByText(upstreamEvidence, { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  await page
+    .getByRole('button', {
+      name: `Inspect link ${routeName} uses_configured_upstream ${upstreamName}`,
+      exact: true,
+    })
+    .focus();
+  await page.keyboard.press('Enter');
+  await inspection.getByText(upstreamEvidence, { exact: true }).waitFor();
+  await inspection.getByText('Collector outcome: ok', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
   await page.getByLabel('Explorer layer', { exact: true }).selectOption('all');
   await host.selectOption('dev');
   await page.getByRole('button', { name: unsafeName, exact: true }).click();

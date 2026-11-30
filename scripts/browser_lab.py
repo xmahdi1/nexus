@@ -220,6 +220,30 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
             "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state,last_run_id)VALUES(?,'prod',?,?,'uses_gateway','ip-route-v4',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','topology-run')",
             ("6" * 64, gateway_route, gateway),
         )
+        upstream, proxy_route = "9" * 64, "a1" * 32
+        for resource, kind, name in [
+            (upstream, "proxy_upstream", "nginx upstream http://backend.example.test:8080"),
+            (proxy_route, "proxy_route", "app.example.test:443/"),
+        ]:
+            db.execute(
+                "INSERT INTO inventory_resources(id,server_id,kind,natural_key,display_name,source,fingerprint,first_seen_at,last_seen_at,last_verified_at,data_state,last_run_id)VALUES(?,'prod',?,?,?,'nginx-config','fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','topology-run')",
+                (resource, kind, resource, name),
+            )
+        db.execute(
+            "INSERT INTO inventory_proxy_upstreams(resource_id,engine,address)VALUES(?,'nginx','http://backend.example.test:8080')",
+            (upstream,),
+        )
+        db.execute(
+            "INSERT INTO inventory_proxy_routes(resource_id,engine,host,path,match_kind,port,tls,upstreams)VALUES(?,'nginx','app.example.test','/','prefix',443,1,?)",
+            (proxy_route, '["http://backend.example.test:8080"]'),
+        )
+        db.execute(
+            "INSERT INTO inventory_collection_sources(run_id,source,server_id,status,collected_at)VALUES('topology-run','nginx-config','prod','ok',CURRENT_TIMESTAMP)"
+        )
+        db.execute(
+            "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state,last_run_id)VALUES(?,'prod',?,?,'uses_configured_upstream','nginx-config',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','topology-run')",
+            ("a2" * 32, proxy_route, upstream),
+        )
     with open(directory + "/server.log", "w") as log:
         process = subprocess.Popen([str(binary)], env=env, cwd=directory, stdout=log, stderr=log)
         try:

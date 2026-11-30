@@ -42,7 +42,7 @@ export const explorerLayers: Record<string, readonly string[]> = {
     'port',
   ],
   storage: ['host', 'block_device', 'mount', 'docker_volume', 'container'],
-  proxy: ['host', 'proxy_route', 'tls_certificate', 'port', 'container', 'service'],
+  proxy: ['host', 'proxy_route', 'proxy_upstream', 'tls_certificate', 'port', 'container', 'service'],
 };
 
 export function observedLinks(items: ExplorerResource[], links: InventoryRelationship[]) {

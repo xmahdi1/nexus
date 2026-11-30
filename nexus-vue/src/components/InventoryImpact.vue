@@ -154,6 +154,9 @@ async function load(more = false) {
             }}
             · verified {{ new Date(item.relationship.lastVerifiedAt).toLocaleString() }}
           </p>
+          <p v-if="item.relationship.evidence?.description" class="text-sm">
+            {{ item.relationship.evidence.description }}
+          </p>
           <p v-if="item.relationship.evidence?.run" class="text-xs break-all">
             Collection run {{ item.relationship.evidence.run.id }} · {{ item.relationship.evidence.run.status
             }}<span v-if="item.relationship.evidence.run.sourceStatus">

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline schema-8 → schema-43 image upgrade and matching-old-image rollback.
+"""Offline schema-8 → schema-44 image upgrade and matching-old-image rollback.
 Requires local Docker, bcrypt, cryptography, and an already-local schema-8 image.
 Never starts application workers, publishes ports, or reads a deployment .env.
 """
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             .decode()
             == notification_token
         )
-        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 43
+        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 44
         assert database.execute(
             "SELECT revision,overrides FROM tool_settings WHERE id=1"
         ).fetchone() == (1, "{}")
@@ -579,6 +579,12 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
         service_id = hashlib.sha256(b"fixture\0service\0ssh.service").hexdigest()
         interface_id = hashlib.sha256(b"fixture\0interface\0eth0").hexdigest()
         gateway_id = hashlib.sha256(b"fixture\0gateway_address\0" + b"4 eth0 192.0.2.1").hexdigest()
+        upstream_id = hashlib.sha256(
+            b"fixture\0proxy_upstream\0nginx http://127.0.0.1:8080"
+        ).hexdigest()
+        proxy_id = hashlib.sha256(
+            b"fixture\0proxy_route\0nginx app.example.test / prefix 443 true"
+        ).hexdigest()
         device_id = hashlib.sha256(b"fixture\0block_device\0vda1").hexdigest()
         network_id = hashlib.sha256(("fixture\0docker_network\0" + "b" * 64).encode()).hexdigest()
         link_id = hashlib.sha256(
@@ -596,6 +602,20 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
                 "ip-route-v4",
             ),
             (device_id, "block_device", "vda1", "vda1", "lsblk"),
+            (
+                upstream_id,
+                "proxy_upstream",
+                "nginx http://127.0.0.1:8080",
+                "nginx upstream http://127.0.0.1:8080",
+                "nginx-config",
+            ),
+            (
+                proxy_id,
+                "proxy_route",
+                "nginx app.example.test / prefix 443 true",
+                "app.example.test:443/",
+                "nginx-config",
+            ),
             (network_id, "docker_network", "b" * 64, "fixture-network", "docker-network"),
         ]:
             database.execute(
@@ -617,6 +637,24 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
         database.execute(
             "INSERT INTO inventory_gateway_addresses(resource_id,interface_name,address,route_family)VALUES(?,'eth0','192.0.2.1',4)",
             (gateway_id,),
+        )
+        database.execute(
+            "INSERT INTO inventory_proxy_upstreams(resource_id,engine,address)VALUES(?,'nginx','http://127.0.0.1:8080')",
+            (upstream_id,),
+        )
+        database.execute(
+            "INSERT INTO inventory_proxy_routes(resource_id,engine,host,path,match_kind,port,tls,upstreams)VALUES(?,'nginx','app.example.test','/','prefix',443,1,?)",
+            (proxy_id, '["http://127.0.0.1:8080"]'),
+        )
+        database.execute(
+            "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state)VALUES(?,'fixture',?,?,'uses_configured_upstream','nginx-config',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh')",
+            (
+                hashlib.sha256(
+                    ("fixture\0" + proxy_id + "\0uses_configured_upstream\0" + upstream_id).encode()
+                ).hexdigest(),
+                proxy_id,
+                upstream_id,
+            ),
         )
         database.execute(
             "INSERT INTO inventory_block_devices(resource_id,name,type,device_number,size_bytes,read_only)VALUES(?,'vda1','part','254:1',10737418240,0)",
@@ -705,6 +743,8 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             "services": "SELECT * FROM inventory_services ORDER BY resource_id",
             "interfaces": "SELECT * FROM inventory_interfaces ORDER BY resource_id",
             "gateway_addresses": "SELECT * FROM inventory_gateway_addresses ORDER BY resource_id",
+            "proxy_upstreams": "SELECT * FROM inventory_proxy_upstreams ORDER BY resource_id",
+            "proxy_routes": "SELECT * FROM inventory_proxy_routes ORDER BY resource_id",
             "block_devices": "SELECT * FROM inventory_block_devices ORDER BY resource_id",
             "containers": "SELECT * FROM inventory_containers ORDER BY resource_id",
             "docker_networks": "SELECT * FROM inventory_docker_networks ORDER BY resource_id",
