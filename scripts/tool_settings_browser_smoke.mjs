@@ -16,11 +16,29 @@ try {
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.waitForURL('**/dashboard');
+  let releaseSettings;
+  const settingsGate = new Promise((resolve) => (releaseSettings = resolve));
+  const holdSettings = async (route) => {
+    await settingsGate;
+    await route.continue();
+  };
+  await page.route('**/api/settings/tools', holdSettings);
   await page.goto(url + '/settings');
   const availability = page.getByRole('region', { name: 'Tool availability', exact: true });
-  await availability.getByLabel('Enable Ansible', { exact: true }).waitFor();
+  const ansible = availability.getByLabel('Enable Ansible', { exact: true });
+  await ansible.waitFor();
+  assert.equal(await ansible.isDisabled(), true, 'Initial settings response must still be held');
+  assert.equal(await ansible.isChecked(), false, 'Loading controls have no settings value yet');
+  const ready = async (name) => {
+    await page.waitForFunction((label) => {
+      const checkbox = document.querySelector(`input[aria-label="${label}"]`);
+      return checkbox && !checkbox.disabled;
+    }, 'Enable ' + name);
+  };
   const set = async (name, enabled, key) => {
     const checkbox = availability.getByLabel('Enable ' + name, { exact: true });
+    await ready(name);
+    assert.notEqual(await checkbox.isChecked(), enabled, 'Fixture must exercise a settings change');
     const response = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/settings/tools/' + key) && response.request().method() === 'PUT',
@@ -29,7 +47,10 @@ try {
     assert.equal((await response).status(), 200);
     assert.equal(await checkbox.isChecked(), enabled);
   };
-  await set('Ansible', false, 'ansible');
+  const disableAnsible = set('Ansible', false, 'ansible');
+  releaseSettings();
+  await disableAnsible;
+  await page.unroute('**/api/settings/tools', holdSettings);
   assert.equal((await context.request.get(url + '/api/automation/ansible/groups')).status(), 404);
   let flags = await (await context.request.get(url + '/api/features')).json();
   assert.equal(flags.ansible, false);
@@ -54,6 +75,7 @@ try {
   assert.equal(flags.inventory, true);
   assert.equal(flags.operationSupervision, true);
   await page.setViewportSize({ width: 390, height: 844 });
+  await ready('Backups');
   await availability.getByLabel('Enable Backups', { exact: true }).focus();
   const mobileSave = page.waitForResponse(
     (response) =>
