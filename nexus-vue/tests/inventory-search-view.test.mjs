@@ -19,6 +19,7 @@ test('inventory search isolates queries, preserves host matches and rejects obso
         cleanup.push(fn);
       },
     },
+    featureFlags: vue.ref({ github: true, ansible: true }),
     can: (permission, id) => grants.value.has(`${id}:${permission}`),
     canAny: (permission) => [...grants.value].some((value) => value.endsWith(':' + permission)),
     verifySession: async () => true,
@@ -30,6 +31,7 @@ test('inventory search isolates queries, preserves host matches and rejects obso
       'export const {defineComponent,computed,onMounted,onUnmounted,ref}=globalThis.__inventorySearch.vue',
     ),
     '@/lib/api': mod('export const api=globalThis.__inventorySearch.api'),
+    '@/lib/features': mod('export const featureFlags=globalThis.__inventorySearch.featureFlags'),
     '@/lib/auth': mod('export const {can,canAny,verifySession}=globalThis.__inventorySearch'),
     '@/components/AppLayout.vue': mod('export default {}'),
     '@/components/InventoryDocumentation.vue': mod('export default {}'),
@@ -56,6 +58,33 @@ test('inventory search isolates queries, preserves host matches and rejects obso
     items: [{ id: name, serverId: 'one', displayName: name, matchedFields: ['name'] }],
     hosts: [{ id: 'one', name: 'One', sources: [], matchedFields: matched ? ['host name'] : [] }],
     relationships: [{ id: name + '-link', serverId: 'one', sourceId: name, targetId: 'neighbor' }],
+    repositories: [
+      {
+        id: name + '-repo',
+        serverId: 'one',
+        owner: 'example',
+        name,
+        matchedFields: ['repository'],
+        imports: [
+          {
+            projectId: 'project',
+            projectName: 'Recorded project',
+            revisionId: 'revision',
+            commitSha: 'c'.repeat(40),
+            createdAt: '2026-11-30T00:00:00Z',
+          },
+        ],
+        importsLimited: true,
+      },
+      {
+        id: name + '-hidden',
+        serverId: 'two',
+        owner: 'hidden',
+        name: 'hidden',
+        imports: [],
+        importsLimited: false,
+      },
+    ],
     next: 'continuation',
     unsupportedKinds: 0,
     linksLimited: false,
@@ -75,6 +104,25 @@ test('inventory search isolates queries, preserves host matches and rejects obso
     await current;
     assert.equal(model.visible.value[0].id, 'new');
     assert.equal(model.matchedHosts.value.length, 1);
+    assert.deepEqual(model.visibleRepositories.value, [], 'repository permission was bypassed');
+    grants.value.add('one:github.actions.read');
+    await settle();
+    // A fresh query is required after gaining a module permission.
+    model.repositories.value = page('new').repositories;
+    assert.equal(model.visibleRepositories.value.length, 1);
+    assert.deepEqual(model.visibleRepositories.value[0].imports, []);
+    assert.equal(model.visibleRepositories.value[0].importsLimited, false);
+    grants.value.add('one:ansible.projects.read');
+    await settle();
+    assert.equal(model.visibleRepositories.value[0].imports.length, 1);
+    globalThis.__inventorySearch.featureFlags.value.ansible = false;
+    await settle();
+    assert.deepEqual(model.visibleRepositories.value[0].imports, []);
+    globalThis.__inventorySearch.featureFlags.value.github = false;
+    await settle();
+    assert.equal(model.visibleRepositories.value.length, 0);
+    globalThis.__inventorySearch.featureFlags.value.github = true;
+    await settle();
 
     const more = model.search(true);
     await settle();
@@ -93,6 +141,7 @@ test('inventory search isolates queries, preserves host matches and rejects obso
     assert.deepEqual(model.visible.value, []);
     assert.deepEqual(model.visibleHosts.value, []);
     assert.deepEqual(model.visibleLinks.value, []);
+    assert.deepEqual(model.visibleRepositories.value, []);
     assert.equal(model.inspected.value, undefined);
     const revoked = model.search();
     await settle();

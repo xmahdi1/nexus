@@ -566,7 +566,26 @@ export interface InventorySearchHost extends ExplorerHost {
   address: string;
   matchedFields: string[];
 }
+export interface InventorySearchRepository {
+  id: string;
+  serverId: string;
+  owner: string;
+  name: string;
+  repositoryId: number;
+  url: string;
+  createdAt: string;
+  matchedFields: string[];
+  imports: {
+    projectId: string;
+    projectName: string;
+    revisionId: string;
+    commitSha: string;
+    createdAt: string;
+  }[];
+  importsLimited: boolean;
+}
 export interface InventorySearchPage {
+  repositories: InventorySearchRepository[];
   query: string;
   items: InventorySearchItem[];
   hosts: InventorySearchHost[];
