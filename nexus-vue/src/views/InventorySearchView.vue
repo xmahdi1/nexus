@@ -5,8 +5,10 @@ import {
   type InventorySearchHost,
   type InventorySearchItem,
   type InventoryRelationship,
+  type InventorySearchRepository,
 } from '@/lib/api';
 import { can, canAny, verifySession } from '@/lib/auth';
+import { featureFlags } from '@/lib/features';
 import AppLayout from '@/components/AppLayout.vue';
 import InventoryDocumentation from '@/components/InventoryDocumentation.vue';
 import Button from '@/components/ui/Button.vue';
@@ -20,6 +22,7 @@ const enabled = ref(false),
 const items = ref<InventorySearchItem[]>([]),
   hosts = ref<InventorySearchHost[]>([]);
 const relationships = ref<InventoryRelationship[]>([]);
+const repositories = ref<InventorySearchRepository[]>([]);
 const next = ref(''),
   linksLimited = ref(false),
   unsupportedKinds = ref(0);
@@ -30,13 +33,34 @@ let alive = true,
   timer: ReturnType<typeof setInterval> | undefined;
 const allowed = (id: string) => can('servers.read', id) && can('inventory.read', id);
 const visible = computed(() => items.value.filter((item) => allowed(item.serverId)));
+const repositoryAllowed = (id: string) =>
+  allowed(id) && can('github.actions.read', id) && featureFlags.value.github;
+const visibleRepositories = computed(() =>
+  repositories.value
+    .filter((repo) => repositoryAllowed(repo.serverId))
+    .map((repo) => {
+      const importsAllowed = can('ansible.projects.read', repo.serverId) && featureFlags.value.ansible;
+      return {
+        ...repo,
+        imports: importsAllowed ? repo.imports : [],
+        importsLimited: importsAllowed && repo.importsLimited,
+      };
+    }),
+);
+const repositoryURL = (repo: InventorySearchRepository) =>
+  `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
 const visibleHosts = computed(() => hosts.value.filter((host) => allowed(host.id)));
 const matchedHosts = computed(() => visibleHosts.value.filter((host) => host.matchedFields.length));
 const hostNames = computed(() => new Map(visibleHosts.value.map((host) => [host.id, host.name])));
 const inspected = computed(() => visible.value.find((item) => item.id === selection.value));
 const visibleLinks = computed(() => relationships.value.filter((link) => allowed(link.serverId)));
-const hasResults = computed(() => visible.value.length > 0 || matchedHosts.value.length > 0);
-const atLimit = computed(() => items.value.length >= 200 || matchedHosts.value.length >= 200);
+const hasResults = computed(
+  () => visible.value.length > 0 || matchedHosts.value.length > 0 || visibleRepositories.value.length > 0,
+);
+const atLimit = computed(
+  () =>
+    items.value.length >= 200 || matchedHosts.value.length >= 200 || visibleRepositories.value.length >= 200,
+);
 
 function merge<T extends { id: string }>(before: T[], after: T[]) {
   return [...new Map([...before, ...after].map((item) => [item.id, item])).values()];
@@ -44,6 +68,7 @@ function merge<T extends { id: string }>(before: T[], after: T[]) {
 function clear() {
   generation++;
   items.value = [];
+  repositories.value = [];
   hosts.value = [];
   relationships.value = [];
   next.value = '';
@@ -89,6 +114,10 @@ async function search(more = false) {
       relationships.value,
       page.relationships.filter((link) => allowed(link.serverId)),
     );
+    repositories.value = merge(
+      repositories.value,
+      (page.repositories ?? []).filter((repo) => repositoryAllowed(repo.serverId)),
+    ).slice(0, 200);
     next.value = page.next;
     linksLimited.value ||= page.linksLimited;
     unsupportedKinds.value += page.unsupportedKinds;
@@ -117,6 +146,7 @@ onMounted(async () => {
     items.value = items.value.filter((item) => allowed(item.serverId));
     hosts.value = hosts.value.filter((host) => allowed(host.id));
     relationships.value = relationships.value.filter((link) => allowed(link.serverId));
+    repositories.value = repositories.value.filter((repo) => repositoryAllowed(repo.serverId));
   }, 30_000);
 });
 onUnmounted(() => {
@@ -132,7 +162,7 @@ onUnmounted(() => {
       <div>
         <h1 class="text-2xl font-semibold">Infrastructure search</h1>
         <p class="text-sm text-muted-foreground">
-          Find permitted hosts, observations and directly observed relationships.
+          Find permitted hosts, observations, configured repositories and directly observed relationships.
         </p>
       </div>
       <p v-if="error" role="alert" class="border rounded-lg p-3 text-destructive">{{ error }}</p>
@@ -147,7 +177,7 @@ onUnmounted(() => {
               type="search"
               maxlength="256"
               autocomplete="off"
-              placeholder="Domain, host, IP/CIDR, port, service, image or Compose project"
+              placeholder="Domain, host, IP/CIDR, port, service, image, Compose project or repository"
               class="flex-1 min-w-0 border rounded-md bg-background px-3 py-2"
             />
             <Button type="submit" :disabled="!query.trim()">Search</Button>
@@ -224,6 +254,53 @@ onUnmounted(() => {
                   {{ link.sourceName }} → {{ link.targetName }} · {{ link.kind }} · {{ link.dataState }}
                 </li>
               </ul>
+            </article>
+          </section>
+          <section
+            v-if="visibleRepositories.length"
+            aria-label="Matching configured repositories"
+            class="space-y-2"
+          >
+            <h3 class="font-medium">Configured GitHub repositories</h3>
+            <p class="text-xs text-muted-foreground">
+              Stored connection metadata. Search does not contact GitHub or read repository contents.
+            </p>
+            <p class="text-sm">{{ visibleRepositories.length }} loaded repository matches</p>
+            <article
+              v-for="repo in visibleRepositories"
+              :key="repo.id"
+              class="border rounded-lg p-3 space-y-2 break-words"
+            >
+              <a
+                :href="repositoryURL(repo)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="font-medium text-primary underline"
+                >{{ repo.owner }}/{{ repo.name }}</a
+              >
+              <p class="text-sm">
+                {{ hostNames.get(repo.serverId) }} · configured
+                {{ new Date(repo.createdAt).toLocaleString() }}
+              </p>
+              <p class="text-xs text-muted-foreground">Matched {{ repo.matchedFields.join(', ') }}</p>
+              <details v-if="repo.imports.length || repo.importsLimited" class="text-sm">
+                <summary class="cursor-pointer">Recorded Ansible imports</summary>
+                <ul class="mt-2 space-y-2">
+                  <li v-for="entry in repo.imports" :key="entry.revisionId">
+                    {{ entry.projectName }} · commit
+                    <span :title="entry.commitSha">{{ entry.commitSha.slice(0, 12) }}</span> · imported
+                    {{ new Date(entry.createdAt).toLocaleString() }}
+                  </li>
+                </ul>
+                <p v-if="repo.importsLimited" class="text-xs text-muted-foreground">
+                  Additional recorded imports were omitted.
+                </p>
+              </details>
+              <RouterLink
+                :to="`/servers/${encodeURIComponent(repo.serverId)}`"
+                class="text-sm text-primary underline"
+                >Open host tools</RouterLink
+              >
             </article>
           </section>
           <Button v-if="next && !atLimit" variant="outline" :disabled="loading" @click="search(true)"

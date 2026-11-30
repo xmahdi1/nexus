@@ -110,6 +110,14 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
             ("d" * 32, actor),
         )
         db.execute(
+            "INSERT INTO ansible_projects(id,server_id,name,created_by,created_at)VALUES(?,'controller',?,?,CURRENT_TIMESTAMP)",
+            ("8" * 32, 'Repository import <img src=x onerror="window.explorerXSS=true">', actor),
+        )
+        db.execute(
+            "INSERT INTO ansible_revisions(id,project_id,server_id,digest,bundle_enc,created_by,created_at,source_connection_id,source_repository_id,source_commit_sha)VALUES(?,?,'controller','fixture','',?,CURRENT_TIMESTAMP,?,123,?)",
+            ("9" * 32, "8" * 32, actor, "d" * 32, "c" * 40),
+        )
+        db.execute(
             "INSERT INTO github_organizations(id,server_id,login,organization_id,client_id,installation_id,config_enc,created_by,created_at)VALUES(?,'controller','fixture-org',777,'Iv1.fixture',42,'',?,CURRENT_TIMESTAMP)",
             ("e" * 32, actor),
         )

@@ -208,8 +208,9 @@ func NewInventoryHandler(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool) *
 		enabled: cfg.InventoryEnabled,
 		service: &inventory.Service{
 			DB: db, Sessions: auth.NewService(db, cfg),
-			EnabledDefault: &cfg.InventoryEnabled,
-			Adapter:        &inventory.SSHAdapter{DB: db, Key: cfg.EncryptionKey, Pool: pool},
+			EnabledDefault:           &cfg.InventoryEnabled,
+			AutomationEnabledDefault: cfg.AutomationEnabled,
+			Adapter:                  &inventory.SSHAdapter{DB: db, Key: cfg.EncryptionKey, Pool: pool},
 		},
 	}
 }

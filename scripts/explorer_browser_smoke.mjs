@@ -179,6 +179,19 @@ try {
     .getByRole('region', { name: 'Matching registered hosts', exact: true })
     .getByRole('link', { name: 'Fixture dev', exact: true })
     .waitFor();
+  await search.fill('fixture/repository');
+  await search.press('Enter');
+  const repositories = page.getByRole('region', { name: 'Matching configured repositories', exact: true });
+  const repositoryLink = repositories.getByRole('link', { name: 'fixture/repository', exact: true });
+  await repositoryLink.waitFor();
+  assert.equal(await repositoryLink.getAttribute('href'), 'https://github.com/fixture/repository');
+  await repositories.getByText('Recorded Ansible imports', { exact: true }).click();
+  await repositories
+    .getByText('Repository import <img src=x onerror="window.explorerXSS=true">', { exact: false })
+    .waitFor();
+  await repositories.getByText('c'.repeat(12), { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
+  assert.equal(await page.locator('img[src="x"]').count(), 0);
   await search.fill('no-such-observation');
   await search.press('Enter');
   await page.getByText('No matches in the checked inventory.', { exact: true }).waitFor();

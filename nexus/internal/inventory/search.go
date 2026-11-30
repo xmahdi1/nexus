@@ -36,23 +36,26 @@ type SearchHost struct {
 }
 
 type SearchPage struct {
-	Query            string         `json:"query"`
-	Items            []SearchItem   `json:"items"`
-	Hosts            []SearchHost   `json:"hosts"`
-	Relationships    []Relationship `json:"relationships"`
-	Next             string         `json:"next"`
-	Scanned          int            `json:"scanned"`
-	UnsupportedKinds int            `json:"unsupportedKinds"`
-	LinksLimited     bool           `json:"linksLimited"`
+	Repositories     []SearchRepository `json:"repositories"`
+	Query            string             `json:"query"`
+	Items            []SearchItem       `json:"items"`
+	Hosts            []SearchHost       `json:"hosts"`
+	Relationships    []Relationship     `json:"relationships"`
+	Next             string             `json:"next"`
+	Scanned          int                `json:"scanned"`
+	UnsupportedKinds int                `json:"unsupportedKinds"`
+	LinksLimited     bool               `json:"linksLimited"`
 }
 
 type searchCursor struct {
-	Version       int    `json:"v"`
-	QueryHash     string `json:"q"`
-	Host          string `json:"h"`
-	Resource      string `json:"r"`
-	HostsDone     bool   `json:"hd"`
-	ResourcesDone bool   `json:"rd"`
+	Repository       string `json:"repo,omitempty"`
+	RepositoriesDone bool   `json:"repod,omitempty"`
+	Version          int    `json:"v"`
+	QueryHash        string `json:"q"`
+	Host             string `json:"h"`
+	Resource         string `json:"r"`
+	HostsDone        bool   `json:"hd"`
+	ResourcesDone    bool   `json:"rd"`
 }
 
 func decodeSearchCursor(raw, queryHash string) (searchCursor, error) {
@@ -73,7 +76,8 @@ func decodeSearchCursor(raw, queryHash string) (searchCursor, error) {
 	var parsed searchCursor
 	if decoder.Decode(&parsed) != nil || decoder.Decode(&struct{}{}) != io.EOF || parsed.Version != 1 || parsed.QueryHash != queryHash ||
 		len(parsed.Host) > 128 || strings.ContainsAny(parsed.Host, "\x00\r\n") ||
-		(parsed.Resource != "" && !resourceIDPattern.MatchString(parsed.Resource)) {
+		(parsed.Resource != "" && !resourceIDPattern.MatchString(parsed.Resource)) ||
+		(parsed.Repository != "" && !validRepositorySearchID(parsed.Repository)) {
 		return cursor, ErrPage
 	}
 	return parsed, nil
@@ -83,7 +87,7 @@ func decodeSearchCursor(raw, queryHash string) (searchCursor, error) {
 // Continuation advances past every checked record, including nonmatches. There
 // is no second index to become stale or retain deleted observations.
 func (s *Service) Search(ctx context.Context, actor string, options SearchOptions) (SearchPage, error) {
-	page := SearchPage{Query: strings.TrimSpace(options.Query), Items: []SearchItem{}, Hosts: []SearchHost{}, Relationships: []Relationship{}}
+	page := SearchPage{Query: strings.TrimSpace(options.Query), Items: []SearchItem{}, Hosts: []SearchHost{}, Relationships: []Relationship{}, Repositories: []SearchRepository{}}
 	if len(options.Query) > 1024 || !utf8.ValidString(options.Query) || utf8.RuneCountInString(options.Query) > 256 || page.Query == "" || strings.IndexFunc(options.Query, unicode.IsControl) >= 0 ||
 		options.Limit < 1 || options.Limit > 50 || len(options.ServerID) > 128 || strings.ContainsAny(options.ServerID, "\x00\r\n") {
 		return SearchPage{}, ErrPage
@@ -94,6 +98,7 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 		return SearchPage{}, err
 	}
 	checked := map[string]bool{}
+	var repositoryScope repositorySearchScope
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		policy := authorization.New(tx)
 		if !policy.Collection(actor, "inventory.read") || !policy.Collection(actor, "servers.read") {
@@ -175,6 +180,16 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 			}
 			cursor.ResourcesDone = processed == len(resources)
 		}
+		var err error
+		page.Repositories, repositoryScope, err = s.searchRepositories(tx, actor, allowed(), query, &cursor, options.Limit)
+		if err != nil {
+			return err
+		}
+		page.Scanned += repositoryScope.scanned
+		for _, repo := range page.Repositories {
+			parents[repo.ServerID] = true
+			checked[repo.ServerID] = true
+		}
 		missing := []string{}
 		for id := range parents {
 			if _, ok := selected[id]; !ok {
@@ -226,7 +241,10 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 	if err := s.checkExplorerScope(ctx, actor, ids); err != nil {
 		return SearchPage{}, err
 	}
-	if !cursor.HostsDone || !cursor.ResourcesDone {
+	if err := s.checkRepositorySearchScope(ctx, actor, repositoryScope); err != nil {
+		return SearchPage{}, err
+	}
+	if !cursor.HostsDone || !cursor.ResourcesDone || !cursor.RepositoriesDone {
 		data, err := json.Marshal(cursor)
 		if err != nil {
 			return SearchPage{}, err
