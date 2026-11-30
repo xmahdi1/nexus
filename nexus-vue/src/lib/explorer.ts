@@ -30,7 +30,7 @@ export function groupExplorerHosts(
 }
 
 export const explorerLayers: Record<string, readonly string[]> = {
-  network: ['host', 'interface', 'address', 'route', 'resolver', 'port'],
+  network: ['host', 'interface', 'address', 'route', 'gateway_address', 'resolver', 'port'],
   runtime: [
     'host',
     'container',
