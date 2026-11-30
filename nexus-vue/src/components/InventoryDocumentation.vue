@@ -126,6 +126,16 @@ function download(format: 'md' | 'json') {
     </div>
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <template v-if="report">
+      <section v-if="report.context" aria-label="Related inventory" class="space-y-1 text-sm">
+        <p>{{ report.context.scope }}</p>
+        <p>
+          {{ report.context.resources.length }} related resources ·
+          {{ report.context.relationships.length }} recorded relationships
+        </p>
+        <p v-if="report.context.limited" class="text-muted-foreground">
+          This context is incomplete. The report includes up to 100 relationships.
+        </p>
+      </section>
       <div v-if="canEdit" class="space-y-2">
         <fieldset :disabled="busy" class="space-y-3">
           <legend class="text-sm font-medium">Manual report details</legend>

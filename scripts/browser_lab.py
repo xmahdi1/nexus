@@ -256,6 +256,35 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
             "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state,last_run_id)VALUES(?,'prod',?,?,'uses_configured_upstream','nginx-config',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','topology-run')",
             ("a2" * 32, proxy_route, upstream),
         )
+        project, network = "a3" * 32, "a4" * 32
+        for resource, kind, name, source in [
+            (project, "compose_project", "calendar", "docker"),
+            (network, "docker_network", "calendar-network", "docker-network"),
+        ]:
+            db.execute(
+                "INSERT INTO inventory_resources(id,server_id,kind,natural_key,display_name,source,fingerprint,first_seen_at,last_seen_at,last_verified_at,data_state,last_run_id)VALUES(?,'prod',?,?,?,?,'fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','impact-run')",
+                (resource, kind, resource, name, source),
+            )
+        db.execute(
+            "INSERT INTO inventory_compose_projects(resource_id,name)VALUES(?,'calendar')",
+            (project,),
+        )
+        db.execute(
+            "INSERT INTO inventory_docker_networks(resource_id,engine_id,name,driver,scope)VALUES(?,?,'calendar-network','bridge','local')",
+            (network, "b" * 64),
+        )
+        db.execute(
+            "UPDATE inventory_containers SET compose_project='calendar' WHERE resource_id=?",
+            (consumer,),
+        )
+        for link, target, kind in [
+            ("a5" * 32, project, "belongs_to_project"),
+            ("a6" * 32, network, "attached_to_network"),
+        ]:
+            db.execute(
+                "INSERT INTO inventory_relationships(id,server_id,source_id,target_id,kind,source,first_seen_at,last_verified_at,data_state,last_run_id)VALUES(?,'prod',?, ?,?,'docker',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'fresh','impact-run')",
+                (link, consumer, target, kind),
+            )
     with open(directory + "/server.log", "w") as log:
         process = subprocess.Popen([str(binary)], env=env, cwd=directory, stdout=log, stderr=log)
         try:

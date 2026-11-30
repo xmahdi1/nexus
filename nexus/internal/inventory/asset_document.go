@@ -17,8 +17,9 @@ const documentLinkLimit = 100
 
 type AssetDocument struct {
 	Document
-	ServerTags    string         `json:"serverTags,omitempty"`
-	Relationships []Relationship `json:"relationships"`
+	Context       *DocumentContext `json:"context,omitempty"`
+	ServerTags    string           `json:"serverTags,omitempty"`
+	Relationships []Relationship   `json:"relationships"`
 }
 
 func observeAsset(tx *gorm.DB, server, id string) (Resource, error) {
@@ -78,6 +79,10 @@ func (s *Service) AssetDocument(ctx context.Context, actor, server, id string) (
 		sameHost := tx.Model(&models.Server{}).Where("servers.id=?", server)
 		report.Relationships, report.Limited, err = explorerRelationships(tx, sameHost, []string{id},
 			map[string]time.Time{server: cutoff}, documentLinkLimit)
+		if err != nil {
+			return err
+		}
+		report.Context, err = documentContext(tx, resource, cutoff)
 		return err
 	})
 	if err != nil {
@@ -162,6 +167,7 @@ func renderAssetDocument(report AssetDocument, item Item) string {
 	if report.Limited {
 		fmt.Fprintf(&doc, "\nThis report shows up to %d directly observed relationships.\n", documentLinkLimit)
 	}
+	writeDocumentContext(&doc, report.Context)
 	writeDocumentNotes(&doc, report.Notes.Notes)
 	return doc.String()
 }
