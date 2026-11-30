@@ -55,6 +55,8 @@ jobs:
           make browser
           make recovery
       - name: Tracked-source container, cold schema8 fixture and image recovery
+        env:
+          NEXUS_BROWSER_SANDBOX: 'false'
         run: |
           python scripts/ci/export_source.py "$RUNNER_TEMP/nexus-source"
           docker build -t nexus:ci-current "$RUNNER_TEMP/nexus-source"

@@ -98,11 +98,16 @@ jobs:
         with:
           version: v0.39.1
           driver-opts: image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.20.0'
       - name: Export tracked source and install fixture tools
         run: |
           set -euo pipefail
           python3 scripts/ci/export_source.py "$RUNNER_TEMP/nexus" --ref "$GITHUB_SHA"
           mkdir "$RUNNER_TEMP/evidence"
+          npm --prefix nexus-vue ci
+          npm --prefix nexus-vue exec -- playwright install --with-deps chromium
           python -m pip install --require-hashes --only-binary=:all: -r scripts/requirements-ci.txt
           GOBIN="$RUNNER_TEMP/bin" go install github.com/regclient/regclient/cmd/regctl@v0.11.7
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -134,7 +139,7 @@ jobs:
           docker run --rm --network none nexus:release-test version |
             jq -e --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg arch "$ARCH"               '.version == $version and .commit == $commit and .arch == $arch and .os == "linux"'
           python3 scripts/ci/health_image.py --image nexus:release-test
-          python3 scripts/deploy_lab.py --image nexus:release-test
+          NEXUS_BROWSER_SANDBOX=false python3 scripts/deploy_lab.py --image nexus:release-test
           python3 scripts/ci/schema8_fixture.py
           old=$(docker image inspect nexus:ci-schema8 --format '{{.Id}}')
           python3 scripts/secrets_image_lab.py --old-image "$old" --new-image nexus:release-test

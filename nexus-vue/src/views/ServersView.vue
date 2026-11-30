@@ -143,6 +143,7 @@ onMounted(() => store.fetchAll());
                 <div class="flex items-center justify-end gap-1">
                   <Button
                     v-if="can('servers.connect', s.id)"
+                    :aria-label="`Test connection to ${s.name}`"
                     size="icon"
                     variant="ghost"
                     class="h-7 w-7"
@@ -152,6 +153,7 @@ onMounted(() => store.fetchAll());
                   </Button>
                   <Button
                     v-if="can('servers.delete', s.id)"
+                    :aria-label="`Remove ${s.name}`"
                     size="icon"
                     variant="ghost"
                     class="h-7 w-7 text-destructive hover:text-destructive"

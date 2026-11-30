@@ -4,6 +4,12 @@ Requires an already-built current local image. No user configuration is read.
 """
 
 import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.client
+import secrets
+import ssl
+from threading import Thread
+import uuid
 import json
 import os
 from pathlib import Path
@@ -90,6 +96,207 @@ def guided(image, installation, env, dialogue):
         os.close(primary)
 
 
+def first_run(installation, env):
+    """Exercise a fresh owner through a real local TLS proxy and owned SSH target."""
+    container = subprocess.check_output(
+        ["docker", "compose", "-f", str(installation / "compose.yaml"), "ps", "-q", "nexus"],
+        env=env,
+        text=True,
+    ).strip()
+    inspected = json.loads(subprocess.check_output(["docker", "inspect", container], env=env))[0]
+    networks = inspected["NetworkSettings"]["Networks"]
+    if len(networks) != 1:
+        raise RuntimeError("An owned single-network installation is required.")
+    network = next(iter(networks))
+    upstream = inspected["NetworkSettings"]["Ports"]["8080/tcp"][0]
+    if upstream["HostIp"] != "127.0.0.1":
+        raise RuntimeError("Loopback-only installation required.")
+    name = "nexus-onboarding-" + uuid.uuid4().hex[:12]
+    ssh_image = name + ":ssh"
+    subprocess.run(
+        ["docker", "build", "-t", ssh_image, str(ROOT / "scripts/demo_lab")],
+        env=env,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    try:
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                name,
+                "--network",
+                network,
+                "--read-only",
+                "--cap-drop",
+                "ALL",
+                "--cap-add",
+                "SETUID",
+                "--cap-add",
+                "SETGID",
+                "--cap-add",
+                "SYS_CHROOT",
+                "--security-opt",
+                "no-new-privileges",
+                "--pids-limit",
+                "80",
+                "--memory",
+                "128m",
+                "--cpus",
+                "0.5",
+                "--tmpfs",
+                "/run:rw,noexec,nosuid,size=8m,mode=0755",
+                "--tmpfs",
+                "/tmp:rw,noexec,nosuid,size=8m",
+                "--tmpfs",
+                "/srv/notes:rw,noexec,nosuid,size=8m,uid=1000,gid=1000",
+                "--env",
+                "NEXUS_LAB_NONCE=" + secrets.token_hex(12),
+                ssh_image,
+            ],
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        for _ in range(50):
+            if (
+                subprocess.run(
+                    ["docker", "exec", name, "test", "-f", "/run/nexus-demo/ready"],
+                    env=env,
+                    capture_output=True,
+                ).returncode
+                == 0
+            ):
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Owned SSH fixture was not ready.")
+        ssh_host = json.loads(subprocess.check_output(["docker", "inspect", name], env=env))[0][
+            "NetworkSettings"
+        ]["Networks"][network]["IPAddress"]
+        with tempfile.TemporaryDirectory(prefix="nexus-onboarding-tls-") as directory:
+            cert, key = [str(Path(directory) / n) for n in ("cert.pem", "key.pem")]
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=localhost",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1,DNS:localhost",
+                    "-keyout",
+                    key,
+                    "-out",
+                    cert,
+                ],
+                check=True,
+                capture_output=True,
+            )
+
+            class Proxy(BaseHTTPRequestHandler):
+                def forward(self):
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if size > 4096 or self.headers.get("Transfer-Encoding"):
+                        self.send_error(413)
+                        return
+                    body = self.rfile.read(size)
+                    if self.command == "POST" and self.path == "/api/servers":
+                        payload = json.loads(body)
+                        if (
+                            payload.get("host") != ssh_host
+                            or payload.get("username") != "fixture"
+                            or payload.get("port") != 2222
+                        ):
+                            self.send_error(403)
+                            return
+                    connection = http.client.HTTPConnection(
+                        "127.0.0.1", int(upstream["HostPort"]), timeout=10
+                    )
+                    headers = {
+                        k: v
+                        for k, v in self.headers.items()
+                        if k.lower()
+                        not in ("connection", "x-forwarded-for", "x-real-ip", "x-forwarded-proto")
+                    }
+                    headers.update(
+                        {
+                            "X-Forwarded-Proto": "https",
+                            "X-Forwarded-For": "127.0.0.1",
+                            "X-Real-IP": "127.0.0.1",
+                        }
+                    )
+                    try:
+                        connection.request(self.command, self.path, body or None, headers)
+                        response = connection.getresponse()
+                        data = response.read()
+                        self.send_response(response.status)
+                        for k, v in response.getheaders():
+                            if k.lower() not in (
+                                "connection",
+                                "transfer-encoding",
+                                "content-length",
+                            ):
+                                self.send_header(k, v)
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                    finally:
+                        connection.close()
+
+                do_GET = forward
+                do_POST = forward
+                do_PUT = forward
+
+                def log_message(self, *args):
+                    pass
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(cert, key)
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                fixture_env = {
+                    **env,
+                    "NEXUS_LAB_URL": f"https://127.0.0.1:{server.server_port}",
+                    "NEXUS_LAB_PASSWORD": "Disposable fixture password",
+                    "NEXUS_LAB_SSH_CONTAINER": name,
+                    "NEXUS_LAB_SSH_ADDRESS": ssh_host,
+                }
+                subprocess.run(
+                    ["node", str(ROOT / "scripts/onboarding_browser_smoke.mjs")],
+                    env=fixture_env,
+                    check=True,
+                    timeout=90,
+                )
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+    finally:
+        subprocess.run(
+            ["docker", "rm", "-f", name],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            ["docker", "image", "rm", ssh_image],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
 def common(mode):
     return [
         (b"(new/migrate)", mode),
@@ -107,6 +314,13 @@ def main():
         for key, value in os.environ.items()
         if not key.startswith(("NEXUS_", "COMPOSE_"))
     }
+    env.update(
+        {
+            key: os.environ[key]
+            for key in ("NEXUS_BROWSER_EXECUTABLE", "NEXUS_BROWSER_SANDBOX")
+            if key in os.environ
+        }
+    )
     with tempfile.TemporaryDirectory(prefix="nexus-deploy-lab-") as directory:
         original, migrated = [Path(directory) / name for name in ("original", "migrated")]
         try:
@@ -142,6 +356,8 @@ def main():
                     raise RuntimeError(
                         "Fresh setup did not leave optional tools disabled in Settings."
                     )
+            first_run(original, env)
+            with sqlite3.connect(original / "data" / "nexus.db") as db:
                 db.execute("CREATE TABLE deployment_fixture(value text)")
                 db.execute("INSERT INTO deployment_fixture VALUES('preserved fixture')")
                 db.execute(
