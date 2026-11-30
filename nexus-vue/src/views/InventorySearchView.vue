@@ -32,7 +32,24 @@ let alive = true,
   generation = 0,
   timer: ReturnType<typeof setInterval> | undefined;
 const allowed = (id: string) => can('servers.read', id) && can('inventory.read', id);
-const visible = computed(() => items.value.filter((item) => allowed(item.serverId)));
+function visibleItem(item: InventorySearchItem): InventorySearchItem | undefined {
+  if (!allowed(item.serverId)) return;
+  const exporting = can('inventory.export', item.serverId);
+  const matchedFields = item.matchedFields.filter((field) => field !== 'report tag' || exporting);
+  if (!matchedFields.length) return;
+  return { ...item, matchedFields, reportTags: exporting ? item.reportTags : undefined };
+}
+function visibleHost(host: InventorySearchHost): InventorySearchHost {
+  const exporting = can('inventory.export', host.id);
+  return {
+    ...host,
+    matchedFields: host.matchedFields.filter((field) => field !== 'report tag' || exporting),
+    reportTags: exporting ? host.reportTags : undefined,
+  };
+}
+const visible = computed(() =>
+  items.value.map(visibleItem).filter((item): item is InventorySearchItem => !!item),
+);
 const repositoryAllowed = (id: string) =>
   allowed(id) && can('github.actions.read', id) && featureFlags.value.github;
 const visibleRepositories = computed(() =>
@@ -49,7 +66,16 @@ const visibleRepositories = computed(() =>
 );
 const repositoryURL = (repo: InventorySearchRepository) =>
   `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
-const visibleHosts = computed(() => hosts.value.filter((host) => allowed(host.id)));
+const visibleHosts = computed(() => {
+  const parents = new Set([
+    ...visible.value.map((item) => item.serverId),
+    ...visibleRepositories.value.map((repo) => repo.serverId),
+  ]);
+  return hosts.value
+    .filter((host) => allowed(host.id))
+    .map(visibleHost)
+    .filter((host) => host.matchedFields.length || parents.has(host.id));
+});
 const matchedHosts = computed(() => visibleHosts.value.filter((host) => host.matchedFields.length));
 const hostNames = computed(() => new Map(visibleHosts.value.map((host) => [host.id, host.name])));
 const inspected = computed(() => visible.value.find((item) => item.id === selection.value));
@@ -59,7 +85,9 @@ const hasResults = computed(
 );
 const atLimit = computed(
   () =>
-    items.value.length >= 200 || matchedHosts.value.length >= 200 || visibleRepositories.value.length >= 200,
+    visible.value.length >= 200 ||
+    matchedHosts.value.length >= 200 ||
+    visibleRepositories.value.length >= 200,
 );
 
 function merge<T extends { id: string }>(before: T[], after: T[]) {
@@ -100,15 +128,18 @@ async function search(more = false) {
     const allowedHosts = page.hosts.filter((host) => allowed(host.id));
     const before = new Map(hosts.value.map((host) => [host.id, host]));
     hosts.value = merge(
-      hosts.value,
-      allowedHosts.map((host) => ({
-        ...host,
-        matchedFields: [...new Set([...(before.get(host.id)?.matchedFields ?? []), ...host.matchedFields])],
-      })),
+      visibleHosts.value,
+      allowedHosts.map((host) =>
+        visibleHost({
+          ...host,
+          reportTags: host.reportTags ?? before.get(host.id)?.reportTags,
+          matchedFields: [...new Set([...(before.get(host.id)?.matchedFields ?? []), ...host.matchedFields])],
+        }),
+      ),
     );
     items.value = merge(
-      items.value,
-      page.items.filter((item) => allowed(item.serverId)),
+      visible.value,
+      page.items.map(visibleItem).filter((item): item is InventorySearchItem => !!item),
     ).slice(0, 200);
     relationships.value = merge(
       relationships.value,
@@ -143,8 +174,8 @@ onMounted(async () => {
   timer = setInterval(async () => {
     if (!(await verifySession())) clear();
     if (!alive) return;
-    items.value = items.value.filter((item) => allowed(item.serverId));
-    hosts.value = hosts.value.filter((host) => allowed(host.id));
+    items.value = visible.value;
+    hosts.value = visibleHosts.value;
     relationships.value = relationships.value.filter((link) => allowed(link.serverId));
     repositories.value = repositories.value.filter((repo) => repositoryAllowed(repo.serverId));
   }, 30_000);
@@ -221,6 +252,7 @@ onUnmounted(() => {
                 >{{ host.name }}</RouterLink
               >
               <p class="text-sm">{{ host.address }} · {{ host.collectionStatus }}</p>
+              <p v-if="host.reportTags" class="text-sm">Report tags: {{ host.reportTags }}</p>
               <p class="text-xs text-muted-foreground">Matched {{ host.matchedFields.join(', ') }}</p>
             </article>
           </section>
@@ -244,6 +276,8 @@ onUnmounted(() => {
                 Matched {{ item.matchedFields.join(', ') }} · observed by {{ item.source }} ·
                 {{ new Date(item.lastVerifiedAt).toLocaleString() }}
               </p>
+              <p v-if="item.sharedLabel" class="text-sm">Shared label: {{ item.sharedLabel }}</p>
+              <p v-if="item.reportTags" class="text-sm">Report tags: {{ item.reportTags }}</p>
               <ul class="text-sm space-y-1" aria-label="Directly observed related resources">
                 <li
                   v-for="link in visibleLinks.filter(

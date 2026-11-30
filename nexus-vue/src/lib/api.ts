@@ -562,10 +562,13 @@ export interface ExplorerPage {
 }
 export interface InventorySearchItem extends ExplorerResource {
   matchedFields: string[];
+  sharedLabel?: string;
+  reportTags?: string;
 }
 export interface InventorySearchHost extends ExplorerHost {
   address: string;
   matchedFields: string[];
+  reportTags?: string;
 }
 export interface InventorySearchRepository {
   id: string;
