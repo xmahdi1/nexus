@@ -26,12 +26,15 @@ type SearchOptions struct {
 
 type SearchItem struct {
 	Item
+	SharedLabel   string   `json:"sharedLabel,omitempty"`
+	ReportTags    string   `json:"reportTags,omitempty"`
 	MatchedFields []string `json:"matchedFields"`
 }
 
 type SearchHost struct {
 	ExplorerHost
 	Address       string   `json:"address"`
+	ReportTags    string   `json:"reportTags,omitempty"`
 	MatchedFields []string `json:"matchedFields"`
 }
 
@@ -98,6 +101,7 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 		return SearchPage{}, err
 	}
 	checked := map[string]bool{}
+	exportChecked := map[string]bool{}
 	var repositoryScope repositorySearchScope
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		policy := authorization.New(tx)
@@ -122,6 +126,7 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 		}
 		selected := map[string]models.Server{}
 		hostMatches := map[string][]string{}
+		hostTags := map[string]string{}
 		if !cursor.HostsDone {
 			var hosts []models.Server
 			if err := allowed().Select("servers.id", "servers.name", "servers.host", "servers.tags").Where("servers.id>?", cursor.Host).
@@ -131,12 +136,20 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 			for _, host := range hosts {
 				checked[host.ID] = true
 			}
+			tags, tagHosts, err := hostSearchTags(tx, actor, hosts)
+			if err != nil {
+				return err
+			}
+			hostTags = tags
+			for _, id := range tagHosts {
+				exportChecked[id] = true
+			}
 			processed := 0
 			for _, host := range hosts[:min(len(hosts), searchHostWindow)] {
 				cursor.Host = host.ID
 				processed++
 				page.Scanned++
-				matches := query.matches([]searchField{{"host name", host.Name, false}, {"registered address", host.Host, true}, {"tag", host.Tags, false}})
+				matches := query.matches([]searchField{{"host name", host.Name, false}, {"registered address", host.Host, true}, {"tag", host.Tags, false}, {"report tag", hostTags[host.ID], false}})
 				if len(matches) != 0 {
 					selected[host.ID], hostMatches[host.ID] = host, matches
 					if len(hostMatches) == options.Limit {
@@ -156,6 +169,13 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 			for _, resource := range resources {
 				checked[resource.ServerID] = true
 			}
+			labels, tagHosts, err := resourceSearchLabels(tx, actor, resources)
+			if err != nil {
+				return err
+			}
+			for _, id := range tagHosts {
+				exportChecked[id] = true
+			}
 			processed := 0
 			for _, resource := range resources[:min(len(resources), searchResourceWindow)] {
 				cursor.Resource = resource.ID
@@ -169,9 +189,10 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 				if err != nil {
 					return err
 				}
-				matches := query.matches(resourceSearchFields(resource, details))
+				fields := append(resourceSearchFields(resource, details), searchField{"shared label", labels[resource.ID].label, false}, searchField{"report tag", labels[resource.ID].tags, false})
+				matches := query.matches(fields)
 				if len(matches) != 0 {
-					page.Items = append(page.Items, SearchItem{Item: Item{resource, details}, MatchedFields: matches})
+					page.Items = append(page.Items, SearchItem{Item: Item{resource, details}, SharedLabel: labels[resource.ID].label, ReportTags: labels[resource.ID].tags, MatchedFields: matches})
 					parents[resource.ServerID] = true
 					if len(page.Items) == options.Limit {
 						break
@@ -218,7 +239,7 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 			if matches == nil {
 				matches = []string{}
 			}
-			page.Hosts = append(page.Hosts, SearchHost{host, selected[host.ID].Host, matches})
+			page.Hosts = append(page.Hosts, SearchHost{ExplorerHost: host, Address: selected[host.ID].Host, ReportTags: hostTags[host.ID], MatchedFields: matches})
 		}
 		nodes := make([]string, 0, len(page.Items))
 		for i := range page.Items {
@@ -242,6 +263,9 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 		return SearchPage{}, err
 	}
 	if err := s.checkRepositorySearchScope(ctx, actor, repositoryScope); err != nil {
+		return SearchPage{}, err
+	}
+	if err := s.checkSearchExportScope(ctx, actor, exportChecked); err != nil {
 		return SearchPage{}, err
 	}
 	if !cursor.HostsDone || !cursor.ResourcesDone || !cursor.RepositoriesDone {
