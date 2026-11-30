@@ -508,6 +508,26 @@ export interface ExplorerResource {
   subnet?: string;
   annotations?: ResourceAnnotations;
 }
+export type ImpactResource = Pick<
+  ExplorerResource,
+  'id' | 'serverId' | 'kind' | 'displayName' | 'dataState' | 'lastVerifiedAt' | 'annotations'
+>;
+export interface InventoryImpactItem {
+  dependent: ImpactResource;
+  relationship: InventoryRelationship;
+  basis: 'containment' | 'reference';
+}
+export interface InventoryImpactPage {
+  resource: ImpactResource;
+  items: InventoryImpactItem[];
+  next: string;
+  supported: boolean;
+  warnings: string[];
+  sources: InventorySourceResult[];
+  collectedAt: string | null;
+  collectionStatus: string;
+  freshnessMinutes: number;
+}
 export interface ExplorerHost {
   id: string;
   name: string;
@@ -1702,6 +1722,11 @@ export const api = {
     explorer: (
       options: { serverId?: string; after?: string; hostsAfter?: string; pinnedOnly?: string } = {},
     ) => request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),
+    impact: (server: string, resource: string, after = '') =>
+      request<InventoryImpactPage>(
+        'GET',
+        `/servers/${encodeURIComponent(server)}/inventory/resources/${encodeURIComponent(resource)}/impact?${new URLSearchParams({ after, limit: '50' })}`,
+      ),
     annotations: (server: string, resource: string) =>
       request<ResourceAnnotations>(
         'GET',

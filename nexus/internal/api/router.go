@@ -234,6 +234,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 		r.Get("/api/servers/{id}/inventory/resources/{resource}/annotations", inventoryH.Annotations)
 		r.Put("/api/servers/{id}/inventory/resources/{resource}/annotations", inventoryH.Annotations)
 		r.Put("/api/servers/{id}/inventory/resources/{resource}/pin", inventoryH.Annotations)
+		r.Get("/api/servers/{id}/inventory/resources/{resource}/impact", inventoryH.Impact)
 		r.Get("/api/inventory/explorer", inventoryH.Explorer)
 		r.Get("/api/inventory/explorer/views", inventoryH.ExplorerViews)
 		r.Post("/api/inventory/explorer/views", inventoryH.ExplorerViews)
