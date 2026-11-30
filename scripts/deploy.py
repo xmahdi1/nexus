@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RELEASE_IMAGE = "ghcr.io/xmahdi1/nexus"
 RELEASE_IDENTITY = "https://github.com/xmahdi1/nexus/.github/workflows/release.yml@refs/heads/main"
 RELEASE_ISSUER = "https://token.actions.githubusercontent.com"
+DEFAULT_RELEASE = "0.1.0-rc.1"
 DIGEST = r"sha256:[a-f0-9]{64}"
 RELEASE_TAG = (
     r"(?:latest|edge|sha-[a-f0-9]{40}|"
@@ -113,6 +114,9 @@ def main():
     parser.add_argument("--directory", type=Path, help="new installation directory (must be empty)")
     image_source = parser.add_mutually_exclusive_group()
     image_source.add_argument(
+        "--build", action="store_true", help="build from this source checkout (developers only)"
+    )
+    image_source.add_argument(
         "--image", help="use an already-local Nexus image instead of building"
     )
     image_source.add_argument(
@@ -122,6 +126,8 @@ def main():
         help="install a signed release from GHCR. Requires cosign.",
     )
     options = parser.parse_args()
+    if not options.image and not options.build and not options.release:
+        options.release = release_reference(DEFAULT_RELEASE)
     if os.name != "posix" or not sys.stdin.isatty():
         raise RuntimeError("Run in an interactive Linux/macOS terminal with local Docker.")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NEXUS_", "COMPOSE_"))}
@@ -145,7 +151,10 @@ def main():
     if mode not in ("new", "migrate"):
         raise RuntimeError("Choose new or migrate.")
     destination = (
-        (options.directory or Path(ask("New installation directory", str(ROOT / "deployment"))))
+        (
+            options.directory
+            or Path(ask("New installation directory", str(Path.cwd() / "nexus-install")))
+        )
         .expanduser()
         .absolute()
     )
@@ -227,7 +236,21 @@ def main():
     destination.mkdir(parents=True, exist_ok=True, mode=0o700)
     destination.chmod(0o700)
     (destination / "data").mkdir(mode=0o700)
+    named_owner = ""
     if mode == "new":
+        capabilities = json.loads(
+            command(
+                ["docker", "run", "--rm", "--network", "none", image, "version"], capture=True
+            ).stdout
+        )
+        setup = ["setup", "--env-file", "/setup/.env"]
+        if capabilities.get("setupOwner") is True:
+            named_owner = ask("Administrator username", "admin")
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,63}", named_owner):
+                raise RuntimeError(
+                    "Use a username of 3–64 lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit."
+                )
+            setup += ["--owner", named_owner, "--db", "/setup/data/nexus.db"]
         command(
             [
                 "docker",
@@ -241,9 +264,7 @@ def main():
                 "--mount",
                 f"type=bind,source={destination},target=/setup",
                 image,
-                "setup",
-                "--env-file",
-                "/setup/.env",
+                *setup,
             ]
         )
     else:
@@ -343,6 +364,12 @@ services:
             "Nexus did not become ready. Inspect this installation before retrying; the old database was not modified."
         )
     print(f"\nNexus is ready. Files: {destination}")
+    if named_owner:
+        print(f"Sign in as {named_owner}, then open the getting-started guide.")
+    elif mode == "new":
+        print(
+            "This release uses legacy administrator setup: leave Username empty at sign-in. Follow its owner-activation guide before inviting users."
+        )
     print("Point your private HTTPS proxy at the loopback port before signing in.")
     print("Choose optional tools in Settings > Tools after signing in.")
     print(

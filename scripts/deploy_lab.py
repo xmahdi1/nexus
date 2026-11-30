@@ -117,11 +117,24 @@ def main():
                 common(b"new")
                 + [
                     (b"start it?", b"y"),
+                    (b"Administrator username", b"owner"),
                     (b"Enter password", b"Disposable fixture password"),
                     (b"Confirm password", b"Disposable fixture password"),
                 ],
             )
             with sqlite3.connect(original / "data" / "nexus.db") as db:
+                mode, owner = db.execute(
+                    "SELECT mode,owner_user_id FROM auth_state WHERE id=1"
+                ).fetchone()
+                if (
+                    mode != "owner"
+                    or not db.execute(
+                        "SELECT 1 FROM users WHERE id=? AND username='owner'", (owner,)
+                    ).fetchone()
+                ):
+                    raise RuntimeError(
+                        "Fresh installation did not activate its named administrator."
+                    )
                 initial = json.loads(
                     db.execute("SELECT overrides FROM tool_settings WHERE id=1").fetchone()[0]
                 )

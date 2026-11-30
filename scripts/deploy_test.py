@@ -17,6 +17,17 @@ spec.loader.exec_module(deploy)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_default_install_requires_signature_tool_before_any_build(self):
+        with (
+            patch.object(deploy.sys, "argv", ["deploy.py"]),
+            patch.object(deploy.sys.stdin, "isatty", return_value=True),
+            patch.object(deploy.shutil, "which", return_value=None),
+            patch.object(deploy.subprocess, "run") as execute,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "cosign"):
+                deploy.main()
+            execute.assert_not_called()
+
     def test_module_switch_cleanup_preserves_credentials_and_other_values(self):
         preserved = b"NEXUS_PASSWORD_HASH='fixture=hash'\r\nNEXUS_ENCRYPTION_KEY='fixture-key'\r\n"
         suffix = b"NEXUS_NOTE='NEXUS_ENABLE_EXAMPLE=true'\r\nNEXUS_SESSION_IDLE_TTL=2h"
