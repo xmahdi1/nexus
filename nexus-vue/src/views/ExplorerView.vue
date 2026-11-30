@@ -631,6 +631,9 @@ onUnmounted(() => {
                   : 'Unverified attribution'
               }}. Freshness is shown separately above.
             </p>
+            <p v-if="inspectedLink.evidence?.description" class="text-sm">
+              {{ inspectedLink.evidence.description }}
+            </p>
             <div v-if="inspectedLink.evidence?.run" class="text-sm space-y-1">
               <p class="break-all">
                 Collection run {{ inspectedLink.evidence.run.id }} · {{ inspectedLink.evidence.run.status }}

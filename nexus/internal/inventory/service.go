@@ -452,6 +452,11 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		}); err != nil {
 			return err
 		}
+		if gateway, ok := configuredGateway(route); ok {
+			if err := put("gateway_address", gateway.key(), gateway.name(), route.source(), gateway, func(id string) any { return &gatewayRow{ResourceID: id, GatewayAddress: gateway} }); err != nil {
+				return err
+			}
+		}
 	}
 	if obs.BlockDevicesOK {
 		for _, device := range obs.BlockDevices {
@@ -512,6 +517,15 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 			return &proxyRouteRow{ResourceID: id, ProxyRoute: route}
 		}); err != nil {
 			return err
+		}
+		for _, address := range route.Upstreams {
+			if upstream, ok := configuredUpstream(route.Engine, address); ok {
+				if err := put("proxy_upstream", upstream.key(), upstream.name(), route.source(), upstream, func(id string) any {
+					return &proxyUpstreamRow{ResourceID: id, ProxyUpstream: upstream}
+				}); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	for _, certificate := range obs.ProxyCertificates {

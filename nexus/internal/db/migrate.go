@@ -57,6 +57,8 @@ var schemaMigrations = []migration{
 	{40, "inventory_document_metadata", migrations.InventoryDocumentMetadata},
 	{41, "inventory_explorer_views", migrations.InventoryExplorerViews},
 	{42, "inventory_annotations", migrations.InventoryAnnotations},
+	{43, "inventory_gateway_addresses", migrations.InventoryGatewayAddresses},
+	{44, "inventory_proxy_upstreams", migrations.InventoryProxyUpstreams},
 }
 
 type schemaMigration struct {

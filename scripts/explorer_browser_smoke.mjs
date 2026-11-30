@@ -301,6 +301,39 @@ try {
       { exact: true },
     )
     .waitFor();
+  await page.getByLabel('Explorer layer', { exact: true }).selectOption('network');
+  const gatewayName = '192.0.2.1 via eth0 (IPv4 route)';
+  await page.getByRole('button', { name: gatewayName, exact: true }).click();
+  await inspection.getByRole('heading', { name: gatewayName, exact: true }).waitFor();
+  await inspection.getByText(/"routeFamily": 4/).waitFor();
+  await impact.getByRole('button', { name: 'Load impact preview', exact: true }).click();
+  await impact.getByRole('heading', { name: '0.0.0.0/0', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  await page.getByRole('button', { name: 'Inspect ' + gatewayName, exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await inspection.getByRole('heading', { name: gatewayName, exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByLabel('Explorer layer', { exact: true }).selectOption('proxy');
+  const upstreamName = 'nginx upstream http://backend.example.test:8080';
+  const routeName = 'app.example.test:443/';
+  const upstreamEvidence = 'Configured proxy destination; backend identity and reachability are unverified.';
+  await page.getByRole('button', { name: upstreamName, exact: true }).click();
+  await inspection.getByRole('heading', { name: upstreamName, exact: true }).waitFor();
+  await impact.getByRole('button', { name: 'Load impact preview', exact: true }).click();
+  await impact.getByRole('heading', { name: routeName, exact: true }).waitFor();
+  await impact.getByText(upstreamEvidence, { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  await page
+    .getByRole('button', {
+      name: `Inspect link ${routeName} uses_configured_upstream ${upstreamName}`,
+      exact: true,
+    })
+    .focus();
+  await page.keyboard.press('Enter');
+  await inspection.getByText(upstreamEvidence, { exact: true }).waitFor();
+  await inspection.getByText('Collector outcome: ok', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByLabel('Explorer layer', { exact: true }).selectOption('all');
   await host.selectOption('dev');
   await page.getByRole('button', { name: unsafeName, exact: true }).click();
   await impact.getByRole('button', { name: 'Load impact preview', exact: true }).click();

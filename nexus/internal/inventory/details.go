@@ -136,6 +136,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row addressRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.NetworkAddress, err
+	case "gateway_address":
+		var row gatewayRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.GatewayAddress, err
 	case "route":
 		var row routeRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
@@ -172,6 +176,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row proxyRouteRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxyRoute, err
+	case "proxy_upstream":
+		var row proxyUpstreamRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.ProxyUpstream, err
 	case "tls_certificate":
 		var row proxyCertificateRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
@@ -267,6 +275,11 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 		}
 		if iface := interfaces[route.InterfaceName]; iface != "" {
 			if err := put(id, iface, "uses_interface", source); err != nil {
+				return err
+			}
+		}
+		if gateway, ok := configuredGateway(route); ok {
+			if err := put(id, resourceID(run.ServerID, "gateway_address", gateway.key()), "uses_gateway", source); err != nil {
 				return err
 			}
 		}

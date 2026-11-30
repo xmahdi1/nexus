@@ -474,6 +474,7 @@ export interface ResourceAnnotations {
 export interface InventoryRelationship {
   evidence?: {
     confidence: 'observed' | 'unknown';
+    description?: string;
     run?: {
       id: string;
       status: string;
