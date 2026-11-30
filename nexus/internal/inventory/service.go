@@ -156,10 +156,11 @@ func hash(value string) string {
 }
 
 type Service struct {
-	DB             *gorm.DB
-	Adapter        Adapter
-	Sessions       *auth.Service
-	EnabledDefault *bool
+	AutomationEnabledDefault bool
+	DB                       *gorm.DB
+	Adapter                  Adapter
+	Sessions                 *auth.Service
+	EnabledDefault           *bool
 }
 
 func (s *Service) enabledNow(db *gorm.DB) bool {
