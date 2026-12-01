@@ -16,7 +16,7 @@
 
 Nexus is a self-hosted dashboard for people who look after Linux servers. Connect hosts over SSH, see what is running, and move from inspection to the tools you need: terminals, containers, files, automation and backups.
 
-It runs on infrastructure you control, with no Nexus account or mandatory cloud service. Start with one server; enable optional tools in Settings when you need them.
+It runs on infrastructure you control, with no Nexus cloud account or mandatory cloud service. Start with one server; enable optional tools in Settings when you need them.
 
 ## See it in use
 
