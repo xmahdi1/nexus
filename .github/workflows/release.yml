@@ -138,6 +138,7 @@ jobs:
           docker tag "$registry/nexus@$digest" nexus:release-test
           docker run --rm --network none nexus:release-test version |
             jq -e --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg arch "$ARCH"               '.version == $version and .commit == $commit and .arch == $arch and .os == "linux"'
+          docker run --rm --network none nexus:release-test api-catalog > "$RUNNER_TEMP/evidence/api-catalog.json"
           python3 scripts/ci/health_image.py --image nexus:release-test
           NEXUS_BROWSER_SANDBOX=false python3 scripts/deploy_lab.py --image nexus:release-test
           python3 scripts/ci/schema8_fixture.py
@@ -349,12 +350,13 @@ jobs:
           files="$RUNNER_TEMP/release-assets"
           python3 scripts/ci/release_assets.py "$files" --version "$VERSION" --digest "$DIGEST"
           cp "$RUNNER_TEMP/index/image-index.json" "$files/"
+          cp "$RUNNER_TEMP/evidence/evidence-amd64/api-catalog.json" "$files/"
           cp "$RUNNER_TEMP/signature.json" "$files/"
           cp "$PROVENANCE_FILE" "$files/provenance.jsonl"
           for arch in amd64 arm64; do
             cp "$RUNNER_TEMP/evidence/evidence-$arch/nexus-$arch.spdx.json" "$files/"
           done
-          (cd "$files" && sha256sum ./* > SHA256SUMS)
+          python3 scripts/ci/release_assets.py "$files" --checksums
           printf 'Image: %s@%s\n\nNative Linux AMD64 and ARM64.\n\n' \
             "$IMAGE" "$DIGEST" > "$RUNNER_TEMP/notes.md"
           flags=()

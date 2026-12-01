@@ -8,20 +8,25 @@ from pathlib import Path
 import re
 import shutil
 
+import release
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def assemble(output, version, digest):
-    if not re.fullmatch(
-        r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:rc|edge)\.(?:0|[1-9][0-9]*))?",
-        version,
-    ):
-        raise ValueError("invalid release version")
-    if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+    release.version_parts(version)
+    if not release.DIGEST.fullmatch(digest):
         raise ValueError("invalid image digest")
     output.mkdir(exist_ok=False, parents=True)
     image = "ghcr.io/xmahdi1/nexus@" + digest
-    shutil.copyfile(ROOT / "scripts/deploy.py", output / "deploy.py")
+    installer = (ROOT / "scripts/deploy.py").read_text()
+    installer = re.sub(
+        r'^DEFAULT_RELEASE = "[^"\n]+"$',
+        "DEFAULT_RELEASE = " + json.dumps(version),
+        installer,
+        flags=re.M,
+    )
+    (output / "deploy.py").write_text(installer)
     shutil.copyfile(ROOT / ".env.example", output / "env.example")
     compose = (ROOT / "deploy/compose.yaml").read_text().replace("__IMAGE__", image)
     (output / "compose.yaml").write_text(compose)
@@ -50,7 +55,17 @@ def checksums(output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--digest", required=True)
+    parser.add_argument("--version")
+    parser.add_argument("--digest")
+    parser.add_argument(
+        "--checksums", action="store_true", help="refresh checksums after adding evidence"
+    )
     options = parser.parse_args()
-    assemble(options.output, options.version, options.digest)
+    if options.checksums:
+        if options.version or options.digest:
+            parser.error("--checksums cannot be combined with --version or --digest")
+        checksums(options.output)
+    else:
+        if not options.version or not options.digest:
+            parser.error("--version and --digest are required when assembling files")
+        assemble(options.output, options.version, options.digest)

@@ -100,3 +100,13 @@ key, and checks the new service's readiness. Keep the recovery copy and old
 image or executable. If you roll back, stop the new service and use the old
 image or executable with its matching database and configuration. Follow the
 [deployment and recovery guide](DEPLOYMENT.md).
+
+## Installation files and documentation
+
+The release pipeline validates a digest-pinned `compose.yaml`, `env.example` and `installation.json` during its dry run. Publication attaches them with the installer, API authorization catalog and checksums. The downloaded installer's default version matches that release. The original rc.1 predates these additional assets.
+
+The image's `setupOwner` capability identifies fresh named-administrator setup. Native AMD64 and ARM64 release jobs exercise its owner sign-in through TLS, tool settings, real first-server SSH connection, migration and packaged recovery. These fixture checks use disposable local containers and no production credentials.
+
+The separate documentation repository pins an application source commit and records the published version independently. Its release-sync workflow prepares a reviewable metadata patch from public release assets; it does not automatically merge claims or publish a new application release. Review installation, configuration and compatibility pages together when accepting that patch.
+
+Documentation hosting is a separate opt-in Pages workflow. Do not add a public documentation URL until its approved deployment is live and verified.
