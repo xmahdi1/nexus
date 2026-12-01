@@ -1,64 +1,137 @@
-# Nexus
+<p align="center">
+  <img src="nexus-vue/public/logo.svg" width="160" height="160" alt="Nexus">
+</p>
+<h1 align="center">Your servers. One workspace.</h1>
+<p align="center">Inspect Linux infrastructure, manage containers, and keep operations and recovery in view.</p>
+<p align="center">
+  <a href="https://github.com/xmahdi1/nexus/actions/workflows/ci.yml"><img src="https://github.com/xmahdi1/nexus/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/xmahdi1/nexus/releases"><img src="https://img.shields.io/github/v/release/xmahdi1/nexus?include_prereleases" alt="Latest release, including prereleases"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+</p>
+<p align="center">
+  <a href="#install">Install</a> · <a href="DEPLOYMENT.md">Deployment guide</a> · <a href="ARCHITECTURE.md">Architecture</a> · <a href="SECURITY.md">Security</a> · <a href="ROADMAP.md">Roadmap</a>
+</p>
 
-<img src="nexus-vue/public/logo-white.png" width="96" height="96" alt="Nexus logo">
+![Nexus dashboard with three online fictional servers](.github/media/dashboard.png)
 
-Nexus is a self-hosted dashboard for Linux infrastructure. Connect your servers over SSH to inspect what runs on them, manage containers, run approved automation, and back up selected data. Nexus runs on infrastructure you control and works without a Nexus cloud account.
+Nexus is a self-hosted dashboard for people who look after Linux servers. Connect hosts over SSH, see what is running, and move from inspection to the tools you need: terminals, containers, files, automation and backups.
 
-[![CI](https://github.com/xmahdi1/nexus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xmahdi1/nexus/actions/workflows/ci.yml)
-[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+It runs on infrastructure you control, with no Nexus account or mandatory cloud service. Start with one server; enable optional tools in Settings when you need them.
 
-![Nexus dashboard showing three fictional servers](.github/media/dashboard.png)
+## See it in use
 
-<details>
-<summary>Watch a tour of server inventory, topology, search, and reports</summary>
+![A real Nexus session exploring online servers, topology and search](.github/media/quick-tour.gif)
 
-![Nexus demo opening a server, exploring its topology, searching for a container, and comparing report notes](.github/media/navigation.gif)
+[Watch the full workflow tour](.github/media/navigation.gif), including report editing and history, tool settings and backup policy preparation. These recordings use the running application and isolated SSH fixtures with fictional infrastructure. No production systems or credentials appear.
 
-</details>
+## Know what is running
 
-## Get started
+Discover registered hosts, storage, interfaces, listeners, systemd services, Docker objects and supported nginx/Caddy routes. Browse the infrastructure in Explorer, save views, add shared labels, and search observed facts. Reports keep generated observations separate from your own runbooks.
 
-On a Linux host with Git, Python 3, Docker Engine, and Compose v2:
+![Infrastructure Explorer in Nexus](.github/media/explorer.png)
+
+Relationships represent recorded evidence. Stale observations and incomplete coverage remain visible; a topology view is not proof of physical cabling, reachability or a safe change.
+
+## Work where the systems run
+
+Open SSH terminals and SFTP files, inspect live metrics and logs, manage container lifecycles and saved Compose deployments, edit YAML, and work with supported proxy, certificate and firewall tools. Marketplace templates are available for supported applications.
+
+Ansible projects, GitHub workflows and runners, Vault tools, guided backups and supervised operations are available as opt-in modules. Enabling a tool does not install software, grant permissions or launch jobs. Each integration has its own prerequisites and access rules.
+
+![A generated resource report with an operator runbook](.github/media/report.png)
+
+## Install
+
+**Nexus is prerelease software.** The published container is `0.1.0-rc.1`, for Linux AMD64 and ARM64. `main` includes newer features and the improved first-run guide; those changes are not in that image yet. There is no published stable `0.1.0` image.
+
+### Guided installation
+
+Use a Linux host with Docker Engine, Compose v2, Python 3 and [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/). No Go compiler, Node.js or source checkout is needed.
+
+Download the installer from the exact release, check its checksum, then run it:
+
+```sh
+mkdir nexus-install-tools
+cd nexus-install-tools
+release=https://github.com/xmahdi1/nexus/releases/download/v0.1.0-rc.1
+curl --fail --location --proto '=https' --tlsv1.2 "$release/deploy.py" -o deploy.py
+curl --fail --location --proto '=https' --tlsv1.2 "$release/SHA256SUMS" -o SHA256SUMS
+grep '  deploy.py$' SHA256SUMS | sha256sum --check
+python3 deploy.py --release 0.1.0-rc.1
+```
+
+Review downloaded scripts before running them. The checksum checks the download against the release; the installer separately verifies the container's signing identity and pins its digest. It prepares private storage and configuration and starts a loopback listener. It does not install Docker or configure your firewall, DNS or HTTPS proxy.
+
+Configure [secure HTTPS access](DEPLOYMENT.md#secure-access) before signing in. The existing rc.1 uses legacy administrator setup; follow its [first-login instructions](DEPLOYMENT.md#first-sign-in). The next-release installer creates a named administrator before startup and opens a guided setup after sign-in.
+
+### Docker Compose
+
+Prefer managing Compose yourself? Follow the [complete manual installation](DEPLOYMENT.md#manual-docker-compose) to verify the image, generate credentials using the container, set private file ownership and start this service:
+
+```yaml
+services:
+  nexus:
+    image: ghcr.io/xmahdi1/nexus:0.1.0-rc.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8080"
+    env_file: .env
+    volumes:
+      - nexus-data:/data
+      - ./.env:/app/.env
+volumes:
+  nexus-data:
+```
+
+The guide pins the verified image digest and explains persistent storage and HTTPS. Keep the database and matching encryption key together in private recovery storage.
+
+### Build from source
+
+For contributors and anyone testing unreleased changes:
 
 ```sh
 git clone https://github.com/xmahdi1/nexus.git
 cd nexus
-python3 scripts/deploy.py
+python3 scripts/deploy.py --build
 ```
 
-Choose **New** for a fresh installation or **Migrate** to copy an existing Nexus installation. The installer builds the image, prompts for setup choices, and starts Nexus on a loopback port. Connect through a private HTTPS proxy before signing in. At the first sign-in, leave **Username** empty and enter the administrator password you configured.
+See [native development and checks](CONTRIBUTING.md). Source builds need network access and more resources than running the prebuilt image.
 
-For a manual Compose installation, native development, or migration and rollback instructions, see the [deployment guide](DEPLOYMENT.md). Source builds require network access to fetch dependencies and a local Docker engine. Managed servers need reachable SSH and an OS account with access to the tools you plan to use.
+## Requirements and boundaries
 
-## What you can do
+- A Linux Docker host with persistent storage; the supported release has native AMD64 and ARM64 images.
+- A trusted HTTPS entry point. Keep direct access to the management listener private.
+- SSH access from the controller to each registered Linux host, using a dedicated account and appropriate tool permissions.
+- Separate prerequisites for integrations, such as Docker on a container host or Ansible on a selected controller.
 
-| Area | Available tools |
-| --- | --- |
-| Servers | SSH terminal, SFTP files, live metrics, scheduled tasks, cron, and service bookmarks |
-| Discovery | Host hardware and OS, disks and mounts, DNS resolver settings, listeners, loaded systemd services, Docker objects, and observed reverse-proxy routes |
-| Apps and Docker | Container logs and lifecycle, saved Compose deployments, Marketplace apps, and custom templates |
-| Networking | nginx and Caddy configuration, certificates, port inspection, and UFW rules |
-| YAML Editor | Edit server YAML with syntax highlighting and suggestions for Compose, GitHub Actions, and Kubernetes manifests |
-| Automation | Ansible inventory and controller projects, review and approval, scheduled runs, and optional Vault secret references |
-| GitHub | GitHub App connections, workflow dispatch and run views, workflow edits via draft PRs, and self-hosted runner setup |
-| Vault | Deploy HashiCorp Vault and manage supported operations such as KV v2, policies, auth, leases, PKI, audit, and transit |
-| Backup and recovery | Discover and select supported files, volumes, databases, and Nexus recovery data. Run once or on a schedule. Use mounted storage or S3 and verify restore copies. |
-| Access | Invitation-only accounts, MFA and recovery codes, server and group grants, revocable sessions, and audit history |
+Nexus stores local application state in SQLite. One Go service serves the Vue UI and API; most infrastructure operations execute on the registered host over SSH.
 
-Inventory, Vault, automation, and guided backups are opt-in. Nexus discovers hosts you have registered. YAML suggestions help edit Kubernetes manifests. See the [roadmap](ROADMAP.md) for planned runtime management and the [security policy](SECURITY.md) for deployment boundaries.
+```mermaid
+flowchart LR
+  Browser[Browser] -->|HTTPS| Proxy[Trusted reverse proxy]
+  Proxy --> Controller[Go API + Vue UI]
+  Controller --> State[(SQLite + encrypted credentials)]
+  Controller -->|SSH| Hosts[Registered Linux hosts]
+  Hosts --> Tools[Containers · system tools · Ansible]
+  Controller --> Providers[Configured GitHub and Vault integrations]
+```
 
-## How Nexus runs
+## Security and recovery
 
-A single Go service serves the Vue dashboard and API and keeps local state in SQLite. The controller uses the SSH credentials you configure to connect to registered hosts. Most host operations run on those hosts. Ansible runs on the selected controller, and GitHub workflows run on GitHub-hosted or registered self-hosted runners.
+Credentials are encrypted with the installation's data key. Access uses explicit roles and host/group scope, revocable sessions, optional MFA and audit records. A controller able to operate infrastructure is a trusted administrative system: protect its host, configuration, backups and network access.
 
-Keep the Nexus configuration, data key, and database together in recovery storage. Back up remote application data separately. Review the [security architecture](ARCHITECTURE.md) and [recovery instructions](DEPLOYMENT.md#recover-or-roll-back) before operating Nexus on shared infrastructure.
+Do not mount the controller host's Docker socket into Nexus. Review requested privileges before running automation, deploying templates or changing a host. Back up remote application data separately from the Nexus database. Read [security boundaries](SECURITY.md) and rehearse [recovery and rollback](DEPLOYMENT.md#recover-or-roll-back).
 
-## Project links
+The project has automated security checks and regression tests. It has not undergone an independent human security audit.
 
-- [Deploy, migrate, and recover](DEPLOYMENT.md)
-- [Release process and image verification](RELEASING.md)
-- [Contribute and run checks](CONTRIBUTING.md)
-- [Get help](SUPPORT.md)
-- [Report a security issue](SECURITY.md)
-- [Roadmap](ROADMAP.md)
-- [MIT License](LICENSE)
+## Documentation and project status
+
+The deployment guide in this repository is public. A broader VitePress user guide is being prepared; a public website address will be added once it is deployed and verified. Private documentation source links are deliberately absent here.
+
+The [roadmap](ROADMAP.md) distinguishes delivered work from planned platform features. Kubernetes manifest suggestions are available in the YAML editor; managed Kubernetes, commercial cloud services and the proposed IaC work remain planned.
+
+## Contribute
+
+Bug reports, reproducible installation feedback, documentation fixes and code contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for build/test commands and the contribution process, [SUPPORT.md](SUPPORT.md) for help, and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+
+Nexus is released under the [MIT License](LICENSE).

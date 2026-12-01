@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { launchBrowser } from './browser_tools.mjs';
 const url = process.env.NEXUS_LAB_URL;
@@ -13,6 +15,12 @@ try {
     new URL(route.request().url()).origin === url ? route.continue() : route.abort(),
   );
   const page = await context.newPage();
+  async function capture(name) {
+    const output = process.env.NEXUS_LAB_SCREENSHOT_DIR;
+    if (!output) return;
+    mkdirSync(output, { recursive: true });
+    await page.screenshot({ path: join(output, name + '.png') });
+  }
   await page.goto(url + '/login');
   await page.getByLabel('Username', { exact: true }).fill('owner');
   await page.getByLabel('Password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
@@ -25,6 +33,7 @@ try {
     true,
   );
   await page.getByRole('heading', { name: 'Your administrator account', exact: true }).waitFor();
+  await capture('welcome');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByRole('link', { name: 'Open security settings', exact: true }).click();
   await page.waitForURL('**/settings#security');
@@ -38,6 +47,7 @@ try {
   assert.equal(await inventory.isChecked(), false);
   await inventory.check();
   await page.getByRole('link', { name: 'Explorer', exact: true }).waitFor();
+  await capture('welcome-tools');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByRole('link', { name: 'Open Servers', exact: true }).click();
   await page.getByRole('button', { name: 'Add Server', exact: true }).click();
@@ -60,6 +70,7 @@ try {
   const test = page.waitForResponse((response) => /\/api\/servers\/[^/]+\/test$/.test(response.url()));
   await row.getByRole('button', { name: 'Test connection to First disposable server', exact: true }).click();
   assert.equal((await (await test).json()).ok, true);
+  await capture('first-server');
   await page.reload();
   await page.getByRole('link', { name: 'First disposable server', exact: true }).waitFor();
   const response = await context.request.get(url + '/api/servers');

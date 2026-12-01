@@ -317,7 +317,11 @@ def main():
     env.update(
         {
             key: os.environ[key]
-            for key in ("NEXUS_BROWSER_EXECUTABLE", "NEXUS_BROWSER_SANDBOX")
+            for key in (
+                "NEXUS_BROWSER_EXECUTABLE",
+                "NEXUS_BROWSER_SANDBOX",
+                "NEXUS_LAB_SCREENSHOT_DIR",
+            )
             if key in os.environ
         }
     )
