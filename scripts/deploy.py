@@ -153,7 +153,7 @@ def main():
     destination = (
         (
             options.directory
-            or Path(ask("New installation directory", str(Path.cwd() / "nexus-install")))
+            or Path(ask("New installation directory", str(Path.cwd() / "deployment")))
         )
         .expanduser()
         .absolute()

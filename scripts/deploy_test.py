@@ -28,6 +28,33 @@ class DeploymentTests(unittest.TestCase):
                 deploy.main()
             execute.assert_not_called()
 
+    def test_default_directory_preserves_the_ignored_developer_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prompts = []
+
+            def answer(label, default=""):
+                prompts.append((label, default))
+                return default
+
+            with (
+                patch.object(deploy.sys, "argv", ["deploy.py", "--image", "fixture"]),
+                patch.object(deploy.sys.stdin, "isatty", return_value=True),
+                patch.object(deploy.Path, "cwd", return_value=Path(directory)),
+                patch.object(deploy, "ask", side_effect=answer),
+                patch.object(deploy, "yes", return_value=False),
+                patch.object(
+                    deploy.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess([], 0, stdout="fixture", stderr=""),
+                ),
+                patch.dict(os.environ, {"DOCKER_HOST": "unix:///fixture"}),
+            ):
+                deploy.main()
+            self.assertIn(
+                ("New installation directory", str(Path(directory) / "deployment")), prompts
+            )
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
     def test_module_switch_cleanup_preserves_credentials_and_other_values(self):
         preserved = b"NEXUS_PASSWORD_HASH='fixture=hash'\r\nNEXUS_ENCRYPTION_KEY='fixture-key'\r\n"
         suffix = b"NEXUS_NOTE='NEXUS_ENABLE_EXAMPLE=true'\r\nNEXUS_SESSION_IDLE_TTL=2h"
