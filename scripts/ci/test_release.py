@@ -2,6 +2,7 @@
 """Check release identity and tag safety without credentials or network access."""
 
 from io import BytesIO
+from hashlib import sha256
 import json
 from pathlib import Path
 import tarfile
@@ -87,6 +88,34 @@ class ReleaseTests(unittest.TestCase):
         ):
             release.advance_channel("local/test:latest", b"older", "1.3.0")
             write.assert_not_called()
+
+
+class InstallationAssetsTests(unittest.TestCase):
+    def test_versioned_files_pin_image_and_checksums(self):
+        import release_assets
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "assets"
+            release_assets.assemble(output, "1.2.3-rc.1", "sha256:" + "a" * 64)
+            compose = (output / "compose.yaml").read_text()
+            self.assertIn("ghcr.io/xmahdi1/nexus@sha256:" + "a" * 64, compose)
+            self.assertNotIn("build:", compose)
+            self.assertIn('DEFAULT_RELEASE = "1.2.3-rc.1"', (output / "deploy.py").read_text())
+            self.assertIn("127.0.0.1:8090:8080", compose)
+            for line in (output / "SHA256SUMS").read_text().splitlines():
+                checksum, name = line.split("  ")
+                self.assertEqual(checksum, sha256((output / name).read_bytes()).hexdigest())
+            (output / "api-catalog.json").write_text('{"routes":[]}')
+            release_assets.checksums(output)
+            names = []
+            for line in (output / "SHA256SUMS").read_text().splitlines():
+                checksum, name = line.split("  ")
+                names.append(name)
+                self.assertEqual(checksum, sha256((output / name).read_bytes()).hexdigest())
+            self.assertIn("api-catalog.json", names)
+            self.assertNotIn("SHA256SUMS", names)
+            with self.assertRaises(FileExistsError):
+                release_assets.assemble(output, "1.2.3", "sha256:" + "a" * 64)
 
 
 if __name__ == "__main__":

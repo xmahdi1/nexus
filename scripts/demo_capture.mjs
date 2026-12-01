@@ -15,6 +15,7 @@ const options = {
   colorScheme: 'dark',
   reducedMotion: 'reduce',
   serviceWorkers: 'block',
+  permissions: ['notifications'],
 };
 
 async function restrict(context) {
@@ -160,6 +161,8 @@ try {
   await page.getByLabel('Explorer host', { exact: true }).selectOption('edge');
   await click(page, page.getByRole('button', { name: 'Graph', exact: true }));
   await page.getByRole('button', { name: 'Inspect notes-web', exact: true }).waitFor();
+  const explorerAt = (Date.now() - recordingStarted) / 1000;
+  await page.screenshot({ path: join(output, 'explorer.png') });
   await hold(3500);
   await click(page, page.getByRole('button', { name: 'Inspect notes-web', exact: true }));
   await page.getByRole('region', { name: 'Resource inspection', exact: true }).scrollIntoViewIfNeeded();
@@ -173,6 +176,8 @@ try {
   const result = page.getByRole('region', { name: 'Matching observed resources', exact: true });
   const asset = result.getByRole('button', { name: 'notes-web', exact: true });
   await asset.waitFor();
+  const searchAt = (Date.now() - recordingStarted) / 1000;
+  await page.screenshot({ path: join(output, 'search.png') });
   await hold(2900);
   await click(page, asset);
   const report = page.getByRole('region', { name: 'Asset report', exact: true });
@@ -198,6 +203,8 @@ try {
   );
   await click(page, report.getByRole('button', { name: 'Save notes', exact: true }));
   assert.equal((await savedNotes).status(), 200);
+  const reportAt = (Date.now() - recordingStarted) / 1000;
+  await report.screenshot({ path: join(output, 'report.png') });
   await hold(1600);
   await click(page, report.getByText('Note history', { exact: true }));
   await click(page, report.getByRole('button', { name: 'Compare revision 1', exact: true }));
@@ -218,6 +225,8 @@ try {
   }
   await page.getByRole('link', { name: 'Automation', exact: true }).waitFor();
   await page.getByRole('link', { name: 'Backups', exact: true }).waitFor();
+  const toolsAt = (Date.now() - recordingStarted) / 1000;
+  await page.screenshot({ path: join(output, 'tools.png') });
   await hold(2000);
 
   await click(page, page.getByRole('link', { name: 'Automation', exact: true }));
@@ -273,6 +282,8 @@ try {
       .getByRole('button', { name: 'Save backup policy', exact: true }),
   );
   assert.equal((await savedPolicy).status(), 201);
+  const backupAt = (Date.now() - recordingStarted) / 1000;
+  await page.screenshot({ path: join(output, 'backups.png') });
   await workspace.getByRole('heading', { name: 'Nexus recovery', exact: true }).waitFor();
   const policies = await (await context.request.get(url + '/api/backups/nexus/policies')).json();
   assert.equal(policies.length, 1);
@@ -307,6 +318,35 @@ try {
     '-final_delay',
     '75',
     join(output, 'navigation.gif'),
+  ]);
+  const samples = [
+    [trimStart, 4],
+    [explorerAt, 4],
+    [searchAt, 4],
+    [reportAt, 4],
+    [toolsAt, 4],
+    [backupAt, 4],
+  ];
+  const clips = samples
+    .map(([start, duration], i) => `[0:v]trim=start=${start}:duration=${duration},setpts=PTS-STARTPTS[s${i}]`)
+    .join(';');
+  execFileSync('ffmpeg', [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    clip,
+    '-filter_complex_threads',
+    '1',
+    '-filter_complex',
+    clips +
+      ';' +
+      samples.map((_, i) => `[s${i}]`).join('') +
+      `concat=n=${samples.length}:v=1:a=0,fps=3,scale=960:-2:flags=lanczos,split[v][c];[c]palettegen=max_colors=112[p];[v][p]paletteuse=dither=bayer:bayer_scale=3`,
+    '-loop',
+    '0',
+    join(output, 'quick-tour.gif'),
   ]);
   console.log('Demo capture passed: supplied Nexus logo, three online hosts and complete workflow tour.');
 } catch (error) {

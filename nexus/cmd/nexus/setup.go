@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 
+	"github.com/xmahdi1/nexus/internal/identity"
+
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -18,11 +20,26 @@ func runInitialSetup(args []string, readPassword func(string) ([]byte, error), o
 	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
 	flags.SetOutput(out)
 	path := flags.String("env-file", "", "write credentials to a new private file instead of printing them")
+	owner := flags.String("owner", "", "create and activate this named administrator on a fresh installation")
+	database := flags.String("db", "", "new database file, required with --owner")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("usage: nexus setup [--env-file NEW-FILE]")
+		return errors.New("usage: nexus setup [--env-file NEW-FILE] [--owner USERNAME --db NEW-DATABASE]")
+	}
+	if *owner != "" {
+		if *path == "" || *database == "" {
+			return errors.New("named-owner setup requires --env-file and --db, both new files")
+		}
+		if _, err := identity.NormalizeUsername(*owner); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(*database); !os.IsNotExist(err) {
+			return errors.New("named-owner setup requires a new database; use migration for existing installations")
+		}
+	} else if *database != "" {
+		return errors.New("--db requires --owner")
 	}
 	if *path != "" {
 		if _, err := os.Lstat(*path); !os.IsNotExist(err) {
@@ -56,6 +73,13 @@ func runInitialSetup(args []string, readPassword func(string) ([]byte, error), o
 	}
 	data := []byte(fmt.Sprintf("NEXUS_PASSWORD_HASH='%s'\nNEXUS_ENCRYPTION_KEY=%s\n", hash, base64.StdEncoding.EncodeToString(key)))
 	defer clear(data)
+	if *owner != "" {
+		if err := initializeOwner(*path, *database, data, string(hash), key, *owner); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "Administrator %s is ready. Start Nexus and sign in with this username. Keep the configuration and matching database private and backed up.\n", *owner)
+		return err
+	}
 	if *path == "" {
 		_, err = out.Write(data)
 		return err

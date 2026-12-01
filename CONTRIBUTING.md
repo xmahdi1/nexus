@@ -14,6 +14,9 @@ npm, Python 3, and Docker with Compose v2 for packaging tests.
 make install
 make check
 make build
+cd nexus
+./nexus setup --env-file .env --owner owner --db nexus.db
+NEXUS_BIND_ADDRESS=127.0.0.1 ./nexus
 ```
 
 The Go service is in `nexus/`. The Vue app is in `nexus-vue/`. Integration
@@ -42,9 +45,14 @@ Then run:
 
 ```sh
 make scripts-check
+source_dir="$(mktemp -d)/source"
+python3 scripts/ci/export_source.py "$source_dir" --ref HEAD
+docker build -t nexus:local "$source_dir"
 docs/validation/ci-tools/bin/python scripts/demo_capture.py nexus:local /tmp/nexus-demo-media
 ```
 
 The script creates a disposable demo container and serves browser traffic through
 a loopback fixture. It generates a new account and deletes the container and its
 data after capture.
+
+The media fixture uses fictional infrastructure, isolated SSH targets and a restricted loopback proxy. It captures real dashboard, Explorer, search, reports, tool settings and backup preparation screens. Its full tour and shorter highlight GIF are recordings of the application. It does not expose a public terminal or connect to personal infrastructure.

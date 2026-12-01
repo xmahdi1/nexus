@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-supervision-lab-") as directory:
             "--pids-limit",
             "128",
             "--memory",
-            "768m",
+            "1536m",
             "-p",
             "127.0.0.1::2222",
             image,
@@ -121,5 +121,20 @@ with tempfile.TemporaryDirectory(prefix="nexus-supervision-lab-") as directory:
                     check=True,
                     timeout=timeout,
                 )
+    except BaseException:
+        # Only the owned synthetic guest is inspected; no controller environment
+        # or SSH private key is included in failure diagnostics.
+        subprocess.run(
+            docker
+            + [
+                "inspect",
+                "--format",
+                "Guest container status={{.State.Status}} OOM={{.State.OOMKilled}} exit={{.State.ExitCode}}",
+                container,
+            ],
+            check=False,
+        )
+        subprocess.run(docker + ["logs", "--tail", "140", container], check=False)
+        raise
     finally:
         subprocess.run(docker + ["rm", "-f", container], check=False, stdout=subprocess.DEVNULL)

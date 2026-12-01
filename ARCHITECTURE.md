@@ -13,8 +13,9 @@ flowchart LR
 
 The Go controller serves the Vue application and the HTTP and WebSocket APIs.
 It stores local state in SQLite. Authenticated routes enforce action and
-resource permissions. Named accounts join by invitation after an administrator
-explicitly activates the first owner. Sessions can be revoked. Role grants can
+resource permissions. Fresh development builds initialize a named owner through trusted local setup
+before starting a listener. Existing installations retain the explicit local
+owner cutover. Further accounts join by invitation. Sessions can be revoked. Role grants can
 be scoped to servers or groups. Background services have distinct authorities.
 
 Nexus uses the configured data key to protect stored SSH credentials and

@@ -346,6 +346,11 @@ onUnmounted(() => observer?.disconnect());
 
 <template>
   <AppLayout>
+    <div class="max-w-4xl mx-auto mb-4">
+      <RouterLink to="/welcome" class="text-sm text-primary underline underline-offset-4"
+        >Getting started</RouterLink
+      >
+    </div>
     <div class="max-w-5xl mx-auto">
       <div class="mb-6">
         <h1 class="text-xl sm:text-2xl font-semibold tracking-tight">{{ t('settings.title') }}</h1>

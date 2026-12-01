@@ -57,6 +57,23 @@ try {
     return result.recoveryCodes;
   }
   await login(ownerPage, 'owner');
+  await ownerPage.goto(url + '/welcome');
+  await ownerPage.getByRole('heading', { name: 'Welcome to Nexus', exact: true }).waitFor();
+  await ownerPage.getByRole('heading', { name: 'Your administrator account', exact: true }).waitFor();
+  await ownerPage.getByRole('button', { name: 'Continue', exact: true }).click();
+  await ownerPage.getByRole('heading', { name: 'Protect your access', exact: true }).waitFor();
+  await ownerPage.getByRole('button', { name: 'Continue', exact: true }).click();
+  await ownerPage.getByRole('region', { name: 'Tool availability', exact: true }).waitFor();
+  await ownerPage.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await ownerPage.getByRole('button', { name: 'Continue', exact: true }).click();
+  await ownerPage.getByRole('link', { name: 'Open Servers', exact: true }).waitFor();
+  await ownerPage.getByRole('button', { name: 'Back', exact: true }).click();
+  await ownerPage.getByRole('heading', { name: 'Choose what you need', exact: true }).waitFor();
+  await ownerPage.setViewportSize({ width: 1280, height: 900 });
+  await ownerPage.getByRole('link', { name: 'Go to dashboard', exact: true }).click();
+  await ownerPage.waitForURL('**/dashboard');
+
   await ownerPage.route('**/api/features', (route) =>
     route.fulfill({
       status: 200,
