@@ -2,21 +2,25 @@
 
 ## Choose an installation method
 
-The published image is **0.1.0-rc.1**, a prerelease with native Linux AMD64 and ARM64 builds. Newer features on `main`, including named-owner setup and the browser getting-started guide, require a future release or an explicit source build. Do not substitute an unpublished stable version in commands.
+The latest release is **0.1.0-rc.1** for Linux AMD64 and ARM64. Some features in source builds await the next release.
 
-- **Guided installer:** use the versioned release asset with `--release 0.1.0-rc.1`.
-- **Manual Docker Compose:** verify the same image, create credentials with its embedded binary, and manage your configuration yourself.
-- **Source:** use `scripts/deploy.py --build` or the native developer workflow.
+- [Guided installer](#guided-install-and-migration): download a signed image and prepare the installation.
+- [Docker Compose](#manual-docker-compose): manage the same image and configuration yourself.
+- [Source build](CONTRIBUTING.md): compile unreleased changes with `scripts/deploy.py --build`.
 
-Neither container method requires Go or Node.js on the installation host.
+The first two don't need Go or Node.js.
 
 ## Requirements
 
-Use a Linux host with a local Docker Engine, Compose v2, Python 3 and persistent storage. The signed-release installer also needs Cosign. Use an ordinary local account with Docker access; Docker access itself is administrative authority over that host. The installer uses local bind mounts and refuses remote Docker endpoints.
+Use a Linux host with local Docker Engine, Compose v2, Python 3 and persistent storage. Image verification needs [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
 
-Keep capacity for the image, database and recovery copies. A small installation can start with a 1 GiB controller budget, but this is planning guidance, not a tested performance minimum; allow more for builds, backup work and a growing fleet. Monitor actual usage. Runtime images are non-root and need no Docker socket, privileged mode or host filesystem mount.
+Run setup as a regular user with Docker access. That access gives control over the host, so use a trusted account. Remote Docker endpoints are not supported.
 
-Managed hosts must be reachable over SSH from the controller. SFTP is required for file editing. Host tools such as Docker, nginx, Caddy, Ansible and UFW require their own supported software and OS permissions. Grant only the permissions needed by the tools you use.
+Budget around 1 GiB of RAM to start, then monitor usage. This is planning guidance, not a measured minimum. Leave disk space for the image, database and recovery copies. Builds and backup work may need more.
+
+Your servers need SSH access from Nexus; file editing also needs SFTP. Install tools such as Docker or Ansible on the relevant server and give its SSH account the required permissions.
+
+The Nexus container runs without root, privileged mode or the host Docker socket. Mount only its required data and configuration.
 
 ## Guided install and migration
 
@@ -26,19 +30,25 @@ Download `deploy.py` and `SHA256SUMS` from the exact [release](https://github.co
 python3 deploy.py --release 0.1.0-rc.1 --directory "$HOME/nexus"
 ```
 
-Choose **new**, an empty installation directory and a loopback port. The installer verifies the release workflow's Cosign identity, resolves the immutable digest, prepares private credentials/storage and checks readiness. It does not configure DNS, firewall rules or a TLS proxy.
+Choose **new**, an empty folder and a local port. Setup verifies the signed image, creates private credentials and storage, then starts Nexus. Configure DNS, firewall rules and HTTPS separately.
 
-The current development installer defaults to the published prerelease. Use `--build` explicitly for a source build. `--image` is for an already trusted local test image and does not verify a registry signature. Do not use it to bypass release verification for normal installs.
+The development installer also defaults to the published image. Use `--build` for source builds. Its `--image` option accepts an already trusted local test image and skips registry signature verification.
 
-For **migrate**, prepare the existing matching `.env`, database location and old container name or native executable. For containers, provide the database path inside the old container. For native installations, stop the process and provide its database and executable. Choose a new directory and an available port.
+To move an installation, choose **migrate** and provide:
 
-The installer copies a consistent database, preserves the key, migrates the copy and retains rollback material under `recovery/`. Existing saved tool choices are preserved. Keep the old controller stopped throughout cutover; never let both copies operate on the same infrastructure.
+1. The existing `.env` with its original encryption key.
+2. The old container name and database path inside it; or the stopped native executable and database.
+3. A new empty folder and an available port.
+
+Migration upgrades a database copy and keeps rollback files in `recovery/`. It preserves your key and saved tool choices. Keep the old controller stopped; never run both copies against the same hosts.
 
 ## Manual Docker Compose
 
-These commands install the existing rc.1 image. Run them as a non-root Linux user in a new directory. The UID/GID is recorded for later Compose invocations so private files remain readable by the container without making them world-readable.
+Install **0.1.0-rc.1** without building from source. Check the [requirements](#requirements), then use a regular Linux account.
 
-First verify the published immutable image with Cosign, then pull it:
+### 1. Verify and download the image
+
+Cosign checks that the image was signed by the Nexus release workflow:
 
 ```sh
 image=ghcr.io/xmahdi1/nexus@sha256:0b2d32117c6f317f29b41341834614eef9bd5525fa2df2bfca2b545219157806
@@ -52,7 +62,9 @@ cd nexus
 mkdir -m 0700 data
 ```
 
-Generate credentials using the verified container. The password prompt is private; the key and hash go directly into a new mode-0600 file:
+### 2. Create your configuration
+
+Enter a password when prompted. Setup saves the password hash and encryption key in a private `.env` file. Your user and group IDs let the container read its files without making them public:
 
 ```sh
 docker run --rm -it --network none --user "$(id -u):$(id -g)" \
@@ -61,7 +73,9 @@ docker run --rm -it --network none --user "$(id -u):$(id -g)" \
 printf '\nNEXUS_UID=%s\nNEXUS_GID=%s\nNEXUS_TRUST_PROXY=true\n' "$(id -u)" "$(id -g)" >> .env
 ```
 
-Create `compose.yaml` with the exact verified image digest:
+### 3. Create `compose.yaml`
+
+Use the same verified image digest:
 
 ```yaml
 services:
@@ -80,7 +94,9 @@ services:
       - ./.env:/app/.env
 ```
 
-Activate your named owner locally **before** starting the existing rc.1 service:
+### 4. Create your administrator and start Nexus
+
+Run these commands before the first sign-in:
 
 ```sh
 docker compose config --quiet
@@ -91,15 +107,20 @@ docker compose ps
 docker compose logs --tail 100 nexus
 ```
 
-The image handles migrations during these offline commands. No listener or background workers start. Use the named username `owner` and your chosen password at sign-in. Keep the existing legacy cutover procedure below for installations already in use.
+Sign in as `owner` with your chosen password after [setting up HTTPS](#secure-access). The owner commands prepare the database without opening a listener.
 
-Release candidates built after this milestone also attach `compose.yaml`, `env.example` and `installation.json` with checksums. Those assets are not present in rc.1. Their templates live in [deploy/compose.yaml](deploy/compose.yaml) and [.env.example](.env.example). Do not start the source template with its unresolved image placeholder.
+Your database lives in `./data`; its encryption key is in `.env`. Keep them together when backing up.
+
 
 ## Secure access
 
-The service is published on `127.0.0.1:8090`, so only a local proxy should reach it. Configure a trusted HTTPS reverse proxy and keep the backend off public and untrusted networks. With `NEXUS_TRUST_PROXY=true`, that proxy must replace client-supplied forwarded scheme/IP headers and preserve Host and WebSocket upgrades. Do not attach unrelated workloads to a network that can bypass the proxy.
+Put an HTTPS reverse proxy in front of Nexus. The installation listens on `127.0.0.1:8090`; keep that backend private.
 
-For Caddy v2 on the same host, with a domain resolving to that host and the required ACME ports reachable:
+Set `NEXUS_TRUST_PROXY=true` only when the proxy replaces forwarded IP and scheme headers. It must also pass the original Host and WebSocket upgrades. Keep unrelated workloads off the backend network.
+
+### Caddy
+
+Run Caddy v2 on the same host. Point your domain at that host and allow the ports Caddy needs for certificates. Replace `nexus.example.com`:
 
 ```text
 nexus.example.com {
@@ -111,7 +132,9 @@ nexus.example.com {
 
 The explicit `X-Real-IP` replacement prevents a client-supplied value from becoming the address used for rate limiting. Caddy supplies forwarded scheme/IP headers; review the complete trust chain if another proxy sits in front.
 
-For nginx, place a TLS certificate on the host using your existing certificate process. In its `http` context:
+### nginx
+
+Obtain a TLS certificate using your usual certificate process. Add this to nginx's `http` context and replace the domain and certificate paths:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -137,31 +160,48 @@ server {
 }
 ```
 
+### Check before signing in
+
 Validate with `nginx -t` or `caddy validate --config /etc/caddy/Caddyfile` before reloading your own proxy. These examples assume the proxy runs on the host; a separate proxy container needs an explicitly private network and the appropriate service upstream instead of its own loopback.
 
-For private networking, use an already configured VPN/private route to the HTTPS proxy. Caddy `tls internal` is an option for a private hostname when you securely distribute and trust its CA on client devices. Do not disable certificate verification or expose cleartext management endpoints to work around access errors. Nexus does not yet provision an overlay VPN for its own dashboard.
+### Private access
+
+An existing VPN can provide a private route to the HTTPS proxy. Caddy `tls internal` is an option for a private hostname when you securely distribute and trust its CA on client devices. Do not disable certificate verification or expose cleartext management endpoints to work around access errors. Nexus does not yet provision an overlay VPN for its own dashboard.
 
 A direct browser visit to the Docker loopback-published cleartext port can return `https_required`: the bridge peer inside the container is not loopback. `/health/ready` is a local readiness endpoint, not evidence that login through HTTPS works.
 
+
+For certificate provisioning, use your existing DNS/certificate administration process. See [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https) and [nginx WebSocket proxying](https://nginx.org/en/docs/http/websocket.html).
+
 ## First sign-in
 
-For the manual rc.1 procedure above, sign in as `owner`. The rc.1 guided installer creates a legacy configured administrator: leave Username empty at first sign-in, then use the owner activation procedure below before inviting users.
+Open your Nexus HTTPS address:
 
-Fresh builds with `setupOwner: true` in `nexus version` support a single local initialization:
+| Installation | Sign in with |
+| --- | --- |
+| Manual Compose above | Username `owner` and your chosen password |
+| rc.1 guided installer | Leave Username empty and use your setup password. Activate a named owner below before inviting anyone. |
+| Newer source build | The username and password chosen during setup |
+
+Enable MFA in **Settings → Security** and save the recovery codes privately.
+
+Newer builds open a short guide for your account, security settings, tools and first server. Reopen it from **Settings → Getting started**.
+
+To connect a host, open **Servers → Add Server**. Use a dedicated SSH account, install its public key and verify the host key through a trusted channel. Save and test the connection. Inside the Nexus container, `localhost` refers to Nexus itself.
+
+### Fresh source builds
+
+Builds showing `setupOwner: true` in `nexus version` support:
 
 ```sh
 nexus setup --env-file .env --owner owner --db nexus.db
 ```
 
-Both files must be new. It creates the account and explicit administrator grants using existing identity services, before startup. It starts no listener and cannot overwrite an existing installation. There is no public administrator registration endpoint or temporary token in a URL.
-
-After signing in to a new empty installation, the browser guide walks through the account, MFA/recovery, Settings tool choices and connecting your first server. Reopen it from Settings → Getting started. Enable MFA and store recovery codes separately from the data key.
-
-To connect a host, open Servers → Add Server. Use a dedicated SSH account/key, check the host key through a trusted channel and test the connection. The controller's `localhost` means its container, not your managed host. Tools need both server permissions and their own prerequisites.
+Both files must be new. This creates the administrator before the service starts. Never run fresh setup on an existing database or replace its encryption key to fix a login problem.
 
 ## First owner and additional accounts
 
-For an existing legacy installation, take a rollback copy, stop the service and use its current image, environment and data:
+For an older installation, take a [recovery copy](#recover-or-roll-back), then run these commands from its installation folder:
 
 ```sh
 docker compose stop nexus
@@ -170,19 +210,42 @@ docker compose run --rm --no-deps nexus owner-activate owner
 docker compose up -d
 ```
 
-Activation carries over current configured credentials, MFA and explicit compatibility grants and revokes legacy sessions. Bootstrap alone does not enable named login. Additional users join by invitation. Never use fresh `setup` on an existing database or generate a replacement data key to solve a sign-in problem.
+Sign in as `owner` with your existing password and MFA. Activation keeps existing access rules and signs out the old administrator sessions. Bootstrap alone does not enable named login. Invite other users through account settings.
 
 ## Configuration
 
-[.env.example](.env.example) lists application settings. The encryption key and legacy hash are required. The container defaults to `/data/nexus.db` and port 8080; the native defaults are `nexus.db` and port 8080. `NEXUS_BIND_ADDRESS` accepts an IP for a native listener; leave it unset inside the container. `NEXUS_STATIC_DIR` overrides embedded UI assets for development.
+Setup writes these values to `.env`. Environment values take precedence. Restart Nexus after changing startup settings; tool switches in **Settings → Tools** apply immediately.
 
-`NEXUS_SESSION_IDLE_TTL` defaults to `12h`, absolute TTL to `168h`; each accepts `1m`–`720h`, with idle no greater than absolute. `NEXUS_TRUST_PROXY` defaults false. `NEXUS_ACME_DIRECTORY_URL` selects an HTTPS Certbot CA; `NEXUS_ACME_CA_FILE` is a managed-host CA path and requires an explicit directory. `NEXUS_BACKUP_WORK_ROOT` is a private local backup work directory, default beside the database. Legacy TOTP variables are for existing configured administrators; named-account MFA is managed in Settings.
+| Variable | Default | Meaning and example |
+| --- | --- | --- |
+| `NEXUS_PASSWORD_HASH` | Required | Bcrypt hash generated by `nexus setup`. Keep it single-quoted in `.env` so Compose does not interpret `$`. Never insert a plaintext password. |
+| `NEXUS_ENCRYPTION_KEY` | Required | Base64-encoded 32-byte data key generated by setup. Preserve it with its matching database; a replacement cannot decrypt existing credentials. |
+| `NEXUS_PORT` | `8080` | Internal listener port. Manual Compose keeps this at 8080 and publishes only `127.0.0.1:8090`. |
+| `NEXUS_BIND_ADDRESS` | Unset | Optional native listener IP, for example `127.0.0.1`. Leave unset inside the container so the published port can reach it. |
+| `NEXUS_DB_PATH` | Native `nexus.db`; image `/data/nexus.db` | Database path. A relative native path uses the current working directory. Changing it can accidentally start an empty installation. |
+| `NEXUS_STATIC_DIR` | Unset | External frontend assets for development. Production builds embed the UI; normally leave unset. |
+| `NEXUS_TRUST_PROXY` | `false` | Use `true` only behind a trusted proxy that replaces forwarded scheme/IP headers. Keep direct backend access private. |
+| `NEXUS_SESSION_IDLE_TTL` | `12h` | Idle session expiry; example `4h`. |
+| `NEXUS_SESSION_ABSOLUTE_TTL` | `168h` | Maximum session lifetime; example `72h`. Both TTLs must be `1m`–`720h`, and idle must not exceed absolute. |
+| `NEXUS_BACKUP_WORK_ROOT` | `backup-work` beside the DB | Absolute private local work/cache/restore directory when configured, for example `/data/backup-work`. Keep separate from repository storage. Remote backup work uses `/var/lib/nexus-backups`. |
+| `NEXUS_ACME_DIRECTORY_URL` | Let's Encrypt production | Optional HTTPS Certbot directory. For tests use `https://acme-staging-v02.api.letsencrypt.org/directory`. Caddy has its own independent CA policy. |
+| `NEXUS_ACME_CA_FILE` | Unset | Private CA bundle path on each managed host, for example `/etc/nexus/acme-ca.pem`. Requires an explicit ACME directory; this is not a controller-host path. |
+| `NEXUS_TOTP_ENABLED` | `false` | Legacy configured-administrator MFA state. Named users enroll MFA in Settings instead. |
+| `NEXUS_TOTP_SECRET` | Unset | Existing legacy TOTP secret, paired with its enabled state. Do not publish, replace or copy it into examples. |
 
-The manual Compose example uses `NEXUS_UID`/`NEXUS_GID` only for container ownership. They are Compose substitutions, not feature flags. Optional tools are controlled only in Settings → Tools. Availability, personal visibility, roles and host tool prerequisites are separate concerns.
+Named-user passwords and MFA are stored in the database. Keep the original configured password hash for compatible maintenance and recovery.
+
+The Compose example's `NEXUS_UID` and `NEXUS_GID` set file ownership. They are not application settings. Don't use `chmod 777` to fix an ownership mismatch.
+
+Optional tools are enabled in **Settings → Tools**. Personal checkboxes only hide navigation; users still need roles and the relevant host software.
 
 ## Recover or roll back
 
-Before upgrading, keep a consistent stopped database snapshot, matching configuration/key, Compose file and exact old image or native executable. For the bind-mounted manual installation above:
+### 1. Save a recovery copy
+
+Stop Nexus before copying its database. Keep the database, matching key/configuration, Compose file and exact old image together.
+
+For the [manual Compose installation](#manual-docker-compose):
 
 ```sh
 docker compose stop nexus
@@ -193,16 +256,40 @@ docker image inspect --format '{{.Id}}' "$(docker compose images -q nexus)"
 docker compose up -d
 ```
 
-Check that every copy succeeded. Record the exact image and keep it available; a Compose file does not retain image bytes. For named-volume installations, back up the stopped volume rather than assuming a host `data/` directory exists. Do not copy a live SQLite main file without its WAL. The `db-backup` CLI creates consistent snapshots.
+Check that each copy succeeded and record the image ID. Keep the image itself available too.
 
-To upgrade, verify the selected new image and use guided migration into a new directory. For an in-place Compose upgrade, first rehearse the copied recovery set, update the pinned digest, pull and start only the intended service. Startup checks the data key and applies checked migrations with pre-migration snapshots. It does not make database downgrades compatible.
+For named volumes, back up the stopped volume instead of a host `data/` folder. Use `db-backup` for a consistent SQLite snapshot; copying only a live database file can miss writes in its WAL file.
 
-If an upgrade fails, stop the new service and restore the old database/configuration with its matching image. Never remove migration ledger entries or point an old binary at a newer schema. Recovered copies can contain old authority: review sessions, invitations, schedules, webhook intake and waiting jobs before reconnecting managed hosts. Never run both copies against the same hosts.
+### 2. Install the update
 
-Back up remote application files, volumes and Vault data separately. Test `/health/ready`, named login, server list/grants and expected schedules after recovery. Keep recovery materials out of support tickets and Git.
+Verify the new image, then use [guided migration](#guided-install-and-migration) to move into a new folder. It keeps the old installation for rollback.
+
+For an in-place Compose update, test your recovery copy first. Change the pinned image digest, pull it and start the Nexus service. Startup checks the key and applies database migrations.
+
+### 3. Check it works
+
+Check `/health/ready`, sign in, open the server list and review permissions and schedules. Back up remote application files, volumes and Vault data separately.
+
+### If you need to roll back
+
+1. Stop the new service.
+2. Restore the old database and matching configuration.
+3. Start them with the exact old image or executable.
+
+Never point an old binary at the upgraded database or delete migration records. Never run both controllers against the same hosts.
+
+A restored database can bring back old sessions, invitations and waiting jobs. Review them before reconnecting hosts. Keep recovery files out of Git and support tickets.
 
 ## Uninstall
 
-Stop and remove only this controller's Compose services with `docker compose down`. This retains bind-mounted `data/`, `.env` and recovery copies; it does not delete remote apps, stop registered hosts or remove their SSH accounts/keys.
+From the installation folder, stop and remove its containers:
 
-Take and verify an offline recovery set before deliberately deleting local installation data. For named volumes, `docker compose down --volumes` deletes the controller volume: use it only when you intend permanent data loss. Revoke Nexus's remote SSH keys and integration credentials separately if retiring it. Remove proxy/DNS configuration only after confirming it is no longer needed.
+```sh
+docker compose down
+```
+
+Your database, `.env` and recovery copies remain. Remote applications and servers keep running.
+
+Before deleting any saved data, [make and test a recovery copy](#recover-or-roll-back). For named volumes, `docker compose down --volumes` permanently deletes the controller volume.
+
+If retiring Nexus entirely, revoke its SSH keys and integration credentials. Remove its proxy and DNS entries when no longer needed.
