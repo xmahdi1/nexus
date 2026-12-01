@@ -23,6 +23,8 @@ allows, assess impact, and coordinate a fix and disclosure with the reporter.
 Run the dashboard on a trusted management network behind HTTPS. Use verified SSH
 host keys and dedicated OS accounts. Give users and background services the
 smallest scope they need. Keep the database, data key, and recovery copies private.
+In trusted-proxy mode, replace client-supplied `X-Real-IP`, forwarded IP and scheme headers at the proxy and keep the direct backend private. Use the tested [HTTPS examples](DEPLOYMENT.md#secure-access); enabling proxy trust alone is insufficient.
+
 Controller administrators and SSH accounts with root access have substantial
 power over managed infrastructure.
 
