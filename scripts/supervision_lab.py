@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-supervision-lab-") as directory:
             "--pids-limit",
             "128",
             "--memory",
-            "768m",
+            "1536m",
             "-p",
             "127.0.0.1::2222",
             image,
