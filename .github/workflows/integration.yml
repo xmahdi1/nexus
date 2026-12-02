@@ -7,6 +7,7 @@ on:
       - 'nexus-vue/**'
       - 'scripts/**'
       - 'Dockerfile'
+      - 'Dockerfile.tools'
       - 'docker-compose.yml'
       - '.github/workflows/integration.yml'
   workflow_dispatch:
@@ -72,6 +73,10 @@ jobs:
           python scripts/ci/schema8_fixture.py
           legacy_id=$(docker image inspect nexus:ci-schema8 --format '{{.Id}}')
           python scripts/secrets_image_lab.py --old-image "$legacy_id" --new-image nexus:ci-current
+      - name: Managed execution environment image
+        run: |
+          docker build -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools "$RUNNER_TEMP/nexus-source"
+          python scripts/tools_image_lab.py --image nexus:ci-tools
   ssh:
     name: Disposable SSH and proxy engines
     if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' && inputs.suite != 'package' }}

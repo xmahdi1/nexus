@@ -10,9 +10,17 @@ concurrency:
   cancel-in-progress: true
 jobs:
   image:
-    name: Container vulnerabilities and SBOM
+    name: Container vulnerabilities and SBOM (${{ matrix.image }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: application
+            dockerfile: Dockerfile
+          - image: tools
+            dockerfile: Dockerfile.tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,7 +28,7 @@ jobs:
       - name: Build tracked source without deployment files
         run: |
           python3 scripts/ci/export_source.py "$RUNNER_TEMP/nexus-source"
-          docker build -t nexus:security "$RUNNER_TEMP/nexus-source"
+          docker build -f "$RUNNER_TEMP/nexus-source/${{ matrix.dockerfile }}" -t nexus:security "$RUNNER_TEMP/nexus-source"
       - name: Record all container vulnerability severities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -57,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && hashFiles('image-vulnerabilities.json') != '' }}
         with:
-          name: container-security-reports
+          name: container-security-reports-${{ matrix.image }}
           path: |
             image-sbom.spdx.json
             image-vulnerabilities.json
