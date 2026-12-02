@@ -1,0 +1,134 @@
+package toolruntime
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+type Backend interface {
+	// Reconcile must persist operation identity before admitting any mutation.
+	// A lost response never grants permission to repeat an operation.
+	Reconcile(context.Context, Request) (Status, error)
+}
+
+type Server struct {
+	APIUID  uint32
+	Backend Backend
+}
+
+// Serve accepts only kernel-authenticated Unix peers with the configured API
+// UID. It has no TCP listener and never trusts a claimed UID in HTTP headers.
+// The installer owns the nonwritable socket directory and socket permissions.
+func (s *Server) Serve(ctx context.Context, listener *net.UnixListener) error {
+	if s.APIUID == 0 || s.Backend == nil {
+		return ErrInput
+	}
+	peers := &peerListener{UnixListener: listener, uid: s.APIUID, slots: make(chan struct{}, 8)}
+	server := &http.Server{
+		Handler:           http.HandlerFunc(s.handle),
+		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second,
+		WriteTimeout: 10 * time.Second, IdleTimeout: 5 * time.Second,
+		MaxHeaderBytes: 4096,
+	}
+	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
+	defer stop()
+	err := server.Serve(peers)
+	if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	fail := func(code int, reason string) {
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(`{"protocol":1,"operationId":"","error":"` + reason + `"}`))
+	}
+	if r.URL.Path != "/v1/component" || r.URL.RawQuery != "" {
+		fail(404, "not_found")
+		return
+	}
+	if r.Method != http.MethodPost {
+		fail(405, "method_not_allowed")
+		return
+	}
+	if r.Header.Get("Content-Type") != "application/json" {
+		fail(415, "content_type")
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
+	var request Request
+	if err != nil || decode(data, &request) != nil || !request.valid() {
+		fail(400, "invalid_request")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	status, err := s.Backend.Reconcile(ctx, request)
+	if err != nil || !status.valid() {
+		fail(503, "runtime_unavailable")
+		return
+	}
+	writeResponse(w, response{Protocol: Protocol, OperationID: request.OperationID, Status: &status})
+}
+
+type peerListener struct {
+	*net.UnixListener
+	uid   uint32
+	slots chan struct{}
+}
+
+func (l *peerListener) Accept() (net.Conn, error) {
+	for {
+		connection, err := l.AcceptUnix()
+		if err != nil {
+			return nil, err
+		}
+		if !peerUID(connection, l.uid) {
+			_ = connection.Close()
+			continue
+		}
+		select {
+		case l.slots <- struct{}{}:
+			return &peerConnection{Conn: connection, release: func() { <-l.slots }}, nil
+		default:
+			_ = connection.Close()
+		}
+	}
+}
+
+func peerUID(connection *net.UnixConn, wanted uint32) bool {
+	raw, err := connection.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var credentials *unix.Ucred
+	var credentialError error
+	if raw.Control(func(fd uintptr) {
+		credentials, credentialError = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}) != nil {
+		return false
+	}
+	return credentialError == nil && credentials != nil && credentials.Uid == wanted
+}
+
+type peerConnection struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *peerConnection) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
+}
