@@ -26,6 +26,26 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 
 
+class FixtureTLSProxy(ThreadingHTTPServer):
+    # Idle browser preconnects must not block acceptance of other TLS clients.
+    def process_request_thread(self, request, address):
+        try:
+            request.settimeout(10)
+            request.do_handshake()
+        except (OSError, ssl.SSLError):
+            self.shutdown_request(request)
+            return
+        super().process_request_thread(request, address)
+
+
+def tls_proxy_server(context, handler):
+    server = FixtureTLSProxy(("127.0.0.1", 0), handler)
+    server.socket = context.wrap_socket(
+        server.socket, server_side=True, do_handshake_on_connect=False
+    )
+    return server
+
+
 def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -258,11 +278,10 @@ def first_run(installation, env):
                 def log_message(self, *args):
                     pass
 
-            server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.minimum_version = ssl.TLSVersion.TLSv1_2
             tls.load_cert_chain(cert, key)
-            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            server = tls_proxy_server(tls, Proxy)
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

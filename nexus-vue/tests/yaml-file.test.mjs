@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import * as vue from 'vue';
 import ts from 'typescript';
-test('YAML editor rejects truncated data and prevents stale reveals after read revocation', async () => {
+test('Code Editor preserves file scope, rejects unsafe opens and prevents stale reveals', async () => {
   const grants = vue.ref(
     new Set(['compose.read', 'compose.write', 'files.read', 'files.write', 'secrets.use', 'secrets.reveal']),
   );
@@ -20,11 +20,12 @@ test('YAML editor rejects truncated data and prevents stale reveals after read r
     can: (p) => grants.value.has(p),
     useConfirm: () => ({ confirm: async () => true }),
     assist: {
-      profiles: { yaml: 'YAML', compose: 'Compose' },
-      detectYamlProfile: (path, content = '') =>
+      formats: { yaml: 'YAML', compose: 'Compose' },
+      isYamlFormat: (format) => ['yaml', 'compose'].includes(format),
+      detectCodeFormat: (path, content = '') =>
         path.includes('compose') || content.includes('services:') ? 'compose' : 'yaml',
       isComposeDocument: () => true,
-      yamlIssues: () => [],
+      codeIssues: () => [],
     },
     api: {
       compose: {
@@ -48,14 +49,15 @@ test('YAML editor rejects truncated data and prevents stale reveals after read r
     '@/lib/api': stub('export const api=globalThis.__yamlFile.api'),
     '@/lib/auth': stub('export const can=globalThis.__yamlFile.can'),
     '@/composables/useConfirm': stub('export const useConfirm=globalThis.__yamlFile.useConfirm'),
-    '@/lib/yaml-assist': stub(
-      'export const {profiles,detectYamlProfile,isComposeDocument,yamlIssues}=globalThis.__yamlFile.assist',
+    '@/lib/yaml-assist': stub('export const {isComposeDocument}=globalThis.__yamlFile.assist'),
+    '@/lib/code-assist': stub(
+      'export const {formats,detectCodeFormat,codeIssues,isYamlFormat}=globalThis.__yamlFile.assist',
     ),
   };
-  for (const name of ['ui/Button', 'ui/Input', 'YamlTextEditor'])
+  for (const name of ['ui/Button', 'ui/Input', 'CodeTextEditor'])
     modules[`@/components/${name}.vue`] = stub('export default {}');
   const { descriptor } = parse(
-    readFileSync(new URL('../src/components/YamlFileTab.vue', import.meta.url), 'utf8'),
+    readFileSync(new URL('../src/components/CodeFileTab.vue', import.meta.url), 'utf8'),
   );
   let compiled = ts.transpileModule(compileScript(descriptor, { id: 'yaml-file-fixture' }).content, {
     compilerOptions: {
@@ -131,6 +133,64 @@ test('YAML editor rejects truncated data and prevents stale reveals after read r
     await state.save();
     assert.equal(writes, 1, 'remote change must prevent overwrite');
     assert.match(state.error.value, /remote file changed/);
+
+    for (const unsafe of [
+      '/opt/../etc/config',
+      '/opt/config\u0000.txt',
+      '/opt/file\n.txt',
+      'relative.py',
+      '/opt/',
+    ]) {
+      state.path.value = unsafe;
+      await state.open();
+      assert.match(state.error.value, /absolute file path/);
+    }
+    let source = 'print("hello")\n';
+    globalThis.__yamlFile.api.files.preview = async () => ({
+      content: source,
+      truncated: false,
+      binary: false,
+    });
+    state.path.value = '/opt/app.py';
+    state.format.value = 'compose';
+    await state.open();
+    assert.equal(
+      state.loadedTransport.value,
+      'files',
+      'manual format cannot use Compose permissions for source code',
+    );
+    assert.equal(state.deployable.value, false, 'source files cannot be deployed as Compose');
+    state.content.value += 'print("edited")\n';
+    grants.value.delete('files.write');
+    assert.equal(state.writable.value, false);
+    await state.save();
+    assert.equal(writes, 1, 'write revocation must prevent a save');
+    grants.value.add('files.write');
+    globalThis.__yamlFile.api.files.write = async (_server, _path, content) => {
+      writes++;
+      source = content;
+    };
+    await state.save();
+    assert.equal(writes, 2);
+    assert.equal(source, 'print("hello")\nprint("edited")\n');
+    globalThis.__yamlFile.api.files.preview = async () => ({
+      content: 'x'.repeat(262145),
+      truncated: false,
+      binary: false,
+    });
+    await state.open();
+    assert.match(state.error.value, /256 KiB/);
+    globalThis.__yamlFile.api.files.preview = async () => ({
+      content: 'binary',
+      truncated: false,
+      binary: true,
+    });
+    await state.open();
+    assert.match(state.error.value, /UTF-8 text/);
+    grants.value.delete('files.read');
+    await vue.nextTick();
+    assert.equal(state.content.value, '');
+    assert.equal(state.loadedPath.value, '');
   } finally {
     for (const dispose of cleanup) dispose();
     scope.stop();

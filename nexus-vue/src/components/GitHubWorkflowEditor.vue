@@ -5,7 +5,7 @@ import { can } from '@/lib/auth';
 import { useConfirm } from '@/composables/useConfirm';
 import { yamlIssues } from '@/lib/yaml-assist';
 import { textDiff } from '@/lib/text-diff';
-import YamlTextEditor from '@/components/YamlTextEditor.vue';
+import CodeTextEditor from '@/components/CodeTextEditor.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 const props = defineProps<{
@@ -210,11 +210,11 @@ onMounted(historyOnly);
       Reviewed base {{ snapshot.baseSha }} · file {{ snapshot.blobSha }}
     </p>
     <p v-if="snapshot && !sameBranch" class="text-sm">Open the new branch before editing or publishing.</p>
-    <YamlTextEditor
+    <CodeTextEditor
       v-if="snapshot"
       :key="epoch"
       v-model="content"
-      profile="github"
+      format="github"
       :readonly="busy || !writable || !sameBranch"
       label="Workflow YAML content"
     />

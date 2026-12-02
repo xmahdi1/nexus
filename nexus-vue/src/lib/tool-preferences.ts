@@ -38,8 +38,8 @@ export const toolCatalog = [
   },
   {
     id: 'yaml',
-    label: 'YAML Editor',
-    description: 'Compose, GitHub Actions and Kubernetes YAML',
+    label: 'Code Editor',
+    description: 'Server files, language snippets and Compose deployments',
   },
   { id: 'metrics', label: 'Metrics', description: 'Server monitoring charts' },
   { id: 'files', label: 'Files', description: 'Remote file browser' },

@@ -2,7 +2,7 @@
 import { verifySession, can as socketCan } from '@/lib/auth';
 import { can } from '@/lib/auth';
 import { toolEnabled, type ToolId } from '@/lib/tool-preferences';
-const YamlFileTab = defineAsyncComponent(() => import('@/components/YamlFileTab.vue'));
+const CodeFileTab = defineAsyncComponent(() => import('@/components/CodeFileTab.vue'));
 import VaultTab from '@/components/VaultTab.vue';
 import InventoryTab from '@/components/InventoryTab.vue';
 import { nextTick, onMounted, onUnmounted, ref, watch, computed, defineAsyncComponent } from 'vue';
@@ -88,7 +88,7 @@ const tabs = [
   { key: 'inventory', label: 'Inventory', icon: BarChart3 },
   { key: 'terminal', label: t('server.tabs.terminal'), icon: TerminalIcon },
   { key: 'containers', label: t('server.tabs.containers'), icon: ContainerIcon },
-  { key: 'compose', label: 'YAML Editor', icon: FileCode },
+  { key: 'compose', label: 'Code Editor', icon: FileCode },
   { key: 'metrics', label: t('server.tabs.metrics'), icon: BarChart3 },
   { key: 'files', label: 'Files', icon: FolderOpenIcon },
   { key: 'proxy', label: 'Proxy', icon: Globe },
@@ -1008,7 +1008,7 @@ watch(activeTab, (tab) => {
         </div>
       </div>
 
-      <YamlFileTab
+      <CodeFileTab
         v-if="activeTab === 'compose' && visibleTabs.some((tab) => tab.key === 'compose')"
         :server-id="serverId"
         :supervision="operationsEnabled"

@@ -2,6 +2,11 @@
 """Deployment preparation tests. Docker and service starts are replaced by fixtures."""
 
 import argparse
+import http.client
+from http.server import BaseHTTPRequestHandler
+import socket
+import ssl
+from threading import Thread
 import importlib.util
 import os
 from pathlib import Path
@@ -15,8 +20,78 @@ spec = importlib.util.spec_from_file_location("deploy", Path(__file__).with_name
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
 
+fixture_spec = importlib.util.spec_from_file_location(
+    "deploy_lab", Path(__file__).with_name("deploy_lab.py")
+)
+fixture = importlib.util.module_from_spec(fixture_spec)
+fixture_spec.loader.exec_module(fixture)
+
 
 class DeploymentTests(unittest.TestCase):
+    def test_idle_tcp_preconnect_does_not_block_tls_proxy(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "5")
+                self.end_headers()
+                self.wfile.write(b"ready")
+
+            def log_message(self, *_):
+                pass
+
+        with tempfile.TemporaryDirectory(prefix="nexus-proxy-test-") as directory:
+            cert, key = [Path(directory) / name for name in ("cert.pem", "key.pem")]
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:prime256v1",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=127.0.0.1",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1",
+                    "-keyout",
+                    str(key),
+                    "-out",
+                    str(cert),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(cert, key)
+            server = fixture.tls_proxy_server(context, Handler)
+            # Queue an idle browser preconnect first. It sends no ClientHello.
+            idle = socket.create_connection(server.server_address, timeout=1)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            client = http.client.HTTPSConnection(
+                "127.0.0.1",
+                server.server_port,
+                timeout=1,
+                context=ssl.create_default_context(cafile=str(cert)),
+            )
+            try:
+                client.request("GET", "/fixture")
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), b"ready")
+            finally:
+                client.close()
+                idle.close()
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+                self.assertFalse(thread.is_alive())
+
     def test_default_install_requires_signature_tool_before_any_build(self):
         with (
             patch.object(deploy.sys, "argv", ["deploy.py"]),

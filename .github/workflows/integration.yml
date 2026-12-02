@@ -85,7 +85,16 @@ jobs:
         with:
           go-version: '1.27.4'
           cache-dependency-path: nexus/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.20.0'
+          cache: npm
+          cache-dependency-path: nexus-vue/package-lock.json
       - run: python3 scripts/ssh_lab.py
+      - name: Validate Code Editor proxy snippets
+        run: |
+          npm --prefix nexus-vue ci
+          node scripts/code_editor_lab.mjs
       - name: Validate documented HTTPS proxies
         run: python3 scripts/docs_proxy_lab.py
   supervision:

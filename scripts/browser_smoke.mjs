@@ -1468,29 +1468,29 @@ try {
     await ownerPage.getByRole('button', { name: 'Cancel', exact: true }).click();
   }
   assert.equal(disruptiveMutations, 0);
-  await ownerPage.getByRole('button', { name: 'YAML Editor', exact: true }).click();
+  await ownerPage.getByRole('button', { name: 'Code Editor', exact: true }).click();
   await ownerPage.getByRole('button', { name: 'Open', exact: true }).click();
-  const yamlEditor = ownerPage.getByRole('region', { name: 'YAML file editor', exact: true });
+  const yamlEditor = ownerPage.getByRole('region', { name: 'Code Editor', exact: true });
   await yamlEditor
-    .getByRole('textbox', { name: 'YAML file content', exact: true })
+    .getByRole('textbox', { name: 'File content', exact: true })
     .fill('services:\n  web:\n    image: nginx:stable\n');
   assert.equal(
     await yamlEditor.getByRole('button', { name: 'up -d', exact: true }).isDisabled(),
     true,
     'unsaved edits cannot be deployed',
   );
-  await yamlEditor.getByRole('button', { name: 'Save YAML', exact: true }).click();
+  await yamlEditor.getByRole('button', { name: 'Save file', exact: true }).click();
   await ownerPage
-    .getByRole('alertdialog', { name: 'Replace YAML file?', exact: true })
+    .getByRole('alertdialog', { name: 'Replace file?', exact: true })
     .getByRole('button', { name: 'Cancel', exact: true })
     .click();
   assert.equal(yamlWrites, 0);
-  await yamlEditor.getByRole('button', { name: 'Save YAML', exact: true }).click();
+  await yamlEditor.getByRole('button', { name: 'Save file', exact: true }).click();
   await ownerPage
-    .getByRole('alertdialog', { name: 'Replace YAML file?', exact: true })
-    .getByRole('button', { name: 'Save YAML', exact: true })
+    .getByRole('alertdialog', { name: 'Replace file?', exact: true })
+    .getByRole('button', { name: 'Save file', exact: true })
     .click();
-  await yamlEditor.getByText('YAML file saved.', { exact: true }).waitFor();
+  await yamlEditor.getByText('File saved.', { exact: true }).waitFor();
   assert.equal(yamlWrites, 1);
   assert.equal(disruptiveMutations, 0, 'saving YAML cannot deploy it');
   for (const [button, title] of [
@@ -1523,7 +1523,7 @@ try {
     genericYamlContent = route.request().postDataJSON().content;
     return route.fulfill({ status: 200, json: { ok: true } });
   });
-  await yamlEditor.getByLabel('Server YAML path', { exact: true }).fill('/opt/deployment.yaml');
+  await yamlEditor.getByLabel('Server file path', { exact: true }).fill('/opt/deployment.yaml');
   await yamlEditor.getByRole('button', { name: 'Open', exact: true }).click();
   await yamlEditor.getByText(/Editing \/opt\/deployment.yaml/).waitFor();
   assert.equal(
@@ -1532,30 +1532,30 @@ try {
     'Kubernetes editor must not offer Compose execution',
   );
   await yamlEditor
-    .getByRole('textbox', { name: 'YAML file content', exact: true })
+    .getByRole('textbox', { name: 'File content', exact: true })
     .fill('apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\nspec:\n  ');
-  await yamlEditor.getByRole('button', { name: 'Suggest keys', exact: true }).click();
+  await yamlEditor.getByRole('button', { name: 'Suggestions', exact: true }).click();
   await ownerPage.getByRole('listbox').waitFor();
   await ownerPage.getByRole('option').filter({ hasText: 'replicas' }).first().click();
   await yamlEditor
-    .getByRole('textbox', { name: 'YAML file content', exact: true })
+    .getByRole('textbox', { name: 'File content', exact: true })
     .fill('apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\nspec:\n  replicas: 2\n');
-  await yamlEditor.getByRole('button', { name: 'Save YAML', exact: true }).click();
+  await yamlEditor.getByRole('button', { name: 'Save file', exact: true }).click();
   await ownerPage
-    .getByRole('alertdialog', { name: 'Replace YAML file?', exact: true })
-    .getByRole('button', { name: 'Save YAML', exact: true })
+    .getByRole('alertdialog', { name: 'Replace file?', exact: true })
+    .getByRole('button', { name: 'Save file', exact: true })
     .click();
-  await yamlEditor.getByText('YAML file saved.', { exact: true }).waitFor();
+  await yamlEditor.getByText('File saved.', { exact: true }).waitFor();
   assert.equal(genericYamlWrites, 1);
   await ownerPage.unroute('**/api/servers/dev/files/preview**');
   await ownerPage.unroute('**/api/servers/dev/files');
   await ownerPage.goto(url + '/settings');
-  await ownerPage.getByRole('checkbox', { name: 'Show YAML Editor', exact: true }).uncheck();
+  await ownerPage.getByRole('checkbox', { name: 'Show Code Editor', exact: true }).uncheck();
   await ownerPage.getByRole('checkbox', { name: 'Show Terminal', exact: true }).uncheck();
   await ownerPage.getByRole('checkbox', { name: 'Show GitHub runners', exact: true }).uncheck();
   await ownerPage.reload();
   assert.equal(
-    await ownerPage.getByRole('checkbox', { name: 'Show YAML Editor', exact: true }).isChecked(),
+    await ownerPage.getByRole('checkbox', { name: 'Show Code Editor', exact: true }).isChecked(),
     false,
   );
   let hiddenTerminalSockets = 0;
@@ -1565,7 +1565,7 @@ try {
   ownerPage.on('websocket', trackHiddenSocket);
   await ownerPage.goto(url + '/servers/dev');
   await ownerPage.getByRole('heading', { name: 'Fixture dev', exact: true }).waitFor();
-  assert.equal(await ownerPage.getByRole('button', { name: 'YAML Editor', exact: true }).count(), 0);
+  assert.equal(await ownerPage.getByRole('button', { name: 'Code Editor', exact: true }).count(), 0);
   assert.equal(await ownerPage.getByRole('button', { name: 'Terminal', exact: true }).count(), 0);
   assert.equal(hiddenTerminalSockets, 0);
   ownerPage.off('websocket', trackHiddenSocket);
@@ -1578,10 +1578,10 @@ try {
   );
   await ownerPage.goto(url + '/settings');
   await ownerPage.getByRole('checkbox', { name: 'Show GitHub runners', exact: true }).check();
-  await ownerPage.getByRole('checkbox', { name: 'Show YAML Editor', exact: true }).check();
+  await ownerPage.getByRole('checkbox', { name: 'Show Code Editor', exact: true }).check();
   await ownerPage.getByRole('checkbox', { name: 'Show Terminal', exact: true }).check();
   await ownerPage.goto(url + '/servers/dev');
-  await ownerPage.getByRole('button', { name: 'YAML Editor', exact: true }).waitFor();
+  await ownerPage.getByRole('button', { name: 'Code Editor', exact: true }).waitFor();
   // Renewal stays available after HTTPS is enabled; cancellation sends no request.
   const certificateRule = {
     id: 'fixture-certificate',
@@ -2190,7 +2190,7 @@ try {
   const interactiveFeatures = ownerPage.waitForResponse('**/api/features');
   await ownerPage.goto(url + '/servers/dev');
   await interactiveFeatures;
-  await ownerPage.getByRole('button', { name: 'YAML Editor', exact: true }).click();
+  await ownerPage.getByRole('button', { name: 'Code Editor', exact: true }).click();
   await ownerPage.getByRole('button', { name: 'Open', exact: true }).click();
   await ownerPage.getByRole('button', { name: 'up -d', exact: true }).click();
   await ownerPage.getByText('Apply Compose deployment?', { exact: true }).waitFor();

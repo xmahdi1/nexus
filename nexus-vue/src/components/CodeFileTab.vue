@@ -3,14 +3,9 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { api, type FileEntry } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { useConfirm } from '@/composables/useConfirm';
-import {
-  detectYamlProfile,
-  isComposeDocument,
-  profiles,
-  yamlIssues,
-  type YamlProfile,
-} from '@/lib/yaml-assist';
-import YamlTextEditor from '@/components/YamlTextEditor.vue';
+import { isComposeDocument } from '@/lib/yaml-assist';
+import { detectCodeFormat, formats, codeIssues, isYamlFormat, type CodeFormat } from '@/lib/code-assist';
+import CodeTextEditor from '@/components/CodeTextEditor.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 const props = defineProps<{
@@ -24,14 +19,14 @@ const path = ref('/root/docker-compose.yml'),
   baseline = ref(''),
   loadedPath = ref(''),
   loadedTransport = ref<'compose' | 'files'>('compose'),
-  format = ref<'auto' | YamlProfile>('auto');
+  format = ref<'auto' | CodeFormat>('auto');
 const busy = ref(false),
   error = ref(''),
   status = ref(''),
   output = ref(''),
   editorEpoch = ref(0),
   writeUnconfirmed = ref(false),
-  editor = ref<InstanceType<typeof YamlTextEditor>>();
+  editor = ref<InstanceType<typeof CodeTextEditor>>();
 const browserOpen = ref(false),
   directory = ref('/root'),
   entries = ref<FileEntry[]>([]);
@@ -39,11 +34,13 @@ let generation = 0,
   alive = true;
 const profile = computed(() =>
   format.value === 'auto'
-    ? detectYamlProfile(path.value, loadedPath.value === path.value ? content.value : '')
+    ? detectCodeFormat(path.value, loadedPath.value === path.value ? content.value : '')
     : format.value,
 );
 const transport = computed(() =>
-  'compose' === profile.value && can('compose.read', props.serverId) ? 'compose' : 'files',
+  'compose' === profile.value && /\.ya?ml$/i.test(path.value) && can('compose.read', props.serverId)
+    ? 'compose'
+    : 'files',
 );
 const readable = computed(() =>
   can(transport.value === 'compose' ? 'compose.read' : 'files.read', props.serverId),
@@ -55,7 +52,7 @@ const writable = computed(
     can(loadedTransport.value === 'compose' ? 'compose.read' : 'files.read', props.serverId),
 );
 const dirty = computed(() => !!loadedPath.value && content.value !== baseline.value);
-const issues = computed(() => yamlIssues(content.value)),
+const issues = computed(() => codeIssues(profile.value, content.value, loadedPath.value)),
   syntaxValid = computed(() => !issues.value.some((issue) => issue.severity === 'error'));
 const samePath = computed(() => path.value === loadedPath.value);
 const deployable = computed(
@@ -66,6 +63,7 @@ const deployable = computed(
     syntaxValid.value &&
     isComposeDocument(content.value) &&
     profile.value === 'compose' &&
+    /\.ya?ml$/i.test(loadedPath.value) &&
     can('deployments.execute', props.serverId) &&
     can('compose.write', props.serverId) &&
     can('secrets.use', props.serverId) &&
@@ -115,7 +113,8 @@ function current(version: number) {
 function validPath(value: string) {
   return (
     value.startsWith('/') &&
-    /\.ya?ml$/i.test(value) &&
+    value !== '/' &&
+    !value.endsWith('/') &&
     // eslint-disable-next-line no-control-regex -- Reject control bytes in remote file paths.
     !/[\x00-\x1f\x7f]/.test(value) &&
     !value.split('/').includes('..') &&
@@ -127,14 +126,14 @@ async function read(value: string, kind: 'compose' | 'files') {
   const result = await api.files.preview(props.serverId, value);
   if (result.binary || result.truncated)
     throw new Error(
-      'Open a complete UTF-8 YAML file of at most 256 KiB. Truncated previews cannot be edited.',
+      'Open a complete UTF-8 text file of at most 256 KiB. Truncated previews cannot be edited.',
     );
   return result.content;
 }
 async function open() {
   if (busy.value || !readable.value) return;
   if (!validPath(path.value)) {
-    error.value = 'Use an absolute .yml or .yaml path without traversal.';
+    error.value = 'Use an absolute file path without traversal.';
     return;
   }
   const version = generation,
@@ -143,7 +142,7 @@ async function open() {
   if (
     dirty.value &&
     !(await confirm({
-      title: 'Discard unsaved YAML edits?',
+      title: 'Discard unsaved edits?',
       message:
         'Opening another file replaces this in-memory draft. File contents are not saved in browser storage.',
       confirmText: 'Open file',
@@ -193,9 +192,9 @@ async function save() {
     kind = loadedTransport.value;
   if (
     !(await confirm({
-      title: 'Replace YAML file?',
-      message: `Replace ${value} on this server with the edited YAML? Keep a recovery copy for live configuration. Saving does not run Compose, Kubernetes or GitHub Actions.`,
-      confirmText: 'Save YAML',
+      title: 'Replace file?',
+      message: `Replace ${value} on this server with your edits? Keep a recovery copy for live configuration. Saving only writes the file.`,
+      confirmText: 'Save file',
       destructive: true,
     }))
   )
@@ -217,7 +216,7 @@ async function save() {
     else await api.files.write(props.serverId, value, text);
     if (current(version)) {
       baseline.value = text;
-      status.value = 'YAML file saved.';
+      status.value = 'File saved.';
     }
   } catch (e) {
     if (current(version)) {
@@ -270,7 +269,7 @@ async function browse(value = directory.value) {
     const result = await api.files.list(props.serverId, value);
     if (current(version)) {
       directory.value = result.path;
-      entries.value = result.entries.filter((entry) => entry.isDir || /\.ya?ml$/i.test(entry.name));
+      entries.value = result.entries;
       browserOpen.value = true;
     }
   } catch (e) {
@@ -281,15 +280,14 @@ async function browse(value = directory.value) {
 }
 </script>
 <template>
-  <section aria-label="YAML file editor" class="space-y-4">
+  <section aria-label="Code Editor" class="space-y-4">
     <p class="text-sm text-muted-foreground">
-      Edit server YAML with local syntax highlighting, validation and suggestions. Choose Docker Compose,
-      GitHub Actions, Kubernetes or general YAML. Assist does not certify a provider schema or execute a
-      workflow or cluster command.
+      Edit files on this server. Type <code>!</code> for snippets, or press Ctrl+Space for suggestions. Saving
+      a file does not run code or reload a service.
     </p>
     <div class="flex gap-2 flex-wrap">
       <label class="flex-1 min-w-64 text-sm"
-        >Server YAML path<Input v-model="path" :disabled="busy" @keydown.enter="open" /></label
+        >Server file path<Input v-model="path" :disabled="busy" @keydown.enter="open" /></label
       ><Button variant="outline" :disabled="busy || !readable" class="self-end" @click="open">Open</Button
       ><Button
         v-if="can('files.list', serverId)"
@@ -305,7 +303,7 @@ async function browse(value = directory.value) {
       {{ transport === 'compose' ? 'compose.read' : 'files.read' }} and the server's existing credential
       permissions.
     </p>
-    <div v-if="browserOpen" class="border rounded p-3 space-y-2" aria-label="Choose server YAML file">
+    <div v-if="browserOpen" class="border rounded p-3 space-y-2" aria-label="Choose server file">
       <div class="flex gap-2">
         <Input v-model="directory" aria-label="Server directory" :disabled="busy" /><Button
           :disabled="busy"
@@ -334,37 +332,40 @@ async function browse(value = directory.value) {
     </div>
     <div class="flex gap-3 flex-wrap items-end">
       <label class="text-sm"
-        >YAML assist profile<select
+        >Language<select
           v-model="format"
-          aria-label="YAML assist profile"
+          aria-label="Language"
           class="block rounded border p-2 bg-background"
         >
           <option value="auto">Auto detect</option>
-          <option v-for="(label, key) in profiles" :key="key" :value="key">
+          <option v-for="(label, key) in formats" :key="key" :value="key">
             {{ label }}
           </option>
         </select></label
       ><Button variant="outline" :disabled="!loadedPath || !writable" @click="editor?.suggest()"
-        >Suggest keys</Button
+        >Suggestions</Button
       ><Button
         :disabled="busy || !writable || writeUnconfirmed || !samePath || !dirty || !syntaxValid"
         @click="save"
-        >Save YAML</Button
-      ><span class="text-xs text-muted-foreground">Ctrl+Space: suggestions · Tab: indent · Ctrl+Z: undo</span>
+        >Save file</Button
+      ><span class="text-xs text-muted-foreground"
+        >Ctrl+Space: suggestions · Tab: next placeholder / indent · Ctrl+Z: undo</span
+      >
     </div>
     <p v-if="loadedPath" class="text-xs font-mono break-all">
-      Editing {{ loadedPath }} · {{ profiles[profile] }}{{ dirty ? ' · unsaved changes' : '' }}
+      Editing {{ loadedPath }} · {{ formats[profile] }}{{ dirty ? ' · unsaved changes' : '' }}
     </p>
     <p v-if="loadedPath && !samePath" class="text-sm">Open the new path before editing or saving it.</p>
     <p v-if="error" role="alert" class="text-sm text-destructive">
       {{ error }}
     </p>
     <p v-if="status" role="status" class="text-sm">{{ status }}</p>
-    <YamlTextEditor
+    <CodeTextEditor
       ref="editor"
       :key="editorEpoch"
       v-model="content"
-      :profile="profile"
+      :format="profile"
+      :path="loadedPath"
       :readonly="busy || !writable || !samePath"
     />
     <ul v-if="issues.length" class="text-xs space-y-1">
@@ -376,14 +377,16 @@ async function browse(value = directory.value) {
         {{ issue.severity }}: {{ issue.message }}
       </li>
     </ul>
-    <p v-else-if="loadedPath" class="text-xs text-muted-foreground">
-      YAML syntax is valid. Provider-specific behavior still needs review.
+    <p
+      v-else-if="loadedPath && (isYamlFormat(profile) || /\.ya?ml$/i.test(loadedPath) || profile === 'json')"
+      class="text-xs text-muted-foreground"
+    >
+      Syntax checked. Review configuration before applying it.
     </p>
     <div v-if="profile === 'compose' && loadedPath" class="border rounded p-3 space-y-2">
       <p class="text-sm font-medium">Saved Docker Compose file</p>
       <p class="text-xs text-muted-foreground">
-        Compose controls require a saved, valid document with a services map. Other YAML profiles only edit
-        files.
+        Compose controls require a saved, valid document with a services map. Other languages only edit files.
       </p>
       <div class="flex gap-2">
         <Button variant="outline" :disabled="busy || !deployable" @click="deploy('up')">up -d</Button

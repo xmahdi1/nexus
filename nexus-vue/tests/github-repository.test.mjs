@@ -35,7 +35,7 @@ async function component(name, key, fixture) {
     '@/lib/yaml-assist': module('export const yamlIssues=()=>[]'),
     '@/lib/text-diff': diffModule,
   };
-  for (const name of ['ui/Button', 'ui/Input', 'YamlTextEditor'])
+  for (const name of ['ui/Button', 'ui/Input', 'CodeTextEditor'])
     modules[`@/components/${name}.vue`] = module('export default {}');
   const { descriptor } = parse(
     readFileSync(new URL(`../src/components/${name}.vue`, import.meta.url), 'utf8'),
