@@ -4,7 +4,9 @@ import { verifySession, can, canAny } from '@/lib/auth';
 const router = createRouter({
   history: createWebHistory(),
   scrollBehavior(to) {
-    if (['#security', '#tools'].includes(to.hash)) return { el: to.hash, top: 16 };
+    if (['#security', '#tools'].includes(to.hash))
+      document.querySelector<HTMLElement>('main ' + to.hash)?.scrollIntoView({ block: 'start' });
+    return false;
   },
   routes: [
     { path: '/welcome', component: () => import('@/views/WelcomeView.vue'), meta: { requiresAuth: true } },
