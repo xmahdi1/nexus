@@ -96,6 +96,10 @@ var fields = map[string]bool{
 // This protocol has small objects of scalars; it accepts neither arrays nor
 // deeply nested data, executable commands, paths, image references or URLs.
 func decode(data []byte, target any) error {
+	return decodeFields(data, target, fields)
+}
+
+func decodeFields(data []byte, target any, names map[string]bool) error {
 	scanner := json.NewDecoder(bytes.NewReader(data))
 	var value func(int) error
 	value = func(depth int) error {
@@ -114,7 +118,7 @@ func decode(data []byte, target any) error {
 			for scanner.More() {
 				key, err := scanner.Token()
 				name, ok := key.(string)
-				if err != nil || !ok || !fields[name] || seen[name] {
+				if err != nil || !ok || !names[name] || seen[name] {
 					return ErrInput
 				}
 				seen[name] = true
