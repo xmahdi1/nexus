@@ -35,8 +35,11 @@ try {
   await page.getByRole('heading', { name: 'Your administrator account', exact: true }).waitFor();
   await capture('welcome');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByRole('link', { name: 'Open security settings', exact: true }).click();
-  await page.waitForURL('**/settings#security');
+  await Promise.all([
+    page.waitForFunction(() => location.pathname === '/settings' && location.hash === '#security'),
+    page.getByRole('link', { name: 'Open security settings', exact: true }).click(),
+  ]);
+  await page.locator('#security').waitFor({ state: 'visible' });
   await page.getByRole('link', { name: 'Getting started', exact: true }).click();
   await page.getByRole('button', { name: 'Step 3 Choose tools' }).click();
   const inventory = page.getByLabel('Enable Server inventory', { exact: true });

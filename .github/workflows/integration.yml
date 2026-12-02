@@ -12,10 +12,10 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Run all integration checks or only the disposable systemd guests
+        description: Run all checks, native packaging, or disposable systemd guests
         type: choice
         default: all
-        options: [all, supervision]
+        options: [all, package, supervision]
   schedule:
     - cron: '19 5 * * 1'
 permissions:
@@ -74,7 +74,7 @@ jobs:
           python scripts/secrets_image_lab.py --old-image "$legacy_id" --new-image nexus:ci-current
   ssh:
     name: Disposable SSH and proxy engines
-    if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' }}
+    if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' && inputs.suite != 'package' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -90,7 +90,7 @@ jobs:
         run: python3 scripts/docs_proxy_lab.py
   supervision:
     name: Disposable systemd supervision
-    if: ${{ github.event_name != 'push' }}
+    if: ${{ github.event_name != 'push' && inputs.suite != 'package' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -108,7 +108,7 @@ jobs:
       - run: python3 scripts/supervision_lab.py --guest ${{ matrix.guest }}
   adapters:
     name: Adapter fixtures (${{ matrix.profile }})
-    if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' }}
+    if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' && inputs.suite != 'package' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
