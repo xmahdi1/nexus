@@ -21,6 +21,9 @@ type Backend interface {
 type Server struct {
 	APIUID  uint32
 	Backend Backend
+	Jobs    JobBackend
+	// ToolsImage comes only from the read-only installation configuration.
+	ToolsImage string
 }
 
 // Serve accepts only kernel-authenticated Unix peers with the configured API
@@ -53,7 +56,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"protocol":1,"operationId":"","error":"` + reason + `"}`))
 	}
-	if r.URL.Path != "/v1/component" || r.URL.RawQuery != "" {
+	if (r.URL.Path != "/v1/component" && r.URL.Path != "/v1/ansible/job") || r.URL.RawQuery != "" {
 		fail(404, "not_found")
 		return
 	}
@@ -63,6 +66,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Content-Type") != "application/json" {
 		fail(415, "content_type")
+		return
+	}
+	if r.URL.Path == "/v1/ansible/job" {
+		s.handleJob(w, r)
 		return
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))

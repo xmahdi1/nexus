@@ -182,6 +182,9 @@ func rewrapSecret(field secretField, oldKey, newKey []byte, id, extra, value str
 			return "", err
 		}
 		defer clear(data)
+		if extra == "" {
+			return nexuscrypto.EncryptCentralAnsibleOutput(newKey, id, data)
+		}
 		return nexuscrypto.EncryptJobOutput(newKey, id, extra, data)
 	case "template":
 		data, err := nexuscrypto.DecryptTemplateDefinition(oldKey, id, value)

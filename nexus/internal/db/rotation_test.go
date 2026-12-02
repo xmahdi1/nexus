@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
+	"github.com/xmahdi1/nexus/internal/models"
 )
 
 func TestRotationRecoverySet(t *testing.T) {
@@ -21,6 +22,13 @@ func TestRotationRecoverySet(t *testing.T) {
 	}
 	connection, _ := database.DB()
 	defer connection.Close()
+	central, err := nexuscrypto.EncryptCentralAnsibleOutput(key, "central-run", []byte("central receipt fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&models.SupervisedRun{ID: "central-run", Kind: "ansible", ActorID: "u", State: "exited", OutputEnc: central}).Error; err != nil {
+		t.Fatal(err)
+	}
 	sealed, err := nexuscrypto.EncryptTemplateDefinition(key, "custom", nexuscrypto.TemplateDefinition{Compose: "private-recipe", VarsJSON: "[]"})
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +84,18 @@ func TestRotationRecoverySet(t *testing.T) {
 	}
 	rotatedConn, _ := rotated.DB()
 	defer rotatedConn.Close()
+	var local models.SupervisedRun
+	if err := rotated.First(&local, "id=?", "central-run").Error; err != nil || local.Kind != "ansible" || local.ServerID != "" || local.OutputEnc == central {
+		t.Fatal("central execution context or ciphertext was not preserved", err)
+	}
+	localData, err := nexuscrypto.DecryptJobOutput(next, local.ID, "", local.OutputEnc)
+	if err != nil || string(localData) != "central receipt fixture" {
+		t.Fatal("central receipt did not survive recovery and rotation", err)
+	}
+	clear(localData)
+	if _, err := nexuscrypto.DecryptJobOutput(key, local.ID, "", local.OutputEnc); err == nil {
+		t.Fatal("rotated central receipt accepted the old key")
+	}
 	var value string
 	rotated.Raw("SELECT definition_enc FROM custom_templates WHERE id='custom'").Scan(&value)
 	definition, err := nexuscrypto.DecryptTemplateDefinition(next, "custom", value)

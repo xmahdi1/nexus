@@ -134,6 +134,19 @@ func Execute(ctx context.Context, client *ssh.Client, request Request) (Snapshot
 	if len(output) > 100000 || json.Unmarshal([]byte(output), &result) != nil {
 		return Snapshot{State: "unknown"}, errors.New("invalid supervisor response")
 	}
+	data, err := base64.StdEncoding.DecodeString(result.Output)
+	if err != nil || len(data) > 65536 {
+		clear(data)
+		return Snapshot{State: "unknown"}, errors.New("invalid supervisor output")
+	}
+	result.Output = string(data)
+	clear(data)
+	return ValidateSnapshot(request, result)
+}
+
+// ValidateSnapshot applies the same receipt invariants to SSH and managed
+// execution transports. Output is already decoded and remains bounded.
+func ValidateSnapshot(request Request, result Snapshot) (Snapshot, error) {
 	if result.InvocationID != "" && !identityPattern.MatchString(result.InvocationID) {
 		return Snapshot{State: "unknown"}, errors.New("invalid supervisor invocation")
 	}
@@ -160,12 +173,8 @@ func Execute(ctx context.Context, client *ssh.Client, request Request) (Snapshot
 	if result.Verified && (result.State == "exited" || result.State == "failed") && (!result.Empty || result.ExitCode == nil) {
 		return Snapshot{State: "unknown"}, errors.New("incomplete terminal receipt")
 	}
-	data, err := base64.StdEncoding.DecodeString(result.Output)
-	if err != nil || len(data) > 65536 {
-		clear(data)
+	if len(result.Output) > 65536 {
 		return Snapshot{State: "unknown"}, errors.New("invalid supervisor output")
 	}
-	result.Output = string(data)
-	clear(data)
 	return result, nil
 }
