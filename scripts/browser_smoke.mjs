@@ -1220,8 +1220,18 @@ try {
   response = await api(viewer, '/servers/dev/containers/aaaaaaaaaaaa/start', {});
   assert.equal(response.status(), 403);
   await viewerPage.goto(url + '/servers/dev');
-  await viewerPage.getByRole('button', { name: 'Inventory', exact: true }).click();
+  assert.equal(await viewerPage.getByRole('button', { name: 'Inventory', exact: true }).count(), 0);
+  await viewerPage.getByRole('link', { name: 'Open inventory', exact: true }).click();
+  await viewerPage.waitForURL(url + '/inventory?server=dev');
   await viewerPage.getByRole('heading', { name: 'Observed inventory', exact: true }).waitFor();
+  assert.deepEqual(
+    await viewerPage
+      .getByLabel('Inventory server', { exact: true })
+      .locator('option')
+      .evaluateAll((options) => options.map((option) => option.value)),
+    ['', 'dev'],
+  );
+  assert.equal(await viewerPage.getByLabel('Inventory group', { exact: true }).count(), 0);
   response = await api(viewer, '/servers/dev/inventory/discover', {});
   assert.equal(response.status(), 403);
   response = await api(owner, '/servers/dev/inventory/discover', {});
@@ -1343,7 +1353,24 @@ try {
   assert.equal(filteredHistory, 2);
 
   await ownerPage.goto(url + '/servers/dev');
-  await ownerPage.getByRole('button', { name: 'Inventory', exact: true }).click();
+  await ownerPage.getByRole('link', { name: 'Open inventory', exact: true }).click();
+  await ownerPage.getByLabel('Inventory group', { exact: true }).selectOption('automation');
+  await ownerPage.waitForURL(url + '/inventory?group=automation');
+  await ownerPage
+    .getByRole('region', { name: 'Observed inventory', exact: true })
+    .waitFor({ state: 'hidden' });
+  assert.deepEqual(
+    await ownerPage
+      .getByLabel('Inventory server', { exact: true })
+      .locator('option')
+      .evaluateAll((options) => options.map((option) => option.value)),
+    ['', 'dev', 'prod'],
+  );
+  assert.equal(await ownerPage.getByRole('region', { name: 'Observed inventory', exact: true }).count(), 0);
+  await ownerPage.getByLabel('Inventory server', { exact: true }).selectOption('prod');
+  await ownerPage.getByRole('heading', { name: 'Fixture prod', exact: true }).waitFor();
+  await ownerPage.getByLabel('Inventory server', { exact: true }).selectOption('dev');
+  await ownerPage.getByRole('heading', { name: 'Fixture dev', exact: true }).waitFor();
   const collectionControls = ownerPage.getByRole('region', { name: 'Collection settings', exact: true });
   await collectionControls.getByLabel('Interval (minutes)', { exact: true }).fill('10');
   await collectionControls.getByLabel('Freshness (minutes)', { exact: true }).fill('30');
@@ -1385,6 +1412,11 @@ try {
   await infraDocs.getByRole('button', { name: 'Download Markdown', exact: true }).click();
   assert.equal((await downloadPromise).suggestedFilename(), 'nexus-inventory.md');
   assert.equal(await viewerPage.getByRole('region', { name: 'Infrastructure documentation' }).count(), 0);
+
+  await viewerPage.getByRole('link', { name: 'Open server', exact: true }).click();
+  await viewerPage.waitForURL(url + '/servers/dev');
+  await ownerPage.getByRole('link', { name: 'Open server', exact: true }).click();
+  await ownerPage.waitForURL(url + '/servers/dev');
 
   // UI-only fixture responses verify confirmations without running remote rules.
   const firewall = {

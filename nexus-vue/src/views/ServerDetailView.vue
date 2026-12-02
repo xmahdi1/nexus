@@ -4,7 +4,6 @@ import { can } from '@/lib/auth';
 import { toolEnabled, type ToolId } from '@/lib/tool-preferences';
 const CodeFileTab = defineAsyncComponent(() => import('@/components/CodeFileTab.vue'));
 import VaultTab from '@/components/VaultTab.vue';
-import InventoryTab from '@/components/InventoryTab.vue';
 import { nextTick, onMounted, onUnmounted, ref, watch, computed, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
@@ -85,7 +84,6 @@ interface TermSession {
 const tabs = [
   { key: 'ansible', label: 'Ansible', icon: Timer },
   { key: 'vault', label: 'Vault', icon: ShieldCheck },
-  { key: 'inventory', label: 'Inventory', icon: BarChart3 },
   { key: 'terminal', label: t('server.tabs.terminal'), icon: TerminalIcon },
   { key: 'containers', label: t('server.tabs.containers'), icon: ContainerIcon },
   { key: 'compose', label: 'Code Editor', icon: FileCode },
@@ -105,7 +103,6 @@ const tabPermissions: Record<string, string[]> = {
   ansible: ['ansible.environment.read'],
   operations: ['jobs.read'],
   vault: ['integrations.manage', 'servers.read'],
-  inventory: ['inventory.read'],
   terminal: ['servers.terminal', 'servers.execute'],
   containers: ['docker.read'],
   compose: ['compose.read'],
@@ -130,7 +127,6 @@ const visibleTabs = computed(() =>
       (tab.key !== 'ansible' || automationEnabled.value) &&
       (tab.key !== 'operations' || operationsEnabled.value) &&
       (tab.key !== 'backups' || backupsEnabled.value) &&
-      (tab.key !== 'inventory' || inventoryEnabled.value) &&
       (tab.key !== 'vault' || vaultEnabled.value) &&
       (tab.key === 'compose'
         ? can('compose.read', serverId) || can('files.read', serverId)
@@ -142,7 +138,6 @@ const activeTab = ref<
   | 'ansible'
   | 'operations'
   | 'vault'
-  | 'inventory'
   | 'terminal'
   | 'containers'
   | 'compose'
@@ -153,10 +148,7 @@ const activeTab = ref<
   | 'cron'
   | 'tasks'
   | 'firewall'
->(
-  visibleTabs.value.find((tab) => tab.key !== 'inventory' && tab.key !== 'vault' && tab.key !== 'ansible')
-    ?.key ?? 'containers',
-);
+>(visibleTabs.value.find((tab) => tab.key !== 'vault' && tab.key !== 'ansible')?.key ?? 'containers');
 const server = ref(store.list.find((s) => s.id === serverId));
 const tagSaving = ref(false);
 const monitoredContainerIds = ref<Set<string>>(new Set());
@@ -640,6 +632,17 @@ watch(activeTab, (tab) => {
               @save="saveTags"
             />
           </div>
+          <RouterLink
+            v-if="
+              inventoryEnabled &&
+              toolEnabled('inventory') &&
+              can('servers.read', serverId) &&
+              can('inventory.read', serverId)
+            "
+            :to="{ path: '/inventory', query: { server: serverId } }"
+            class="inline-block mt-2 text-sm underline"
+            >Open inventory</RouterLink
+          >
         </div>
       </div>
 
@@ -700,10 +703,7 @@ watch(activeTab, (tab) => {
 
         <button
           v-for="tab in visibleTabs.filter(
-            (t) =>
-              t.key !== 'terminal' &&
-              (t.key !== 'inventory' || inventoryEnabled) &&
-              (t.key !== 'vault' || vaultEnabled),
+            (t) => t.key !== 'terminal' && (t.key !== 'vault' || vaultEnabled),
           )"
           :key="tab.key"
           :class="[
@@ -812,12 +812,6 @@ watch(activeTab, (tab) => {
 
       <VaultTab
         v-if="vaultEnabled && activeTab === 'vault' && visibleTabs.some((tab) => tab.key === 'vault')"
-        :server-id="serverId"
-      />
-      <InventoryTab
-        v-if="
-          inventoryEnabled && activeTab === 'inventory' && visibleTabs.some((tab) => tab.key === 'inventory')
-        "
         :server-id="serverId"
       />
       <div

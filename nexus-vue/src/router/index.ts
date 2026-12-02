@@ -20,6 +20,11 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     { path: '/servers', component: () => import('@/views/ServersView.vue'), meta: { requiresAuth: true } },
+    {
+      path: '/inventory',
+      component: () => import('@/views/InventoryView.vue'),
+      meta: { requiresAuth: true },
+    },
     { path: '/explorer', component: () => import('@/views/ExplorerView.vue'), meta: { requiresAuth: true } },
     {
       path: '/search',
@@ -49,7 +54,7 @@ router.beforeEach(async (to) => {
   if (to.meta.requiresAuth && !authenticated) return '/login';
   if (to.path === '/services' && authenticated && !can('services.read')) return '/dashboard';
   if (
-    ['/explorer', '/search'].includes(to.path) &&
+    ['/inventory', '/explorer', '/search'].includes(to.path) &&
     authenticated &&
     (!canAny('inventory.read') || !canAny('servers.read'))
   )

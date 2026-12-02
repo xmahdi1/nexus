@@ -46,6 +46,7 @@ const navItems = computed(() => [
   { to: '/servers', label: t('nav.servers'), icon: Server },
   ...(inventoryEnabled.value && toolEnabled('inventory') && canAny('inventory.read') && canAny('servers.read')
     ? [
+        { to: '/inventory', label: 'Inventory', icon: Server },
         { to: '/explorer', label: 'Explorer', icon: Server },
         { to: '/search', label: 'Search', icon: Search },
       ]
