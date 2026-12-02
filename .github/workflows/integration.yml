@@ -76,7 +76,8 @@ jobs:
       - name: Managed execution environment image
         run: |
           docker build -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools "$RUNNER_TEMP/nexus-source"
-          python scripts/tools_image_lab.py --image nexus:ci-tools
+          docker build --target ssh-fixture -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-ssh "$RUNNER_TEMP/nexus-source"
+          python scripts/tools_image_lab.py --image nexus:ci-tools --ssh-image nexus:ci-tools-ssh
   ssh:
     name: Disposable SSH and proxy engines
     if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' && inputs.suite != 'package' }}
