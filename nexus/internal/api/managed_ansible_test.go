@@ -89,7 +89,8 @@ func TestManagedAnsibleSettingsAndGlobalWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := NewRouterWithManagedAnsible(database, cfg, nil, nil, runtime, client)
-	archive := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0}
+	archive := make([]byte, (2<<20)+64)
+	copy(archive, []byte{0x1f, 0x8b, 8})
 	upload := func(status int) {
 		t.Helper()
 		request := secureTestRequest("POST", "/api/automation/ansible/collections", strings.NewReader(string(archive)))

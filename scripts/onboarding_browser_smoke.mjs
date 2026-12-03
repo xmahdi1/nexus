@@ -78,12 +78,20 @@ try {
     await page.getByText('Ready · 2.22.0', { exact: true }).waitFor();
     const archive = process.env.NEXUS_LAB_COLLECTION;
     if (archive) {
-      const staged = await context.request.post(url + '/api/automation/ansible/collections', {
-        headers: { Origin: url, 'Content-Type': 'application/gzip' },
-        data: readFileSync(archive),
-      });
-      assert.equal(staged.status(), 201);
-      assert.equal((await staged.json()).sha256, basename(archive, '.tar.gz'));
+      const staged = await page.evaluate(
+        async (data) => {
+          const response = await fetch('/api/automation/ansible/collections', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/gzip' },
+            body: new Uint8Array(data),
+          });
+          const result = await response.json();
+          return { status: response.status, checksum: result.sha256, code: result.code };
+        },
+        [...readFileSync(archive)],
+      );
+      assert.equal(staged.status, 201, `Collection staging failed (${String(staged.code)})`);
+      assert.equal(staged.checksum, basename(archive, '.tar.gz'));
     }
     await ansible.uncheck();
     await page.getByText('Off', { exact: true }).waitFor();

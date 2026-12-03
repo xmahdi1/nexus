@@ -503,7 +503,7 @@ def main():
                 ],
                 source=args.source,
             )
-            with closing(sqlite3.connect(original / "data" / "nexus.db")) as db:
+            with closing(sqlite3.connect(original / "data" / "nexus.db")) as db, db:
                 mode, owner = db.execute(
                     "SELECT mode,owner_user_id FROM auth_state WHERE id=1"
                 ).fetchone()
@@ -522,6 +522,16 @@ def main():
                 if len(initial) != 7 or any(initial.values()):
                     raise RuntimeError(
                         "Fresh setup did not leave optional tools disabled in Settings."
+                    )
+                if args.source:
+                    # The disposable owner still needs the same explicit global
+                    # project grant as an operator of the shared workspace.
+                    db.execute(
+                        """INSERT INTO role_grants
+                           (id, principal_id, principal_kind, role_id, scope_type, scope_id,
+                            created_by, created_at)
+                           VALUES (?, ?, 'user', 'ansible-projects', 'global', '', ?, CURRENT_TIMESTAMP)""",
+                        (uuid.uuid4().hex, owner, owner),
                     )
             first_run(original, env)
             with closing(sqlite3.connect(original / "data" / "nexus.db")) as db, db:
