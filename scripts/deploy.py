@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -19,6 +20,9 @@ RELEASE_IMAGE = "ghcr.io/xmahdi1/nexus"
 RELEASE_IDENTITY = "https://github.com/xmahdi1/nexus/.github/workflows/release.yml@refs/heads/main"
 RELEASE_ISSUER = "https://token.actions.githubusercontent.com"
 DEFAULT_RELEASE = "0.1.0-rc.1"
+VAULT_RUNTIME_IMAGE = (
+    "hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6"
+)
 DIGEST = r"sha256:[a-f0-9]{64}"
 RELEASE_TAG = (
     r"(?:latest|edge|sha-[a-f0-9]{40}|"
@@ -77,6 +81,94 @@ def private_write(path, data, mode=0o600):
         os.fsync(output.fileno())
 
 
+def managed_tools_mounts(command, root, socket, helper, worker, uid, gid):
+    """Provision private installation files in the local Docker UID namespace."""
+    if not re.fullmatch(r"/[A-Za-z0-9._/-]+", socket):
+        raise RuntimeError(
+            "The managed runtime requires a local Docker socket at a plain absolute path."
+        )
+    if not re.fullmatch(DIGEST, helper) or not re.fullmatch(DIGEST, worker):
+        raise RuntimeError("Could not identify the managed runtime images.")
+    if uid <= 0 or gid <= 0 or any(character in str(root) for character in ",\r\n"):
+        raise RuntimeError(
+            "Choose a private installation directory and a non-root application UID and GID."
+        )
+    root.mkdir(mode=0o700)
+    if os.getuid() == 0:
+        os.chown(root, uid, gid)
+    configuration = {
+        "format": 1,
+        "installationId": secrets.token_hex(16),
+        "apiUid": uid,
+        "apiGid": gid,
+        "toolsImage": worker,
+        "vaultImage": VAULT_RUNTIME_IMAGE,
+    }
+    script = """umask 077
+mkdir -m 700 /install/state /install/socket
+set -C
+cat > /install/installation.json
+chmod 444 /install/installation.json
+chown "0:$1" /install/socket
+chmod 750 /install/socket
+"""
+    command(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            "none",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "DAC_OVERRIDE",
+            "--cap-add",
+            "CHOWN",
+            "--security-opt",
+            "no-new-privileges",
+            "--mount",
+            f"type=bind,source={root},target=/install",
+            "--entrypoint",
+            "/bin/sh",
+            helper,
+            "-euc",
+            script,
+            "--",
+            str(gid),
+        ],
+        capture=True,
+        stdin=json.dumps(configuration),
+    )
+    return f"""      - ./runtime/installation.json:/etc/nexus-runtime/installation.json:ro
+      - ./runtime/socket:/run/nexus-runtime:ro
+  tools-runtime:
+    image: {helper}
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 1
+    volumes:
+      - type: bind
+        source: {json.dumps(socket)}
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./runtime/installation.json:/etc/nexus-runtime/installation.json:ro
+      - ./runtime/socket:/run/nexus-runtime
+      - ./runtime/state:/var/lib/nexus-runtime
+"""
+
+
 def snapshot(source, target):
     if not source.is_file() or source.is_symlink():
         raise RuntimeError("Database source must be an existing regular file.")
@@ -132,8 +224,11 @@ def main():
         raise RuntimeError("Run in an interactive Linux/macOS terminal with local Docker.")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NEXUS_", "COMPOSE_"))}
 
-    def command(args, capture=False, check=True):
-        return subprocess.run(args, env=env, check=check, capture_output=capture, text=True)
+    def command(args, capture=False, check=True, stdin=None):
+        kwargs = {"input": stdin} if stdin is not None else {}
+        return subprocess.run(
+            args, env=env, check=check, capture_output=capture, text=True, **kwargs
+        )
 
     if options.release and shutil.which("cosign") is None:
         raise RuntimeError("Install cosign to verify Nexus releases.")
@@ -214,6 +309,7 @@ def main():
     ):
         raise RuntimeError("The old process must remain stopped during migration and cutover.")
     os.umask(0o077)
+    helper = worker = None
     if options.release:
         image = pull_release(command, options.release)
     elif options.image:
@@ -226,6 +322,28 @@ def main():
             source = Path(workspace) / "source"
             command([sys.executable, str(ROOT / "scripts/ci/export_source.py"), str(source)])
             command(["docker", "build", "-t", tag, str(source)])
+            for target in ("helper", "runtime"):
+                component = tag + "-" + target
+                command(
+                    [
+                        "docker",
+                        "build",
+                        "--target",
+                        target,
+                        "-f",
+                        str(source / "Dockerfile.tools"),
+                        "-t",
+                        component,
+                        str(source),
+                    ]
+                )
+                component_id = command(
+                    ["docker", "image", "inspect", "--format", "{{.Id}}", component], capture=True
+                ).stdout.strip()
+                if target == "helper":
+                    helper = component_id
+                else:
+                    worker = component_id
         image = command(
             ["docker", "image", "inspect", "--format", "{{.Id}}", tag], capture=True
         ).stdout.strip()
@@ -334,6 +452,16 @@ services:
       - ./data:/data
       - ./.env:/app/.env
 '''
+    if helper is not None:
+        compose += managed_tools_mounts(
+            command,
+            destination / "runtime",
+            endpoint.removeprefix("unix://"),
+            helper,
+            worker,
+            runtime_uid,
+            runtime_gid,
+        )
     private_write(destination / "compose.yaml", compose.encode())
     base = [
         "docker",
@@ -355,7 +483,16 @@ services:
                 f"http://127.0.0.1:{port}/health/ready", timeout=2
             ) as response:
                 if response.status == 200:
-                    break
+                    if (
+                        helper is None
+                        or command(
+                            base + ["exec", "-T", "nexus", "runtime-health"],
+                            capture=True,
+                            check=False,
+                        ).returncode
+                        == 0
+                    ):
+                        break
         except (OSError, TimeoutError):
             pass
         time.sleep(0.5)

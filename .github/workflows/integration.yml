@@ -69,15 +69,19 @@ jobs:
           python scripts/ci/export_source.py "$RUNNER_TEMP/nexus-source"
           docker build -t nexus:ci-current "$RUNNER_TEMP/nexus-source"
           python scripts/ci/health_image.py --image nexus:ci-current
-          python scripts/deploy_lab.py --image nexus:ci-current
+          python scripts/deploy_lab.py --image nexus:ci-current --source
           python scripts/ci/schema8_fixture.py
           legacy_id=$(docker image inspect nexus:ci-schema8 --format '{{.Id}}')
           python scripts/secrets_image_lab.py --old-image "$legacy_id" --new-image nexus:ci-current
       - name: Managed execution environment image
         run: |
+          docker build --target helper -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-helper "$RUNNER_TEMP/nexus-source"
           docker build -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools "$RUNNER_TEMP/nexus-source"
           docker build --target ssh-fixture -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-ssh "$RUNNER_TEMP/nexus-source"
           python scripts/tools_image_lab.py --image nexus:ci-tools --ssh-image nexus:ci-tools-ssh
+          tools_id=$(docker image inspect nexus:ci-tools --format '{{.Id}}')
+          cd nexus
+          go test -race -v -count=1 ./internal/toolruntime -runtime-tools-image "$tools_id"
   ssh:
     name: Disposable SSH and proxy engines
     if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' && inputs.suite != 'package' }}

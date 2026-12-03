@@ -8,6 +8,7 @@ import socket
 import ssl
 from threading import Thread
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -15,6 +16,8 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
+
+import yaml
 
 spec = importlib.util.spec_from_file_location("deploy", Path(__file__).with_name("deploy.py"))
 deploy = importlib.util.module_from_spec(spec)
@@ -28,6 +31,37 @@ fixture_spec.loader.exec_module(fixture)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_managed_install_mounts_docker_only_in_the_helper(self):
+        helper = "sha256:" + "a" * 64
+        worker = "sha256:" + "b" * 64
+        with tempfile.TemporaryDirectory() as directory:
+            config_root = Path(directory) / "runtime"
+            with patch.object(deploy.os, "getuid", return_value=1000):
+                execute = MagicMock()
+                mounts = deploy.managed_tools_mounts(
+                    execute, config_root, "/var/run/docker.sock", helper, worker, 1000, 1000
+                )
+            args = execute.call_args.args[0]
+            config = json.loads(execute.call_args.kwargs["stdin"])
+            self.assertNotIn("/var/run/docker.sock", " ".join(args))
+            self.assertNotIn(config["installationId"], " ".join(args))
+            self.assertEqual(config["toolsImage"], worker)
+            services = yaml.safe_load("services:\n  nexus:\n    volumes:\n" + mounts)["services"]
+            api_mounts = services["nexus"]["volumes"]
+            self.assertEqual(len(api_mounts), 2)
+            self.assertTrue(all(mount.endswith(":ro") for mount in api_mounts))
+            self.assertTrue(
+                all(
+                    "docker.sock" not in mount and "runtime/state" not in mount
+                    for mount in api_mounts
+                )
+            )
+            self.assertEqual(services["tools-runtime"]["network_mode"], "none")
+            self.assertEqual(
+                services["tools-runtime"]["volumes"][0]["target"], "/var/run/docker.sock"
+            )
+            self.assertFalse(services["tools-runtime"]["volumes"][0]["bind"]["create_host_path"])
+
     def test_idle_tcp_preconnect_does_not_block_tls_proxy(self):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):

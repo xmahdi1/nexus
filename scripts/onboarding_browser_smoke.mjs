@@ -71,6 +71,15 @@ try {
   assert.equal(await inventory.isChecked(), false);
   await inventory.check();
   await page.getByRole('link', { name: 'Explorer', exact: true }).waitFor();
+  const features = await (await context.request.get(url + '/api/features')).json();
+  if (features.managedAnsible) {
+    const ansible = page.getByLabel('Enable Ansible', { exact: true });
+    await ansible.check();
+    await page.getByText('Ready · 2.22.0', { exact: true }).waitFor();
+    await ansible.uncheck();
+    await page.getByText('Off', { exact: true }).waitFor();
+    console.log('The installer-provisioned helper enabled and disabled Ansible from Settings.');
+  }
   await capture('welcome-tools');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByRole('link', { name: 'Open Servers', exact: true }).click();

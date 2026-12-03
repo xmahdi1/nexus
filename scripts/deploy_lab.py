@@ -52,14 +52,14 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def guided(image, installation, env, dialogue):
+def guided(image, installation, env, dialogue, source=False):
     primary, child = pty.openpty()
+    image_args = ["--build"] if source else ["--image", image]
     process = subprocess.Popen(
         [
             sys.executable,
             str(ROOT / "scripts/deploy.py"),
-            "--image",
-            image,
+            *image_args,
             "--directory",
             str(installation),
         ],
@@ -72,7 +72,7 @@ def guided(image, installation, env, dialogue):
     os.close(child)
     output = b""
     pending = b""
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + (720 if source else 120)
     try:
         while time.monotonic() < deadline:
             if select.select([primary], [], [], 0.2)[0]:
@@ -325,10 +325,87 @@ def common(mode):
     ]
 
 
+def reclaim_runtime(directory, image, env):
+    if not directory.is_dir():
+        return
+    configuration = directory / "installation.json"
+    if configuration.is_file():
+        identity = json.loads(configuration.read_text())["installationId"]
+        if uuid.UUID(hex=identity).hex != identity:
+            raise RuntimeError("Invalid fixture installation identity.")
+        label = "label=io.nexus.installation=" + identity
+        containers = subprocess.check_output(
+            ["docker", "ps", "--all", "--quiet", "--no-trunc", "--filter", label],
+            env=env,
+            text=True,
+            timeout=15,
+        ).split()
+        for container in containers:
+            subprocess.run(
+                ["docker", "rm", "--force", container],
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+        networks = subprocess.check_output(
+            ["docker", "network", "ls", "--quiet", "--no-trunc", "--filter", label],
+            env=env,
+            text=True,
+            timeout=15,
+        ).split()
+        for network in networks:
+            subprocess.run(
+                ["docker", "network", "rm", network],
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+    # The disposable helper wrote root-owned receipts. Give them back to the
+    # fixture owner before its temp cleanup.
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--user",
+            "0:0",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "DAC_OVERRIDE",
+            "--cap-add",
+            "CHOWN",
+            "--mount",
+            f"type=bind,source={directory},target=/fixture",
+            "--entrypoint",
+            "/bin/sh",
+            image,
+            "-euc",
+            'chown -R "$1" /fixture',
+            "--",
+            f"{os.getuid()}:{os.getgid()}",
+        ],
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
-    image = parser.parse_args().image
+    parser.add_argument(
+        "--source",
+        action="store_true",
+        help="Exercise a fresh source install with the managed tool companion",
+    )
+    args = parser.parse_args()
+    image = args.image
     env = {
         key: value
         for key, value in os.environ.items()
@@ -359,6 +436,7 @@ def main():
                     (b"Enter password", b"Disposable fixture password"),
                     (b"Confirm password", b"Disposable fixture password"),
                 ],
+                source=args.source,
             )
             with sqlite3.connect(original / "data" / "nexus.db") as db:
                 mode, owner = db.execute(
@@ -467,6 +545,7 @@ def main():
                         stderr=subprocess.DEVNULL,
                         timeout=60,
                     )
+                reclaim_runtime(installation / "runtime", image, env)
 
 
 if __name__ == "__main__":
