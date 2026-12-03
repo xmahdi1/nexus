@@ -50,26 +50,28 @@ func TestPersistentDisposableVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Profile{Port: 8200, TLSName: "vault.fixture", CAPEM: string(ca)}
-	client, err := NewClient(p, func(ctx context.Context, _, _ string) (net.Conn, error) {
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
-	})
+	}
+	client, err := NewClient(p, dial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
 	threshold := 1
 	if certFile := os.Getenv("NEXUS_VAULT_LAB_CLIENT_CERT"); certFile != "" {
-		unsigned := *client
-		unsigned.Transport = client.Transport.(*http.Transport).Clone()
-		if _, err := Inspect(t.Context(), &unsigned, p, ""); err == nil {
+		if _, err := Inspect(t.Context(), client, p, ""); err == nil {
 			t.Fatal("the listener accepted a client without an identity")
 		}
-		unsigned.CloseIdleConnections()
 		identity, err := tls.LoadX509KeyPair(certFile, os.Getenv("NEXUS_VAULT_LAB_CLIENT_KEY"))
 		if err != nil {
 			t.Fatal("disposable client identity unavailable")
 		}
-		client.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{identity}
+		client, err = NewManagedClient(p, dial, identity)
+		if err != nil {
+			t.Fatal("managed fixture client unavailable", err)
+		}
+		defer client.CloseIdleConnections()
 		threshold = 2
 	}
 	// Operator initialization/restore are fixture setup, outside the read-only

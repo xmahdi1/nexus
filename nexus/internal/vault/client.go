@@ -82,6 +82,19 @@ type Dial func(context.Context, string, string) (net.Conn, error)
 // NewClient only dials the managed host's loopback listener through the supplied
 // verified SSH connection. Neither request paths nor destinations come from users.
 func NewClient(p Profile, dial Dial) (*http.Client, error) {
+	return newClient(p, dial, nil)
+}
+
+// NewManagedClient uses the installation's private client identity and pinned
+// CA for the dedicated Vault listener. The caller owns the fixed dial route.
+func NewManagedClient(p Profile, dial Dial, identity tls.Certificate) (*http.Client, error) {
+	if p.CAPEM == "" || p.Namespace != "" || len(identity.Certificate) == 0 || identity.PrivateKey == nil {
+		return nil, errors.New("managed Vault TLS identity unavailable")
+	}
+	return newClient(p, dial, []tls.Certificate{identity})
+}
+
+func newClient(p Profile, dial Dial, certificates []tls.Certificate) (*http.Client, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -93,7 +106,11 @@ func NewClient(p Profile, dial Dial) (*http.Client, error) {
 		roots = x509.NewCertPool()
 		roots.AppendCertsFromPEM([]byte(p.CAPEM))
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: p.TLSName}, DisableKeepAlives: true, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second, MaxResponseHeaderBytes: 16384,
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: p.TLSName, Certificates: certificates}
+	if len(certificates) != 0 {
+		tlsConfig.MinVersion = tls.VersionTLS13
+	}
+	transport := &http.Transport{TLSClientConfig: tlsConfig, DisableKeepAlives: true, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second, MaxResponseHeaderBytes: 16384,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dial(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p.Port)))
 		}}
