@@ -1,6 +1,10 @@
 package toolruntime
 
-import "regexp"
+import (
+	"path/filepath"
+	"regexp"
+	"strings"
+)
 
 const installationFormat = 1
 
@@ -8,24 +12,30 @@ const installationFormat = 1
 // the helper. It is never accepted from an API request or a feature environment
 // variable. Only immutable image references are admitted.
 type Installation struct {
-	Format     int    `json:"format"`
-	ID         string `json:"installationId"`
-	APIUID     uint32 `json:"apiUid"`
-	APIGID     uint32 `json:"apiGid"`
-	ToolsImage string `json:"toolsImage"`
-	VaultImage string `json:"vaultImage"`
+	Format         int    `json:"format"`
+	ID             string `json:"installationId"`
+	APIUID         uint32 `json:"apiUid"`
+	APIGID         uint32 `json:"apiGid"`
+	ToolsImage     string `json:"toolsImage"`
+	VaultImage     string `json:"vaultImage"`
+	CollectionsDir string `json:"collectionsDir,omitempty"`
 }
 
 var componentKind = regexp.MustCompile(`^[a-z][a-z-]{0,31}$`)
 var imageDigest = regexp.MustCompile(`^(?:[a-z0-9][a-z0-9._:/-]*@)?sha256:[a-f0-9]{64}$`)
 var installationFields = map[string]bool{
 	"format": true, "installationId": true, "apiUid": true, "apiGid": true,
-	"toolsImage": true, "vaultImage": true,
+	"toolsImage": true, "vaultImage": true, "collectionsDir": true,
 }
 
 func ReadInstallation(data []byte) (Installation, error) {
 	var cfg Installation
 	if len(data) > 4096 || decodeFields(data, &cfg, installationFields) != nil || cfg.Format != installationFormat || !operationID.MatchString(cfg.ID) || cfg.APIUID == 0 || cfg.APIGID == 0 || cfg.APIUID == ^uint32(0) || cfg.APIGID == ^uint32(0) || !imageDigest.MatchString(cfg.ToolsImage) || !imageDigest.MatchString(cfg.VaultImage) {
+		return Installation{}, ErrInput
+	}
+	dir := cfg.CollectionsDir
+	if dir != "" && (!filepath.IsAbs(dir) || filepath.Clean(dir) != dir ||
+		!strings.HasSuffix(dir, "/runtime/collections") || strings.ContainsAny(dir, "\x00\r\n")) {
 		return Installation{}, ErrInput
 	}
 	return cfg, nil

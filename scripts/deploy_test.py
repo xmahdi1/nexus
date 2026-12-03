@@ -46,6 +46,7 @@ class DeploymentTests(unittest.TestCase):
             self.assertNotIn("/var/run/docker.sock", " ".join(args))
             self.assertNotIn(config["installationId"], " ".join(args))
             self.assertEqual(config["toolsImage"], worker)
+            self.assertEqual(config["collectionsDir"], str(config_root / "collections"))
             services = yaml.safe_load("services:\n  nexus:\n    volumes:\n" + mounts)["services"]
             api_mounts = services["nexus"]["volumes"]
             self.assertEqual(len(api_mounts), 2)
@@ -61,6 +62,10 @@ class DeploymentTests(unittest.TestCase):
                 services["tools-runtime"]["volumes"][0]["target"], "/var/run/docker.sock"
             )
             self.assertFalse(services["tools-runtime"]["volumes"][0]["bind"]["create_host_path"])
+            self.assertIn(
+                "./runtime/collections:/var/lib/nexus-ansible/collections/artifacts",
+                services["tools-runtime"]["volumes"],
+            )
 
     def test_idle_tcp_preconnect_does_not_block_tls_proxy(self):
         class Handler(BaseHTTPRequestHandler):

@@ -38,6 +38,11 @@ func (s *Service) require(a *auth.Access, server string, high bool, permissions 
 	}
 	return nil
 }
+
+func (s *Service) CanStageCollection(a *auth.Access) error {
+	return s.require(a, "", false, "ansible.projects.manage")
+}
+
 func (s *Service) project(server, id string) (Project, error) {
 	var p Project
 	if !idPattern.MatchString(id) {

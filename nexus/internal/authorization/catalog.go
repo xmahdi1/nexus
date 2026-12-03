@@ -184,6 +184,7 @@ func init() {
 		registerAnsible(route.method, route.path, route.permissions)
 	}
 
+	register("POST", "/api/automation/ansible/collections", "global", "ansible.projects.manage")
 	register("GET", "/api/automation/ansible/groups", "collection", "ansible.inventory.read servers.read")
 	register("GET", "/api/automation/ansible/inventory", "collection", "ansible.inventory.read servers.read")
 	register("GET", "/api/automation/ansible/preview", "collection", "ansible.inventory.read servers.read")

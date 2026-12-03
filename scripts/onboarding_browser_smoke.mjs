@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { launchBrowser } from './browser_tools.mjs';
 const url = process.env.NEXUS_LAB_URL;
@@ -76,6 +76,15 @@ try {
     const ansible = page.getByLabel('Enable Ansible', { exact: true });
     await ansible.check();
     await page.getByText('Ready · 2.22.0', { exact: true }).waitFor();
+    const archive = process.env.NEXUS_LAB_COLLECTION;
+    if (archive) {
+      const staged = await context.request.post(url + '/api/automation/ansible/collections', {
+        headers: { Origin: url, 'Content-Type': 'application/gzip' },
+        data: readFileSync(archive),
+      });
+      assert.equal(staged.status(), 201);
+      assert.equal((await staged.json()).sha256, basename(archive, '.tar.gz'));
+    }
     await ansible.uncheck();
     await page.getByText('Off', { exact: true }).waitFor();
     console.log('The installer-provisioned helper enabled and disabled Ansible from Settings.');

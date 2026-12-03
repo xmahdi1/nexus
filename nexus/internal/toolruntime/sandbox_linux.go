@@ -119,19 +119,25 @@ func (e *engine) prepareSandbox(ctx context.Context, cfg Installation, kind, ide
 	} else if network != "none" {
 		return sandboxPlan{}, ErrInput
 	}
+	host := map[string]any{
+		"ReadonlyRootfs": true, "Privileged": false, "CapDrop": []string{"ALL"}, "CapAdd": caps,
+		"SecurityOpt": []string{"no-new-privileges"}, "CgroupnsMode": "private", "IpcMode": "private",
+		"NetworkMode": network, "Memory": memory, "MemorySwap": memory, "NanoCpus": int64(1_000_000_000), "PidsLimit": pids,
+		"Tmpfs": tmpfs, "LogConfig": map[string]any{"Type": "none"}, "RestartPolicy": map[string]any{"Name": "no"},
+		"Ulimits": []map[string]any{{"Name": "nofile", "Soft": 256, "Hard": 256}},
+	}
+	if kind == "ansible-job" && cfg.CollectionsDir != "" {
+		host["Mounts"] = []map[string]any{{
+			"Type": "bind", "Source": cfg.CollectionsDir, "Target": collectionCachePath, "ReadOnly": true,
+		}}
+	}
 	config := map[string]any{
 		"Image": imageID, "User": user, "WorkingDir": "/", "Labels": ref.Labels,
 		"Entrypoint": []string{"python3", "-I", "/opt/nexus-tools/" + program},
 		"Cmd":        []string{}, "AttachStdout": true, "AttachStderr": true,
 		"AttachStdin": kind == "ansible-job", "OpenStdin": kind == "ansible-job", "StdinOnce": true, "Tty": false,
 		"Healthcheck": map[string]any{"Test": []string{"NONE"}},
-		"HostConfig": map[string]any{
-			"ReadonlyRootfs": true, "Privileged": false, "CapDrop": []string{"ALL"}, "CapAdd": caps,
-			"SecurityOpt": []string{"no-new-privileges"}, "CgroupnsMode": "private", "IpcMode": "private",
-			"NetworkMode": network, "Memory": memory, "MemorySwap": memory, "NanoCpus": int64(1_000_000_000), "PidsLimit": pids,
-			"Tmpfs": tmpfs, "LogConfig": map[string]any{"Type": "none"}, "RestartPolicy": map[string]any{"Name": "no"},
-			"Ulimits": []map[string]any{{"Name": "nofile", "Soft": 256, "Hard": 256}},
-		},
+		"HostConfig":  host,
 	}
 	return sandboxPlan{ref: ref, config: config}, nil
 }

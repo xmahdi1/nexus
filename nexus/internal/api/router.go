@@ -135,6 +135,9 @@ func NewRouterWithManagedAnsible(db *gorm.DB, cfg *config.Config, pool *nexusssh
 			}
 		}
 		projectsH := &handlers.AnsibleProjectsHandler{Service: ansibleRuntime.Service}
+		if managed != nil && runtimeClient != nil {
+			r.With(nexusMW.AnsibleRateLimit).Post("/api/automation/ansible/collections", projectsH.StageCollection(runtimeClient))
+		}
 		ansibleRunsH := &handlers.AnsibleRunsHandler{Runtime: ansibleRuntime}
 		for _, route := range []struct{ method, path, action string }{
 			{"GET", "/api/servers/{id}/ansible/queue", "queue"},

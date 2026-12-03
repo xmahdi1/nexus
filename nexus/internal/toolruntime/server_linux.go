@@ -23,7 +23,8 @@ type Server struct {
 	Backend Backend
 	Jobs    JobBackend
 	// ToolsImage comes only from the read-only installation configuration.
-	ToolsImage string
+	ToolsImage  string
+	collections *collectionCache
 }
 
 // Serve accepts only kernel-authenticated Unix peers with the configured API
@@ -56,12 +57,16 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"protocol":1,"operationId":"","error":"` + reason + `"}`))
 	}
-	if (r.URL.Path != "/v1/component" && r.URL.Path != "/v1/ansible/job") || r.URL.RawQuery != "" {
+	if (r.URL.Path != "/v1/component" && r.URL.Path != "/v1/ansible/job" && r.URL.Path != collectionRoute) || r.URL.RawQuery != "" {
 		fail(404, "not_found")
 		return
 	}
 	if r.Method != http.MethodPost {
 		fail(405, "method_not_allowed")
+		return
+	}
+	if r.URL.Path == collectionRoute {
+		s.handleCollection(w, r)
 		return
 	}
 	if r.Header.Get("Content-Type") != "application/json" {
@@ -86,6 +91,28 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeResponse(w, response{Protocol: Protocol, OperationID: request.OperationID, Status: &status})
+}
+
+func (s *Server) handleCollection(w http.ResponseWriter, r *http.Request) {
+	if s.collections == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if r.Header.Get("Content-Type") != "application/gzip" || r.ContentLength < 10 || r.ContentLength > MaxCollectionArchive {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	checksum, err := s.collections.put(r.Context(), r.Body)
+	switch {
+	case errors.Is(err, ErrInput):
+		w.WriteHeader(http.StatusBadRequest)
+	case errors.Is(err, ErrCollectionCapacity):
+		w.WriteHeader(http.StatusInsufficientStorage)
+	case err != nil:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	default:
+		writeCollection(w, checksum)
+	}
 }
 
 type peerListener struct {

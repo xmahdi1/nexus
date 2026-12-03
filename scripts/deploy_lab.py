@@ -23,6 +23,9 @@ import sys
 import tempfile
 import time
 
+from ansible_collections_test import artifact
+from tools_image_lab import run_worker
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -298,12 +301,19 @@ def first_run(installation, env):
                     "NEXUS_LAB_SSH_CONTAINER": name,
                     "NEXUS_LAB_SSH_ADDRESS": ssh_host,
                 }
+                if (installation / "runtime" / "collections").is_dir():
+                    lock = artifact(Path(directory))
+                    fixture_env["NEXUS_LAB_COLLECTION"] = str(
+                        Path(directory) / (lock["sha256"] + ".tar.gz")
+                    )
                 subprocess.run(
                     ["node", str(ROOT / "scripts/onboarding_browser_smoke.mjs")],
                     env=fixture_env,
                     check=True,
                     timeout=90,
                 )
+                if "NEXUS_LAB_COLLECTION" in fixture_env:
+                    check_collection(installation, lock)
             finally:
                 server.shutdown()
                 server.server_close()
@@ -321,6 +331,54 @@ def first_run(installation, env):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+
+
+def check_collection(installation, lock):
+    config = json.loads((installation / "runtime" / "installation.json").read_text())
+    payload = {
+        "id": uuid.uuid4().hex,
+        "options": {
+            "mode": "apply",
+            "tags": [],
+            "skipTags": [],
+            "verbosity": 0,
+            "timeoutSeconds": 20,
+        },
+        "bundle": {
+            "main": "main.yml",
+            "variables": [],
+            "collections": [lock],
+            "files": {
+                "main.yml": """---
+- hosts: all
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - "lookup('file', playbook_dir + '/collections/ansible_collections/fixture/example/plugins/modules/example.py') == 'approved-fixture-code'"
+"""
+            },
+        },
+        "variables": {},
+        "targets": [
+            {
+                "serverId": "fixture",
+                "alias": "nexus_host_" + "a" * 64,
+                "host": "192.0.2.1",
+                "port": 22,
+                "user": "fixture",
+                "privateKey": "unused local fixture",
+                "knownHosts": "",
+            }
+        ],
+    }
+    worker = run_worker(
+        config["toolsImage"], payload, collection_cache=installation / "runtime" / "collections"
+    )
+    if worker.returncode != 0 or json.loads(worker.stdout).get("exitCode") != 0:
+        raise RuntimeError("The packaged worker could not use the staged collection.")
+    print("Staged Ansible collection passed checksum and offline worker installation.")
 
 
 def common(mode):

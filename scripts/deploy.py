@@ -103,9 +103,10 @@ def managed_tools_mounts(command, root, socket, helper, worker, uid, gid):
         "apiGid": gid,
         "toolsImage": worker,
         "vaultImage": VAULT_RUNTIME_IMAGE,
+        "collectionsDir": str(root / "collections"),
     }
     script = """umask 077
-mkdir -m 700 /install/state /install/socket
+mkdir -m 700 /install/state /install/socket /install/collections
 set -C
 cat > /install/installation.json
 chmod 444 /install/installation.json
@@ -166,6 +167,7 @@ chmod 750 /install/socket
       - ./runtime/installation.json:/etc/nexus-runtime/installation.json:ro
       - ./runtime/socket:/run/nexus-runtime
       - ./runtime/state:/var/lib/nexus-runtime
+      - ./runtime/collections:/var/lib/nexus-ansible/collections/artifacts
 """
 
 

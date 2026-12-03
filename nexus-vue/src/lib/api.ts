@@ -1089,13 +1089,14 @@ export interface InteractiveRun extends SupervisedRun {
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
+  const archive = body instanceof Blob ? body : undefined;
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
       signal: AbortSignal.timeout(60_000),
       credentials: 'include',
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body: body ? JSON.stringify(body) : undefined,
+      headers: body ? { 'Content-Type': archive ? 'application/gzip' : 'application/json' } : {},
+      body: archive ?? (body ? JSON.stringify(body) : undefined),
     });
   } catch (error) {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method))
@@ -1575,6 +1576,8 @@ export const api = {
       ),
   },
   ansible: {
+    stageCollection: (archive: File) =>
+      request<{ sha256: string }>('POST', '/automation/ansible/collections', archive),
     groups: () => request<Array<{ id: string; name: string }>>('GET', '/automation/ansible/groups'),
     preview: (groupId: string) =>
       request<AnsibleInventoryPreview>(

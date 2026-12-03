@@ -218,6 +218,23 @@ function addFile() {
 function addVariable() {
   schema.value.push({ name: '', kind: 'string', required: true, choices: [] });
 }
+async function stageCollection(event: Event, collection: AnsibleCollectionLock) {
+  const input = event.target as HTMLInputElement;
+  const archive = input.files?.[0];
+  input.value = '';
+  if (!archive || !editable.value || props.serverId) return;
+  if (archive.size > 8 * 1024 * 1024) {
+    error.value = 'Use a collection archive of 8 MiB or less.';
+    return;
+  }
+  await perform(async (_, version) => {
+    const { sha256 } = await api.ansible.stageCollection(archive);
+    if (current(version) && editable.value && collections.value.includes(collection)) {
+      collection.sha256 = sha256;
+      notice.value = 'Collection archive staged.';
+    }
+  });
+}
 function kindChanged(variable: AnsibleVariable) {
   if (variable.kind !== 'choice') variable.choices = [];
 }
@@ -667,10 +684,14 @@ onMounted(load);
         >
         <div class="space-y-2 border rounded p-3">
           <h4 class="font-medium text-sm">Collection locks</h4>
-          <p class="text-xs">
+          <p v-if="serverId" class="text-xs">
             Optional: up to four exact versions with SHA-256 archive checksums. Stage reviewed archives in the
             controller cache first. Each approved run installs them privately without downloads or system
             changes. All collection dependencies must be locked too.
+          </p>
+          <p v-else class="text-xs">
+            Upload a reviewed archive for each exact version and its dependencies. Approved jobs use these
+            archives offline.
           </p>
           <div v-for="(collection, index) in collections" :key="index" class="grid sm:grid-cols-2 gap-2">
             <label class="text-xs">Namespace<Input v-model="collection.namespace" :disabled="busy" /></label>
@@ -681,6 +702,15 @@ onMounted(load);
             <label class="text-xs"
               >Archive SHA-256<Input v-model="collection.sha256" :disabled="busy"
             /></label>
+            <label v-if="!serverId" class="text-xs">
+              Collection archive
+              <Input
+                type="file"
+                accept=".tar.gz,application/gzip"
+                :disabled="busy"
+                @change="stageCollection($event, collection)"
+              />
+            </label>
             <Button variant="outline" :disabled="busy" @click="collections.splice(index, 1)"
               >Remove collection lock</Button
             >

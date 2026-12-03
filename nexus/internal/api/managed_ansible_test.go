@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,8 +40,21 @@ func TestManagedAnsibleSettingsAndGlobalWorkspace(t *testing.T) {
 	defer client.Close()
 
 	var mutations atomic.Int32
+	var archives atomic.Int32
 	var latest atomic.Uint64
 	helper := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/ansible/collections" {
+			payload, err := io.ReadAll(r.Body)
+			if err != nil || r.Method != "POST" || r.Header.Get("Content-Type") != "application/gzip" {
+				t.Error("archive was not delivered to the fixed helper operation")
+				w.WriteHeader(400)
+				return
+			}
+			archives.Add(1)
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(payload))})
+			return
+		}
 		var request toolruntime.Request
 		if r.URL.Path != "/v1/component" || json.NewDecoder(r.Body).Decode(&request) != nil {
 			w.WriteHeader(400)
@@ -73,6 +89,21 @@ func TestManagedAnsibleSettingsAndGlobalWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := NewRouterWithManagedAnsible(database, cfg, nil, nil, runtime, client)
+	archive := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0}
+	upload := func(status int) {
+		t.Helper()
+		request := secureTestRequest("POST", "/api/automation/ansible/collections", strings.NewReader(string(archive)))
+		request.Header.Set("Content-Type", "application/gzip")
+		request.AddCookie(cookie)
+		result := httptest.NewRecorder()
+		router.ServeHTTP(result, request)
+		if result.Code != status {
+			t.Fatalf("collection staging returned %d, want %d", result.Code, status)
+		}
+		if status == 201 && !strings.Contains(result.Body.String(), fmt.Sprintf("%x", sha256.Sum256(archive))) {
+			t.Fatal("archive checksum was not returned")
+		}
+	}
 	var state struct {
 		features.State
 		Managed map[string]toolruntime.Status
@@ -112,7 +143,12 @@ func TestManagedAnsibleSettingsAndGlobalWorkspace(t *testing.T) {
 		}
 		if scope == "server" {
 			req("GET", "/api/automation/ansible/projects", "", 403)
+			upload(403)
 		}
+	}
+	upload(201)
+	if archives.Load() != 1 {
+		t.Fatal("unauthorized collection staging reached the helper")
 	}
 	req("POST", "/api/automation/ansible/projects", `{"name":"Shared playbooks"}`, 201)
 	req("GET", "/api/servers/dev/ansible/projects", "", 404)

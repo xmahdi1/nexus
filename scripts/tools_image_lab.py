@@ -15,7 +15,7 @@ DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 ENVIRONMENT = "/var/lib/nexus-ansible/environment"
 
 
-def run_worker(image, payload, network="none"):
+def run_worker(image, payload, network="none", collection_cache=None):
     name = "nexus-tools-worker-lab-" + uuid.uuid4().hex
     command = DOCKER + [
         "run",
@@ -50,6 +50,13 @@ def run_worker(image, payload, network="none"):
         "/tmp:rw,noexec,nosuid,nodev,size=8m",
         "--tmpfs",
         "/run/nexus-ansible-job:rw,exec,nosuid,nodev,size=512m,nr_inodes=32768,mode=0711",
+    ]
+    if collection_cache is not None:
+        command += [
+            "--mount",
+            f"type=bind,source={collection_cache},target=/var/lib/nexus-ansible/collections/artifacts,readonly",
+        ]
+    command += [
         "--entrypoint",
         "python3",
         image,
