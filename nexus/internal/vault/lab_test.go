@@ -3,6 +3,8 @@ package vault
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -117,8 +120,31 @@ func TestPersistentDisposableVault(t *testing.T) {
 		Keys []string `json:"keys_base64"`
 		Root string   `json:"root_token"`
 	}
-	initRequest, _ := json.Marshal(map[string]int{"secret_shares": 2*threshold - 1, "secret_threshold": threshold})
-	if json.Unmarshal(request("POST", "sys/init", "", initRequest), &initialized) != nil || len(initialized.Keys) != 2*threshold-1 || initialized.Root == "" {
+	if threshold == recoveryThreshold {
+		key, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal("could not create fixture recovery identity")
+		}
+		identity := BootstrapIdentity{Installation: nonce, Operation: nonce}
+		reserved := filepath.Join(t.TempDir(), "reserved")
+		journal := reserved + ".recovery"
+		err = InitializeManaged(ctx, &control, p, identity, key.PublicKey(),
+			func() error { return os.WriteFile(reserved, key.PublicKey().Bytes(), 0600) },
+			func(ciphertext []byte) error { return os.WriteFile(journal, ciphertext, 0600) },
+		)
+		if err != nil {
+			t.Fatal("managed bootstrap failed", err)
+		}
+		encrypted, err := os.ReadFile(journal)
+		if err != nil {
+			t.Fatal("encrypted fixture recovery material was not recorded")
+		}
+		kit, err := OpenRecoveryKit(identity, key, encrypted)
+		if err != nil || bytes.Contains(encrypted, []byte(kit.RootToken)) {
+			t.Fatal("recovery material was not delivered privately", err)
+		}
+		initialized.Keys, initialized.Root = kit.Shares, kit.RootToken
+	} else if json.Unmarshal(request("POST", "sys/init", "", []byte(`{"secret_shares":1,"secret_threshold":1}`)), &initialized) != nil || len(initialized.Keys) != 1 || initialized.Root == "" {
 		t.Fatal("fixture init failed")
 	}
 	unseal := func() {
