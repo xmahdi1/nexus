@@ -19,13 +19,14 @@ type Installation struct {
 	ToolsImage     string `json:"toolsImage"`
 	VaultImage     string `json:"vaultImage"`
 	CollectionsDir string `json:"collectionsDir,omitempty"`
+	VaultDir       string `json:"vaultDir,omitempty"`
 }
 
 var componentKind = regexp.MustCompile(`^[a-z][a-z-]{0,31}$`)
 var imageDigest = regexp.MustCompile(`^(?:[a-z0-9][a-z0-9._:/-]*@)?sha256:[a-f0-9]{64}$`)
 var installationFields = map[string]bool{
 	"format": true, "installationId": true, "apiUid": true, "apiGid": true,
-	"toolsImage": true, "vaultImage": true, "collectionsDir": true,
+	"toolsImage": true, "vaultImage": true, "collectionsDir": true, "vaultDir": true,
 }
 
 func ReadInstallation(data []byte) (Installation, error) {
@@ -33,12 +34,16 @@ func ReadInstallation(data []byte) (Installation, error) {
 	if len(data) > 4096 || decodeFields(data, &cfg, installationFields) != nil || cfg.Format != installationFormat || !operationID.MatchString(cfg.ID) || cfg.APIUID == 0 || cfg.APIGID == 0 || cfg.APIUID == ^uint32(0) || cfg.APIGID == ^uint32(0) || !imageDigest.MatchString(cfg.ToolsImage) || !imageDigest.MatchString(cfg.VaultImage) {
 		return Installation{}, ErrInput
 	}
-	dir := cfg.CollectionsDir
-	if dir != "" && (!filepath.IsAbs(dir) || filepath.Clean(dir) != dir ||
-		!strings.HasSuffix(dir, "/runtime/collections") || strings.ContainsAny(dir, "\x00\r\n")) {
+	if !validRuntimeDirectory(cfg.CollectionsDir, "/runtime/collections") ||
+		!validRuntimeDirectory(cfg.VaultDir, "/runtime/vault") {
 		return Installation{}, ErrInput
 	}
 	return cfg, nil
+}
+
+func validRuntimeDirectory(dir, suffix string) bool {
+	return dir == "" || filepath.IsAbs(dir) && filepath.Clean(dir) == dir &&
+		strings.HasSuffix(dir, suffix) && !strings.ContainsAny(dir, "\x00\r\n")
 }
 
 func (i Installation) labels(kind string) map[string]string {

@@ -48,7 +48,8 @@ class DeploymentTests(unittest.TestCase):
             self.assertNotIn(config["installationId"], " ".join(args))
             self.assertEqual(config["toolsImage"], worker)
             self.assertEqual(config["collectionsDir"], str(config_root / "collections"))
-            services = yaml.safe_load("services:\n  nexus:\n    volumes:\n" + mounts)["services"]
+            compose = yaml.safe_load("services:\n  nexus:\n    volumes:\n" + mounts)
+            services = compose["services"]
             api_mounts = services["nexus"]["volumes"]
             self.assertEqual(len(api_mounts), 2)
             self.assertTrue(all(mount.endswith(":ro") for mount in api_mounts))
@@ -58,13 +59,22 @@ class DeploymentTests(unittest.TestCase):
                     for mount in api_mounts
                 )
             )
-            self.assertEqual(services["tools-runtime"]["network_mode"], "none")
+            self.assertEqual(services["tools-runtime"]["networks"], ["vault-control"])
+            self.assertTrue(compose["networks"]["vault-control"]["internal"])
+            self.assertEqual(
+                compose["networks"]["vault-control"]["labels"]["io.nexus.installation"],
+                config["installationId"],
+            )
             self.assertEqual(
                 services["tools-runtime"]["volumes"][0]["target"], "/var/run/docker.sock"
             )
             self.assertFalse(services["tools-runtime"]["volumes"][0]["bind"]["create_host_path"])
             self.assertIn(
                 "./runtime/collections:/var/lib/nexus-ansible/collections/artifacts",
+                services["tools-runtime"]["volumes"],
+            )
+            self.assertIn(
+                "./runtime/vault/private:/var/lib/nexus-vault",
                 services["tools-runtime"]["volumes"],
             )
 

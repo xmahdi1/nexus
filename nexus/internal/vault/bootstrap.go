@@ -49,15 +49,75 @@ func readRecoveryKit(data []byte) (RecoveryKit, error) {
 	}
 	seen := map[string]bool{}
 	for _, share := range kit.Shares {
-		key, err := base64.StdEncoding.Strict().DecodeString(share)
-		size := len(key)
-		clear(key)
-		if err != nil || size < 16 || size > 128 || seen[share] {
+		if !validRecoveryShare(share) || seen[share] {
 			return RecoveryKit{}, errors.New("invalid Vault recovery shares")
 		}
 		seen[share] = true
 	}
 	return kit, nil
+}
+
+func validRecoveryShare(share string) bool {
+	if len(share) > 172 || strings.ContainsAny(share, "\r\n") {
+		return false
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(share)
+	defer clear(key)
+	return err == nil && len(key) >= 16 && len(key) <= 128
+}
+
+// UnsealManaged restores access using owner-held shares. Every request stays on
+// the same verified installation connection. It never keeps or logs the shares.
+func UnsealManaged(ctx context.Context, client *http.Client, p Profile, shares [2]string) error {
+	if client == nil || p.Validate() != nil || p.Namespace != "" || shares[0] == shares[1] ||
+		!validRecoveryShare(shares[0]) || !validRecoveryShare(shares[1]) {
+		return errors.New("two distinct Vault recovery shares are required")
+	}
+	managed := *client
+	managed.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	health, err := Inspect(ctx, &managed, p, "")
+	if err != nil || !health.Health.Initialized {
+		return errors.New("initialized Vault is unavailable")
+	}
+	if !health.Health.Sealed {
+		return nil
+	}
+	for _, share := range shares {
+		sealed, err := submitShare(ctx, &managed, p, share)
+		if err != nil {
+			return err
+		}
+		if !sealed {
+			return nil
+		}
+	}
+	return errors.New("Vault remains sealed")
+}
+
+func submitShare(ctx context.Context, client *http.Client, profile Profile, share string) (bool, error) {
+	body, _ := json.Marshal(map[string]string{"key": share})
+	defer clear(body)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, "https://"+profile.TLSName+"/v1/sys/unseal", bytes.NewReader(body))
+	if err != nil {
+		return true, errors.New("invalid Vault unseal request")
+	}
+	request.GetBody = nil
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return true, errors.New("Vault unseal outcome is unconfirmed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return true, errors.New("Vault did not accept the recovery share")
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, recoveryLimit+1))
+	defer clear(data)
+	var result struct{ Sealed *bool }
+	if err != nil || len(data) > recoveryLimit || json.Unmarshal(data, &result) != nil || result.Sealed == nil {
+		return true, errors.New("Vault unseal outcome is unconfirmed")
+	}
+	return *result.Sealed, nil
 }
 
 // InitializeManaged asks Vault to initialize exactly once. The caller must

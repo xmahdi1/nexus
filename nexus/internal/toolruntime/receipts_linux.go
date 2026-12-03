@@ -99,15 +99,20 @@ func privateDirectory(info os.FileInfo, uid uint32) bool {
 }
 
 func (s *receiptStore) privateFile(info os.FileInfo) bool {
+	return privateFileOwnedBy(info, s.uid)
+}
+
+func privateFileOwnedBy(info os.FileInfo, uid uint32) bool {
 	if info == nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		return false
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Uid == s.uid && stat.Nlink == 1
+	return ok && stat.Uid == uid && stat.Nlink == 1
 }
 
 func recordName(name string) bool {
-	return name == "installation.json" || name == "tools.json" || (strings.HasPrefix(name, "job-") && strings.HasSuffix(name, ".json") && operationID.MatchString(strings.TrimSuffix(strings.TrimPrefix(name, "job-"), ".json")))
+	return name == "installation.json" || name == "tools.json" || name == "vault-bootstrap.json" ||
+		(strings.HasPrefix(name, "job-") && strings.HasSuffix(name, ".json") && operationID.MatchString(strings.TrimSuffix(strings.TrimPrefix(name, "job-"), ".json")))
 }
 
 func (s *receiptStore) read(name string) ([]byte, error) {

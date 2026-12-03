@@ -59,7 +59,7 @@ func (s Status) valid() bool {
 		return false
 	}
 	switch s.Reason {
-	case "", "unavailable", "ownership_conflict", "operation_uncertain", "capacity", "unsupported", "health_check", "sealed":
+	case "", "unavailable", "ownership_conflict", "operation_uncertain", "capacity", "unsupported", "health_check", "sealed", "uninitialized":
 	default:
 		return false
 	}

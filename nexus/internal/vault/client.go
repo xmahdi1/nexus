@@ -61,10 +61,11 @@ func (p Profile) Validate() error {
 }
 
 type Health struct {
-	Initialized bool `json:"initialized"`
-	Sealed      bool `json:"sealed"`
-	Standby     bool `json:"standby"`
-	Status      int  `json:"status"`
+	Initialized bool   `json:"initialized"`
+	Sealed      bool   `json:"sealed"`
+	Standby     bool   `json:"standby"`
+	Status      int    `json:"status"`
+	Version     string `json:"-"`
 }
 type Mount struct {
 	Path        string `json:"path"`
@@ -154,9 +155,10 @@ func Inspect(ctx context.Context, client *http.Client, p Profile, token string) 
 		return result, errors.New("invalid Vault token")
 	}
 	var health struct {
-		Initialized *bool `json:"initialized"`
-		Sealed      *bool `json:"sealed"`
-		Standby     *bool `json:"standby"`
+		Initialized *bool  `json:"initialized"`
+		Sealed      *bool  `json:"sealed"`
+		Standby     *bool  `json:"standby"`
+		Version     string `json:"version"`
 	}
 	code, err := read(ctx, client, p, "/v1/sys/health", "", &health)
 	if err != nil {
@@ -169,6 +171,9 @@ func Inspect(ctx context.Context, client *http.Client, p Profile, token string) 
 	result.Health.Sealed = *health.Sealed
 	result.Health.Standby = *health.Standby
 	result.Health.Status = code
+	if len(health.Version) <= 64 && namePattern.MatchString(health.Version) {
+		result.Health.Version = health.Version
+	}
 	switch code {
 	case 200, 429, 472, 473, 501, 503, 530:
 	default:

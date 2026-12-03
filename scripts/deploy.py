@@ -97,22 +97,26 @@ def managed_tools_mounts(command, root, socket, helper, worker, uid, gid):
     root.mkdir(mode=0o700)
     if os.getuid() == 0:
         os.chown(root, uid, gid)
+    installation = secrets.token_hex(16)
     configuration = {
         "format": 1,
-        "installationId": secrets.token_hex(16),
+        "installationId": installation,
         "apiUid": uid,
         "apiGid": gid,
         "toolsImage": worker,
         "vaultImage": VAULT_RUNTIME_IMAGE,
         "collectionsDir": str(root / "collections"),
+        "vaultDir": str(root / "vault"),
     }
     script = """umask 077
 mkdir -m 700 /install/state /install/socket /install/collections
+mkdir -m 700 /install/vault /install/vault/private /install/vault/data
 set -C
 cat > /install/installation.json
 chmod 444 /install/installation.json
 chown "0:$1" /install/socket
 chmod 750 /install/socket
+chown 100:1000 /install/vault/data
 """
     command(
         [
@@ -149,7 +153,10 @@ chmod 750 /install/socket
   tools-runtime:
     image: {helper}
     restart: unless-stopped
-    network_mode: none
+    networks: [vault-control]
+    labels:
+      io.nexus.installation: "{installation}"
+      io.nexus.component: vault-controller
     read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN]
@@ -169,6 +176,14 @@ chmod 750 /install/socket
       - ./runtime/socket:/run/nexus-runtime
       - ./runtime/state:/var/lib/nexus-runtime
       - ./runtime/collections:/var/lib/nexus-ansible/collections/artifacts
+      - ./runtime/vault/private:/var/lib/nexus-vault
+networks:
+  vault-control:
+    name: nexus-{installation}-vault
+    internal: true
+    labels:
+      io.nexus.installation: "{installation}"
+      io.nexus.component: vault-network
 """
 
 
@@ -258,6 +273,7 @@ def main():
     )
     if destination.is_symlink() or any(parent.is_symlink() for parent in destination.parents):
         raise RuntimeError("Installation directory must not use symlinks.")
+    destination = Path(os.path.normpath(destination))
     if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
         raise RuntimeError(
             "Choose a new empty directory. Existing installations are never overwritten."

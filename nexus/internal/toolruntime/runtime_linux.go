@@ -27,6 +27,7 @@ type toolsRecord struct {
 	Vault          componentRecord `json:"vault"`
 	Network        networkRecord   `json:"network"`
 	AnsibleImageID string          `json:"ansibleImageId,omitempty"`
+	VaultService   vaultService    `json:"vaultService"`
 }
 
 type jobReceipt struct {
@@ -44,15 +45,16 @@ type jobReceipt struct {
 // DockerRuntime owns only this installation's fixed tool sandboxes. It never
 // accepts a command or Docker configuration and never persists job stdin.
 type DockerRuntime struct {
-	cfg    Installation
-	engine *engine
-	store  *receiptStore
-	tools  toolsRecord
-	mu     chan struct{}
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	active map[string]bool
+	cfg       Installation
+	engine    *engine
+	store     *receiptStore
+	tools     toolsRecord
+	mu        chan struct{}
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	active    map[string]bool
+	vaultRoot string
 }
 
 func OpenDockerRuntime(ctx context.Context, cfg Installation, statePath string) (*DockerRuntime, error) {
@@ -72,7 +74,7 @@ func openDockerRuntime(ctx context.Context, cfg Installation, statePath string, 
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
-	r := &DockerRuntime{cfg: cfg, store: store, engine: newEngine(), mu: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, active: map[string]bool{}}
+	r := &DockerRuntime{cfg: cfg, store: store, engine: newEngine(), mu: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, active: map[string]bool{}, vaultRoot: "/var/lib/nexus-vault"}
 	complete := false
 	defer func() {
 		if !complete {
@@ -161,10 +163,7 @@ func (r *DockerRuntime) Reconcile(ctx context.Context, request Request) (Status,
 	}
 	status := Status{Revision: record.Revision, Requested: record.Requested, State: "disabled"}
 	if request.Tool == "vault" {
-		if record.Requested {
-			status.State, status.Reason = "degraded", "unsupported"
-		}
-		return status, nil
+		return r.reconcileVault(ctx, request.Action, status), nil
 	}
 	if !record.Requested {
 		active, _, err := r.capacity()

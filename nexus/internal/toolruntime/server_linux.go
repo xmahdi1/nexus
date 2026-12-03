@@ -2,6 +2,7 @@ package toolruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -18,6 +19,11 @@ type Backend interface {
 	Reconcile(context.Context, Request) (Status, error)
 }
 
+type vaultBootstrapBackend interface {
+	BootstrapVault(context.Context, VaultBootstrapRequest) ([]byte, error)
+	UnsealVault(context.Context, VaultUnsealRequest) error
+}
+
 type Server struct {
 	APIUID  uint32
 	Backend Backend
@@ -25,6 +31,7 @@ type Server struct {
 	// ToolsImage comes only from the read-only installation configuration.
 	ToolsImage  string
 	collections *collectionCache
+	vault       vaultBootstrapBackend
 }
 
 // Serve accepts only kernel-authenticated Unix peers with the configured API
@@ -57,7 +64,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"protocol":1,"operationId":"","error":"` + reason + `"}`))
 	}
-	if (r.URL.Path != "/v1/component" && r.URL.Path != "/v1/ansible/job" && r.URL.Path != collectionRoute) || r.URL.RawQuery != "" {
+	if (r.URL.Path != "/v1/component" && r.URL.Path != "/v1/ansible/job" && r.URL.Path != collectionRoute &&
+		r.URL.Path != vaultBootstrapRoute && r.URL.Path != vaultUnsealRoute) || r.URL.RawQuery != "" {
 		fail(404, "not_found")
 		return
 	}
@@ -77,6 +85,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleJob(w, r)
 		return
 	}
+	if r.URL.Path == vaultBootstrapRoute {
+		s.handleVaultBootstrap(w, r)
+		return
+	}
+	if r.URL.Path == vaultUnsealRoute {
+		s.handleVaultUnseal(w, r)
+		return
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	var request Request
 	if err != nil || decode(data, &request) != nil || !request.valid() {
@@ -91,6 +107,44 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeResponse(w, response{Protocol: Protocol, OperationID: request.OperationID, Status: &status})
+}
+
+func (s *Server) handleVaultBootstrap(w http.ResponseWriter, r *http.Request) {
+	if s.vault == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
+	var request VaultBootstrapRequest
+	if err != nil || decodeFields(data, &request, vaultBootstrapFields) != nil || !request.valid() {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	envelope, err := s.vault.BootstrapVault(r.Context(), request)
+	if err != nil || len(envelope) <= 48 || len(envelope) > maxVaultEnvelope {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(vaultBootstrapResponse{Protocol: Protocol, OperationID: request.OperationID, Envelope: envelope})
+}
+
+func (s *Server) handleVaultUnseal(w http.ResponseWriter, r *http.Request) {
+	if s.vault == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
+	defer clear(data)
+	var request VaultUnsealRequest
+	if err != nil || decodeFields(data, &request, vaultUnsealFields) != nil || !request.valid() {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if s.vault.UnsealVault(r.Context(), request) != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(vaultUnsealResponse{Protocol: Protocol, Unsealed: true})
 }
 
 func (s *Server) handleCollection(w http.ResponseWriter, r *http.Request) {

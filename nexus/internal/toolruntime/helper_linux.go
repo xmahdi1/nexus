@@ -59,6 +59,9 @@ func ServeHelper(ctx context.Context) error {
 	}
 	defer listener.Close()
 	server := Server{APIUID: cfg.APIUID, ToolsImage: cfg.ToolsImage, Backend: runtime, Jobs: runtime}
+	if cfg.VaultDir != "" {
+		server.vault = runtime
+	}
 	if cfg.CollectionsDir != "" {
 		cache, err := openCollectionCache(collectionCachePath, 0)
 		if err != nil {
