@@ -3,6 +3,7 @@ package vault
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -53,6 +54,21 @@ func TestPersistentDisposableVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
+	threshold := 1
+	if certFile := os.Getenv("NEXUS_VAULT_LAB_CLIENT_CERT"); certFile != "" {
+		unsigned := *client
+		unsigned.Transport = client.Transport.(*http.Transport).Clone()
+		if _, err := Inspect(t.Context(), &unsigned, p, ""); err == nil {
+			t.Fatal("the listener accepted a client without an identity")
+		}
+		unsigned.CloseIdleConnections()
+		identity, err := tls.LoadX509KeyPair(certFile, os.Getenv("NEXUS_VAULT_LAB_CLIENT_KEY"))
+		if err != nil {
+			t.Fatal("disposable client identity unavailable")
+		}
+		client.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{identity}
+		threshold = 2
+	}
 	// Operator initialization/restore are fixture setup, outside the read-only
 	// adapter. They legitimately take longer than its bounded inspection calls.
 	control := *client
@@ -101,14 +117,20 @@ func TestPersistentDisposableVault(t *testing.T) {
 		Keys []string `json:"keys_base64"`
 		Root string   `json:"root_token"`
 	}
-	if json.Unmarshal(request("POST", "sys/init", "", []byte(`{"secret_shares":1,"secret_threshold":1}`)), &initialized) != nil || len(initialized.Keys) != 1 || initialized.Root == "" {
+	initRequest, _ := json.Marshal(map[string]int{"secret_shares": 2*threshold - 1, "secret_threshold": threshold})
+	if json.Unmarshal(request("POST", "sys/init", "", initRequest), &initialized) != nil || len(initialized.Keys) != 2*threshold-1 || initialized.Root == "" {
 		t.Fatal("fixture init failed")
 	}
 	unseal := func() {
 		t.Helper()
-		data, _ := json.Marshal(map[string]string{"key": initialized.Keys[0]})
-		defer clear(data)
-		request("POST", "sys/unseal", "", data)
+		for i, share := range initialized.Keys[:threshold] {
+			data, _ := json.Marshal(map[string]string{"key": share})
+			request("POST", "sys/unseal", "", data)
+			clear(data)
+			if i+1 < threshold && !observe("").Health.Sealed {
+				t.Fatal("Vault opened without its required shares")
+			}
+		}
 		deadline := time.Now().Add(15 * time.Second)
 		for time.Now().Before(deadline) {
 			state, err := Inspect(ctx, client, p, "")

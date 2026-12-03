@@ -71,7 +71,12 @@ def main():
     parser.add_argument(
         "profile", choices=["vault", "certificates", "ansible", "backups", "runner"]
     )
+    parser.add_argument(
+        "--client-auth", action="store_true", help="Run the Vault client identity fixture"
+    )
     args = parser.parse_args()
+    if args.client_auth and args.profile != "vault":
+        parser.error("--client-auth requires the Vault profile")
     # Fixture subprocesses generate their own random credentials. Never inherit
     # an operator's NEXUS_* deployment settings into an adapter test.
     for key in list(os.environ):
@@ -84,9 +89,9 @@ def main():
             "hashicorp/vault:2.0.4@sha256:5be49781ecf78bfe775c5309c6a4d9f4e9e040b6c885c99eb2b12fb69855e1a2",
             "postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32",
         ]
-        for ref in refs:
+        for ref in [refs[0], refs[-1]] if args.client_auth else refs:
             run(["docker", "pull", ref], timeout=600)
-        lab("vault", "--matrix")
+        lab("vault", "--client-auth" if args.client_auth else "--matrix")
     elif args.profile == "certificates":
         image("pebble")
         image("challenges")
