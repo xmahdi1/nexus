@@ -29,11 +29,16 @@ import (
 	"github.com/xmahdi1/nexus/internal/static"
 	"github.com/xmahdi1/nexus/internal/templates"
 	"github.com/xmahdi1/nexus/internal/terminal"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
 	"github.com/xmahdi1/nexus/internal/vault"
 	"gorm.io/gorm"
 )
 
 func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor) http.Handler {
+	return NewRouterWithManagedAnsible(db, cfg, pool, mon, nil, nil)
+}
+
+func NewRouterWithManagedAnsible(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor, managed *ansible.Runtime, runtimeClient *toolruntime.Client) http.Handler {
 	nexusMW.SetTrustProxy(cfg.TrustProxy)
 
 	r := chi.NewRouter()
@@ -51,7 +56,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 
 	authH := handlers.NewAuthHandler(cfg, db)
 	policyH := handlers.NewAuthorizationHandler(db, cfg)
-	toolsH := &handlers.ToolSettingsHandler{DB: db, Config: cfg}
+	toolsH := &handlers.ToolSettingsHandler{DB: db, Config: cfg, Runtime: runtimeClient}
 	accountsH := handlers.NewAccountHandler(db, cfg)
 	serversH := handlers.NewServersHandler(db, cfg.EncryptionKey, pool, mon)
 	metricsH := metrics.NewHandler(db, cfg.EncryptionKey, pool)
@@ -118,8 +123,19 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 		} {
 			r.Method(route.method, route.path, nexusMW.AnsibleRateLimit(githubH.Serve(route.action)))
 		}
-		projectsH := &handlers.AnsibleProjectsHandler{Service: &ansible.Service{DB: db, Key: cfg.EncryptionKey, Sessions: auth.NewService(db, cfg), Enabled: cfg.AutomationEnabled, VaultEnabled: cfg.VaultEnabled, Repositories: githubService}}
-		ansibleRunsH := &handlers.AnsibleRunsHandler{Runtime: ansible.NewRuntime(projectsH.Service, pool, cfg.OperationSupervisionEnabled)}
+		ansibleRuntime := managed
+		ansiblePath := func(path string) string { return path }
+		if ansibleRuntime == nil {
+			projects := &ansible.Service{DB: db, Key: cfg.EncryptionKey, Sessions: auth.NewService(db, cfg), Enabled: cfg.AutomationEnabled, VaultEnabled: cfg.VaultEnabled, Repositories: githubService}
+			ansibleRuntime = ansible.NewRuntime(projects, pool, cfg.OperationSupervisionEnabled)
+		} else {
+			ansibleRuntime.Repositories = githubService
+			ansiblePath = func(path string) string {
+				return "/api/automation/ansible" + strings.TrimPrefix(path, "/api/servers/{id}/ansible")
+			}
+		}
+		projectsH := &handlers.AnsibleProjectsHandler{Service: ansibleRuntime.Service}
+		ansibleRunsH := &handlers.AnsibleRunsHandler{Runtime: ansibleRuntime}
 		for _, route := range []struct{ method, path, action string }{
 			{"GET", "/api/servers/{id}/ansible/queue", "queue"},
 			{"POST", "/api/servers/{id}/ansible/plans/{planId}/queue", "enqueue"},
@@ -130,7 +146,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 			{"POST", "/api/servers/{id}/ansible/runs/{rid}/cancel", "cancel"},
 			{"DELETE", "/api/servers/{id}/ansible/runs/{rid}/artifacts", "release"},
 		} {
-			r.Method(route.method, route.path, nexusMW.AnsibleRateLimit(ansibleRunsH.Serve(route.action)))
+			r.Method(route.method, ansiblePath(route.path), nexusMW.AnsibleRateLimit(ansibleRunsH.Serve(route.action)))
 		}
 		for _, route := range []struct{ method, path, action string }{
 			{"GET", "/api/servers/{id}/ansible/schedules", "schedules"},
@@ -159,7 +175,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 			{"POST", "/api/servers/{id}/ansible/plans/{planId}/approve", "approve"},
 			{"POST", "/api/servers/{id}/ansible/plans/{planId}/cancel", "cancel"},
 		} {
-			r.Method(route.method, route.path, nexusMW.AnsibleRateLimit(projectsH.Serve(route.action)))
+			r.Method(route.method, ansiblePath(route.path), nexusMW.AnsibleRateLimit(projectsH.Serve(route.action)))
 		}
 		backupsH := &handlers.BackupsHandler{Runtime: backups.Configured(db, cfg, pool)}
 		for _, prefix := range []string{"/api/servers/{id}/backups", "/api/backups/nexus"} {
@@ -200,7 +216,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 		r.Get("/api/settings/tools", toolsH.Read)
 		r.Put("/api/settings/tools/{tool}", toolsH.Update)
 		for _, action := range remoteaction.Catalog() {
-			if action.ID == "github-runner" {
+			if action.ID == "github-runner" || (managed != nil && strings.HasPrefix(action.ID, "ansible-environment-")) {
 				continue
 			}
 			r.Post("/api/servers/{id}/operations/"+action.Route, operationsH.Start(action.ID))

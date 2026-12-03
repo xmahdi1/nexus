@@ -17,6 +17,7 @@ type RepositoryReader interface {
 	ReadProject(context.Context, *auth.Access, string, string, string, []string) (githubactions.ProjectSnapshot, error)
 }
 type RevisionSource struct {
+	ServerID     string `json:"serverId,omitempty"`
 	ConnectionID string `json:"connectionId"`
 	RepositoryID int64  `json:"repositoryId"`
 	CommitSHA    string `json:"commitSha"`
@@ -30,17 +31,35 @@ func validRevisionSource(row Revision, source *RevisionSource) bool {
 }
 
 type RepositoryImport struct {
-	ConnectionID string           `json:"connectionId"`
-	CommitSHA    string           `json:"commitSha"`
-	Main         string           `json:"main"`
-	Paths        []string         `json:"paths"`
-	Variables    []Variable       `json:"variables"`
-	Collections  []CollectionLock `json:"collections,omitempty"`
+	SourceServerID string           `json:"sourceServerId,omitempty"`
+	ConnectionID   string           `json:"connectionId"`
+	CommitSHA      string           `json:"commitSha"`
+	Main           string           `json:"main"`
+	Paths          []string         `json:"paths"`
+	Variables      []Variable       `json:"variables"`
+	Collections    []CollectionLock `json:"collections,omitempty"`
 }
 
 func (s *Service) ImportRevision(ctx context.Context, a *auth.Access, server, project string, input RepositoryImport) (Revision, error) {
-	if err := s.require(a, server, true, "ansible.projects.manage", "github.projects.read", "secrets.create", "secrets.use"); err != nil {
+	if err := s.require(a, server, true, "ansible.projects.manage", "secrets.create", "secrets.use"); err != nil {
 		return Revision{}, err
+	}
+	sourceServer := server
+	if server == "" {
+		sourceServer = input.SourceServerID
+		if !idPattern.MatchString(sourceServer) {
+			return Revision{}, ErrInput
+		}
+	} else if input.SourceServerID != "" && input.SourceServerID != server {
+		return Revision{}, ErrInput
+	}
+	if err := s.require(a, sourceServer, true, "github.projects.read", "secrets.use"); err != nil {
+		return Revision{}, err
+	}
+	if server == "" {
+		if err := s.require(a, sourceServer, false, "servers.read"); err != nil {
+			return Revision{}, err
+		}
 	}
 	if s.Repositories == nil || !githubactions.ValidCommitSHA(input.CommitSHA) || !githubactions.ValidRequestID(input.ConnectionID) || len(input.Paths) < 1 || len(input.Paths) > 32 {
 		return Revision{}, ErrInput
@@ -59,7 +78,7 @@ func (s *Service) ImportRevision(ctx context.Context, a *auth.Access, server, pr
 		}
 		selected[name] = true
 	}
-	snapshot, err := s.Repositories.ReadProject(ctx, a, server, input.ConnectionID, input.CommitSHA, input.Paths)
+	snapshot, err := s.Repositories.ReadProject(ctx, a, sourceServer, input.ConnectionID, input.CommitSHA, input.Paths)
 	if err != nil {
 		switch {
 		case errors.Is(err, githubactions.ErrDenied):
@@ -83,7 +102,7 @@ func (s *Service) ImportRevision(ctx context.Context, a *auth.Access, server, pr
 		}
 	}
 	bundle := Bundle{Main: input.Main, Files: snapshot.Files, Variables: input.Variables, Collections: input.Collections}
-	return s.createRevision(a, server, project, bundle, &RevisionSource{ConnectionID: input.ConnectionID, RepositoryID: snapshot.Repository.ID, CommitSHA: snapshot.CommitSHA})
+	return s.createRevision(a, server, project, bundle, &RevisionSource{ServerID: sourceServer, ConnectionID: input.ConnectionID, RepositoryID: snapshot.Repository.ID, CommitSHA: snapshot.CommitSHA})
 }
 
 type ProjectTemplate struct {

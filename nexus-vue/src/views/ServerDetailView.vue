@@ -114,7 +114,7 @@ const tabPermissions: Record<string, string[]> = {
   tasks: ['jobs.read', 'logs.read'],
   firewall: ['firewall.read', 'network.read'],
 };
-const automationEnabled = computed(() => featureFlags.value.ansible);
+const automationEnabled = computed(() => featureFlags.value.ansible && !featureFlags.value.managedAnsible);
 const inventoryEnabled = computed(() => featureFlags.value.inventory);
 const vaultEnabled = computed(() => featureFlags.value.vault);
 const backupsEnabled = computed(() => featureFlags.value.backups);

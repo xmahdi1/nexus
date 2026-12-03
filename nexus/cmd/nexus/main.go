@@ -28,11 +28,25 @@ import (
 	"github.com/xmahdi1/nexus/internal/scheduler"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
 	"github.com/xmahdi1/nexus/internal/static"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
 )
 
 var mountFrontend = func(r http.Handler, cfg *config.Config) http.Handler { return r }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "runtime-health" {
+		client, _, err := toolruntime.LocalClient()
+		if err != nil || client == nil {
+			log.Fatal("Managed tools installation configuration is unavailable.")
+		}
+		defer client.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := client.Call(ctx, toolruntime.Request{Protocol: toolruntime.Protocol, Tool: "ansible", Action: "inspect"}); err != nil {
+			log.Fatal("Managed tool runtime is unavailable.")
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "api-catalog" {
 		if err := json.NewEncoder(os.Stdout).Encode(struct {
 			Build  buildinfo.Info         `json:"build"`
@@ -152,10 +166,27 @@ func main() {
 	sched.Start()
 	(&inventory.Service{DB: database, EnabledDefault: &cfg.InventoryEnabled, Adapter: &inventory.SSHAdapter{DB: database, Key: cfg.EncryptionKey, Pool: pool}}).Run(ctx)
 	operations.New(database, cfg.EncryptionKey, pool, auth.NewService(database, cfg), cfg.OperationSupervisionEnabled, cfg.AutomationEnabled).Run(ctx)
-	ansible.NewRuntime(&ansible.Service{DB: database, Key: cfg.EncryptionKey, Sessions: auth.NewService(database, cfg), Enabled: cfg.AutomationEnabled, VaultEnabled: cfg.VaultEnabled}, pool, cfg.OperationSupervisionEnabled).Run(ctx)
+	runtimeClient, installation, err := toolruntime.LocalClient()
+	if err != nil {
+		log.Fatal("Managed tools installation configuration is unavailable.")
+	}
+	projects := &ansible.Service{DB: database, Key: cfg.EncryptionKey, Sessions: auth.NewService(database, cfg), Enabled: cfg.AutomationEnabled, VaultEnabled: cfg.VaultEnabled}
+	var managed *ansible.Runtime
+	if runtimeClient != nil {
+		defer runtimeClient.Close()
+		managed, err = ansible.NewManagedRuntime(projects, pool, cfg.OperationSupervisionEnabled, runtimeClient, installation.ToolsImage)
+		if err != nil {
+			log.Fatal("Managed Ansible worker configuration is invalid.")
+		}
+	} else {
+		ansible.NewRuntime(projects, pool, cfg.OperationSupervisionEnabled).Run(ctx)
+	}
 
 	backups.Configured(database, cfg, pool).Run(ctx)
-	router := api.NewRouter(database, cfg, pool, mon)
+	router := api.NewRouterWithManagedAnsible(database, cfg, pool, mon, managed, runtimeClient)
+	if managed != nil {
+		managed.Run(ctx)
+	}
 	handler := mountFrontend(router, cfg)
 
 	addr := net.JoinHostPort(cfg.BindAddress, cfg.Port)

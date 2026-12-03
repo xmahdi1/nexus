@@ -129,22 +129,26 @@ func (runtime *Runtime) privateInput(ctx context.Context, plan Plan, identity st
 	if err != nil {
 		return nil, err
 	}
-	var controller models.Server
-	if err := runtime.DB.First(&controller, "id=?", plan.ServerID).Error; err != nil {
-		return nil, err
-	}
-	frozen, err := target(controller)
-	if err != nil || frozen.Fingerprint != cfg.Controller.Fingerprint {
-		return nil, ErrConflict
-	}
-	controllerKey, err := nexuscrypto.Decrypt(runtime.Key, controller.PrivateKeyEnc)
-	if err != nil {
-		return nil, ErrDenied
-	}
-	defer clear(controllerKey)
-	controllerSigner, err := ssh.ParsePrivateKey(controllerKey)
-	if err != nil {
-		return nil, errors.New("controller SSH credential unavailable")
+	var controllerPublicKey []byte
+	if plan.ServerID != "" {
+		var controller models.Server
+		if err := runtime.DB.First(&controller, "id=?", plan.ServerID).Error; err != nil {
+			return nil, err
+		}
+		frozen, err := target(controller)
+		if err != nil || frozen.Fingerprint != cfg.Controller.Fingerprint {
+			return nil, ErrConflict
+		}
+		controllerKey, err := nexuscrypto.Decrypt(runtime.Key, controller.PrivateKeyEnc)
+		if err != nil {
+			return nil, ErrDenied
+		}
+		defer clear(controllerKey)
+		signer, err := ssh.ParsePrivateKey(controllerKey)
+		if err != nil {
+			return nil, errors.New("controller SSH credential unavailable")
+		}
+		controllerPublicKey = signer.PublicKey().Marshal()
 	}
 	input := struct {
 		ID            string          `json:"id"`
@@ -170,10 +174,12 @@ func (runtime *Runtime) privateInput(ctx context.Context, plan Plan, identity st
 		if err != nil {
 			return nil, ErrDenied
 		}
-		signer, err := ssh.ParsePrivateKey(key)
-		if err != nil || string(signer.PublicKey().Marshal()) == string(controllerSigner.PublicKey().Marshal()) {
-			clear(key)
-			return nil, errors.New("targets need SSH credentials distinct from the controller credential")
+		if len(controllerPublicKey) != 0 {
+			signer, err := ssh.ParsePrivateKey(key)
+			if err != nil || string(signer.PublicKey().Marshal()) == string(controllerPublicKey) {
+				clear(key)
+				return nil, errors.New("targets need SSH credentials distinct from the controller credential")
+			}
 		}
 		resolved, err := freshTarget(ctx, server, key)
 		clear(key)

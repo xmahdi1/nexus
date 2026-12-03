@@ -628,6 +628,7 @@ onMounted(load);
         :server-id="serverId"
         :project-id="project.id"
         :bundle="{ main, files, variables: schema, collections }"
+        :servers="servers"
         @load="useTemplate"
         @imported="importedRevision"
       />
@@ -740,9 +741,8 @@ onMounted(load);
           <Button variant="outline" :disabled="busy" @click="activePresetId = ''">Edit selection</Button>
         </p>
         <p class="text-sm text-muted-foreground">
-          Load or publish a revision, then select targets. The controller is excluded. Every selected host
-          needs a verified SSH host-key pin and execution authority. New group members will not join this
-          plan.
+          Load or publish a revision, then select targets. Every selected host needs a verified SSH host-key
+          pin and execution authority. New group members will not join this plan.
         </p>
         <div class="flex gap-2">
           <select

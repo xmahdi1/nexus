@@ -6,13 +6,19 @@ import {
   type AnsibleProjectTemplate,
   type AnsibleRevision,
   type GitHubConnection,
+  type Server,
 } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { checkAnsibleBundle } from '@/lib/ansible-checks';
 import { useConfirm } from '@/composables/useConfirm';
 import Button from './ui/Button.vue';
 import Input from './ui/Input.vue';
-const props = defineProps<{ serverId: string; projectId: string; bundle: AnsibleBundle }>();
+const props = defineProps<{
+  serverId: string;
+  projectId: string;
+  bundle: AnsibleBundle;
+  servers?: Server[];
+}>();
 const emit = defineEmits<{ load: [bundle: AnsibleBundle]; imported: [revision: AnsibleRevision] }>();
 const { confirm } = useConfirm();
 const templates = ref<AnsibleProjectTemplate[]>([]),
@@ -20,6 +26,7 @@ const templates = ref<AnsibleProjectTemplate[]>([]),
 const templateId = ref(''),
   name = ref(''),
   connectionId = ref(''),
+  sourceHost = ref(''),
   commitSha = ref(''),
   paths = ref('main.yml'),
   main = ref('main.yml');
@@ -32,12 +39,24 @@ const editable = computed(() => can('ansible.projects.manage', props.serverId));
 const revealable = computed(
   () => can('ansible.projects.read', props.serverId) && can('secrets.reveal', props.serverId),
 );
+const sourceChoices = computed(() =>
+  (props.servers ?? []).filter(({ id }) =>
+    ['servers.read', 'github.projects.read', 'github.actions.read', 'secrets.use'].every((p) => can(p, id)),
+  ),
+);
+const source = computed(() => props.serverId || sourceHost.value);
 const importable = computed(
   () =>
     editable.value &&
-    can('github.projects.read', props.serverId) &&
+    (props.serverId ? can('github.projects.read', props.serverId) : sourceChoices.value.length > 0) &&
     can('secrets.use', props.serverId) &&
     can('secrets.create', props.serverId),
+);
+const canReadSource = computed(
+  () =>
+    importable.value &&
+    !!source.value &&
+    (!!props.serverId || sourceChoices.value.some(({ id }) => id === source.value)),
 );
 const checks = computed(() => checkAnsibleBundle(props.bundle));
 function clear() {
@@ -58,6 +77,8 @@ watch(
       editable.value,
       revealable.value,
       importable.value,
+      source.value,
+      canReadSource.value,
       can('secrets.create', props.serverId),
     ].join(','),
   clear,
@@ -162,17 +183,18 @@ async function archiveTemplate() {
   });
 }
 async function listRepositories() {
-  if (importable.value)
+  if (canReadSource.value)
     await perform(async (version) => {
-      const rows = await api.githubActions.connections(props.serverId);
-      if (current(version) && importable.value) repositories.value = rows;
+      const rows = await api.githubActions.connections(source.value);
+      if (current(version) && canReadSource.value) repositories.value = rows;
     });
 }
 async function importRevision() {
-  if (!importable.value || !connectionId.value) return;
+  if (!canReadSource.value || !connectionId.value) return;
   const before = generation,
     id = props.projectId;
   const input = {
+    ...(props.serverId ? {} : { sourceServerId: source.value }),
     connectionId: connectionId.value,
     commitSha: commitSha.value.trim(),
     main: main.value.trim(),
@@ -192,10 +214,10 @@ async function importRevision() {
     }))
   )
     return;
-  if (!current(before) || busy.value || !importable.value) return;
+  if (!current(before) || busy.value || !canReadSource.value) return;
   await perform(async (version) => {
     const result = await api.playbooks.importRevision(props.serverId, id, input);
-    if (current(version) && importable.value) {
+    if (current(version) && canReadSource.value) {
       emit('imported', result);
       notice.value = 'Imported a saved revision. Load and review its content before preparing a plan.';
     }
@@ -253,12 +275,21 @@ async function importRevision() {
     <details v-if="importable" class="border rounded p-3 space-y-3">
       <summary>Import files from GitHub</summary>
       <p class="text-sm">
-        Use a repository App connection saved for this controller scope with Contents read and the
-        github-projects-reader role. Enter an exact commit SHA and one path per line. Regular files only; no
-        symlinks, submodules, hidden paths or ansible.cfg. Limits: 32 files, 16 KiB per file, 32 KiB combined.
-        The repository tree must fit the bounded GitHub response.
+        Use a repository App connection with Contents read and the github-projects-reader role. Enter an exact
+        commit SHA and one path per line. Regular files only; no symlinks, submodules, hidden paths or
+        ansible.cfg. Limits: 32 files, 16 KiB per file, 32 KiB combined. The repository tree must fit the
+        bounded GitHub response.
       </p>
-      <Button variant="outline" :disabled="busy" @click="listRepositories"
+      <label v-if="!serverId" class="block text-sm">
+        Source server
+        <select v-model="sourceHost" :disabled="busy" class="block w-full border rounded bg-background p-2">
+          <option value="">Choose a source server</option>
+          <option v-for="server in sourceChoices" :key="server.id" :value="server.id">
+            {{ server.name }}
+          </option>
+        </select>
+      </label>
+      <Button variant="outline" :disabled="busy || !canReadSource" @click="listRepositories"
         >Load repository connections</Button
       >
       <label class="block text-sm"

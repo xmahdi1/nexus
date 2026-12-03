@@ -190,7 +190,7 @@ func (r *Runtime) DrainQueue(ctx context.Context) {
 		return
 	}
 	var rows []QueueEntry
-	if r.DB.Where("state='waiting'").Order("not_before,created_at,id").Limit(128).Find(&rows).Error != nil {
+	if r.scope(r.DB).Where("state='waiting'").Order("not_before,created_at,id").Limit(128).Find(&rows).Error != nil {
 		return
 	}
 	for _, row := range rows {

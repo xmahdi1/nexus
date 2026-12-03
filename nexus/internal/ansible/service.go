@@ -11,17 +11,21 @@ import (
 )
 
 type Service struct {
-	DB           *gorm.DB
-	Key          []byte
-	Sessions     *auth.Service
-	Enabled      bool
-	VaultEnabled bool
-	Repositories RepositoryReader
+	DB             *gorm.DB
+	Key            []byte
+	Sessions       *auth.Service
+	Enabled        bool
+	VaultEnabled   bool
+	Repositories   RepositoryReader
+	managedProgram string
 }
 
 func (s *Service) require(a *auth.Access, server string, high bool, permissions ...string) error {
 	if !s.enabledNow() {
 		return ErrDisabled
+	}
+	if server == "" && s.managedProgram == "" {
+		return ErrDenied
 	}
 	if a == nil || !a.AuthorizedNow() || !authorization.New(s.DB).All(a.User.ID, server, permissions...) {
 		return ErrDenied
@@ -157,8 +161,13 @@ func (s *Service) createRevision(a *auth.Access, server, project string, bundle 
 			return err
 		}
 		if source != nil {
-			if err := inside.require(a, server, true, "github.projects.read", "secrets.use"); err != nil {
+			if err := inside.require(a, source.ServerID, true, "github.projects.read", "secrets.use"); err != nil {
 				return err
+			}
+			if server == "" {
+				if err := inside.require(a, source.ServerID, false, "servers.read"); err != nil {
+					return err
+				}
 			}
 		}
 		var current Project

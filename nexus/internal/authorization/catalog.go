@@ -74,6 +74,12 @@ var Policies = []Policy{}
 func register(method, path, scope, permissions string) {
 	Policies = append(Policies, Policy{Method: method, Path: path, Scope: scope, Permissions: strings.Fields(permissions)})
 }
+func registerAnsible(method, path, permissions string) {
+	register(method, path, "server", permissions)
+	// A shared project uses a separately authorized GitHub connection on the selected source host.
+	sharedPermissions := strings.ReplaceAll(permissions, " github.projects.read", "")
+	register(method, "/api/automation/ansible"+strings.TrimPrefix(path, "/api/servers/{id}/ansible"), "global", sharedPermissions)
+}
 func self(method, path string) {
 	Policies = append(Policies, Policy{Method: method, Path: path, Self: true})
 }
@@ -93,7 +99,7 @@ func init() {
 		{"POST", "/api/servers/{id}/ansible/templates/{templateId}/archive", "ansible.projects.manage"},
 		{"POST", "/api/servers/{id}/ansible/projects/{projectId}/revisions/import", "ansible.projects.manage github.projects.read secrets.create secrets.use"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerAnsible(route.method, route.path, route.permissions)
 	}
 	for _, route := range []struct{ method, path, permissions string }{
 		{"GET", "/api/servers/{id}/github/organizations", "servers.read github.organizations.read"},
@@ -144,7 +150,7 @@ func init() {
 		{"POST", "/api/servers/{id}/ansible/runs/{rid}/cancel", "ansible.projects.read jobs.cancel"},
 		{"DELETE", "/api/servers/{id}/ansible/runs/{rid}/artifacts", "ansible.projects.read jobs.manage logs.read secrets.use"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerAnsible(route.method, route.path, route.permissions)
 	}
 	for _, route := range []struct{ method, path, permissions string }{
 		{"GET", "/policies", "backups.read"}, {"POST", "/policies", "backups.read backups.manage secrets.create secrets.use"},
@@ -175,7 +181,7 @@ func init() {
 		{"POST", "/api/servers/{id}/ansible/plans/{planId}/approve", "ansible.projects.read ansible.playbooks.approve secrets.reveal"},
 		{"POST", "/api/servers/{id}/ansible/plans/{planId}/cancel", "ansible.projects.manage"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerAnsible(route.method, route.path, route.permissions)
 	}
 
 	register("GET", "/api/automation/ansible/groups", "collection", "ansible.inventory.read servers.read")
