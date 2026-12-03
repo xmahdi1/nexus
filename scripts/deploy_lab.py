@@ -100,8 +100,14 @@ def guided(image, installation, env, dialogue, source=False):
         if process.poll() is None:
             process.wait(timeout=5)
         if process.returncode or dialogue or b"Nexus is ready." not in output:
+            stages = (
+                (b"Nexus started, but the managed tools helper did not respond.", "managed tools"),
+                (b"Nexus did not become ready.", "application readiness"),
+                (b"A Docker command failed.", "Docker command"),
+            )
+            stage = next((name for marker, name in stages if marker in output), "unknown")
             raise RuntimeError(
-                f"Guided setup did not complete (exit={process.returncode}, prompts_left={len(dialogue)}). No credential transcript is printed."
+                f"Guided setup did not complete ({stage}, exit={process.returncode}, prompts_left={len(dialogue)})."
             )
         if b"Disposable fixture password" in output or b"NEXUS_ENCRYPTION_KEY=" in output:
             raise RuntimeError("Guided setup printed fixture credentials.")

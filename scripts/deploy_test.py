@@ -216,7 +216,7 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(argparse.ArgumentTypeError):
             deploy.release_reference("other.example/nexus:latest")
 
-    def migration(self, fails=False):
+    def migration(self, fails=False, source=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old = root / "old.db"
@@ -266,11 +266,12 @@ class DeploymentTests(unittest.TestCase):
                 return default
 
             opener.open.return_value.__enter__.return_value.status = 200
+            image_args = ["--build"] if source else ["--image", "fixture"]
             with (
                 patch.object(
                     deploy.sys,
                     "argv",
-                    ["deploy.py", "--directory", str(destination), "--image", "fixture"],
+                    ["deploy.py", "--directory", str(destination), *image_args],
                 ),
                 patch.object(deploy.sys.stdin, "isatty", return_value=True),
                 patch.object(deploy, "ask", side_effect=ask),
@@ -297,6 +298,12 @@ class DeploymentTests(unittest.TestCase):
             self.assertFalse(any("Enable " in question for question in choices))
             self.assertNotIn("setup", [part for command in commands for part in command])
             self.assertEqual(any("up" in command for command in commands), not fails)
+            if source:
+                probes = [command for command in commands if "runtime-health" in command]
+                self.assertEqual(len(probes), 1)
+                self.assertEqual(
+                    probes[0][-5:], ["exec", "-T", "nexus", "/app/nexus", "runtime-health"]
+                )
             for path in [
                 old,
                 destination / "recovery" / "nexus.db",
@@ -314,6 +321,9 @@ class DeploymentTests(unittest.TestCase):
 
     def test_failed_migration_never_starts_service(self):
         self.migration(fails=True)
+
+    def test_source_install_probes_the_helper_through_the_nexus_binary(self):
+        self.migration(source=True)
 
 
 if __name__ == "__main__":

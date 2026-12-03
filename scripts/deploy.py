@@ -477,16 +477,18 @@ services:
         capture=True,
     )
     command(base + ["up", "-d"], capture=True)
+    app_ready = False
     for _ in range(120):
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
                 f"http://127.0.0.1:{port}/health/ready", timeout=2
             ) as response:
                 if response.status == 200:
+                    app_ready = True
                     if (
                         helper is None
                         or command(
-                            base + ["exec", "-T", "nexus", "runtime-health"],
+                            base + ["exec", "-T", "nexus", "/app/nexus", "runtime-health"],
                             capture=True,
                             check=False,
                         ).returncode
@@ -497,6 +499,8 @@ services:
             pass
         time.sleep(0.5)
     else:
+        if app_ready and helper is not None:
+            raise RuntimeError("Nexus started, but the managed tools helper did not respond.")
         raise RuntimeError(
             "Nexus did not become ready. Inspect this installation before retrying; the old database was not modified."
         )
