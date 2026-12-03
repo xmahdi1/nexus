@@ -50,7 +50,7 @@ func TestEngineVersionNegotiation(t *testing.T) {
 
 func TestProbeRejectsMissingContainmentAndRootlessUntilValidated(t *testing.T) {
 	good := engineInfo{OSType: "linux", CgroupVersion: "2", MemoryLimit: true, SwapLimit: true, PidsLimit: true, SecurityOptions: []string{"name=seccomp,profile=builtin"}}
-	for _, mutate := range []func(*engineInfo){nil, func(i *engineInfo) { i.CgroupVersion = "1" }, func(i *engineInfo) { i.MemoryLimit = false }, func(i *engineInfo) { i.SwapLimit = false }, func(i *engineInfo) { i.PidsLimit = false }, func(i *engineInfo) { i.SecurityOptions = nil }, func(i *engineInfo) { i.SecurityOptions = append(i.SecurityOptions, "name=rootless") }, func(i *engineInfo) { i.OSType = "unsupported" }} {
+	for _, mutate := range []func(*engineInfo){nil, func(i *engineInfo) { i.CgroupVersion = "1" }, func(i *engineInfo) { i.MemoryLimit = false }, func(i *engineInfo) { i.SwapLimit = false }, func(i *engineInfo) { i.PidsLimit = false }, func(i *engineInfo) { i.SecurityOptions = nil }, func(i *engineInfo) { i.SecurityOptions = append(i.SecurityOptions, "name=rootless") }, func(i *engineInfo) { i.SecurityOptions = append(i.SecurityOptions, "name=userns") }, func(i *engineInfo) { i.OSType = "unsupported" }} {
 		info := good
 		if mutate != nil {
 			mutate(&info)

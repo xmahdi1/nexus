@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-var ErrUnsupported = errors.New("shared tools require a supported Linux Docker engine with cgroup v2, seccomp and memory, swap and PID limits")
+var ErrUnsupported = errors.New("shared tools require rootful Linux Docker without user namespace remapping, with cgroup v2, seccomp and memory, swap and PID limits")
 
 type engine struct {
 	http *http.Client
@@ -31,19 +31,24 @@ type engineInfo struct {
 func newEngine() *engine {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			connection, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", "/var/run/docker.sock")
-			if err != nil {
-				return nil, ErrUnavailable
-			}
-			if !peerUID(connection.(*net.UnixConn), 0) {
-				_ = connection.Close()
-				return nil, ErrUnavailable
-			}
-			return connection, nil
+			return dockerConnection(ctx)
 		},
 		MaxConnsPerHost: 8, MaxIdleConnsPerHost: 2, IdleConnTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second,
 	}
 	return &engine{http: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func dockerConnection(ctx context.Context) (*net.UnixConn, error) {
+	connection, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", "/var/run/docker.sock")
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	unix := connection.(*net.UnixConn)
+	if !peerUID(unix, 0) {
+		_ = unix.Close()
+		return nil, ErrUnavailable
+	}
+	return unix, nil
 }
 
 func dockerAPIVersion(minimum, maximum string) (string, error) {
@@ -89,7 +94,7 @@ func (e *engine) probe(ctx context.Context) error {
 	}
 	seccomp := false
 	for _, option := range info.SecurityOptions {
-		if strings.HasPrefix(option, "name=rootless") {
+		if strings.HasPrefix(option, "name=rootless") || strings.HasPrefix(option, "name=userns") {
 			return ErrUnsupported
 		}
 		if strings.HasPrefix(option, "name=seccomp") {
@@ -113,6 +118,9 @@ func (e *engine) read(ctx context.Context, path string, target any) error {
 		return ErrUnavailable
 	}
 	defer result.Body.Close()
+	if result.StatusCode == 404 {
+		return errMissing
+	}
 	if result.StatusCode != 200 {
 		return ErrUnavailable
 	}

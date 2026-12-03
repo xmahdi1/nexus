@@ -120,7 +120,7 @@ func TestUnixBoundaryAuthenticatesBothPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	status, err := client.Call(ctx, Request{Protocol: Protocol, Tool: "ansible", Action: "enable", OperationID: strings.Repeat("a", 32)})
+	status, err := client.Call(ctx, Request{Protocol: Protocol, Tool: "ansible", Action: "enable", OperationID: strings.Repeat("a", 32), Revision: 1})
 	if err != nil || status.State != "preparing" {
 		t.Fatalf("enable: %+v %v", status, err)
 	}
@@ -190,7 +190,7 @@ func TestLostMutationResponseIsNotReplayed(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer client.Close()
-		_, err = client.Call(context.Background(), Request{Protocol: Protocol, Tool: "vault", Action: "enable", OperationID: strings.Repeat("a", 32)})
+		_, err = client.Call(context.Background(), Request{Protocol: Protocol, Tool: "vault", Action: "enable", OperationID: strings.Repeat("a", 32), Revision: 1})
 		if !errors.Is(err, ErrUncertain) || effects.Load() != 1 {
 			t.Fatalf("mutation replayed or uncertainty lost: effects=%d err=%v", effects.Load(), err)
 		}

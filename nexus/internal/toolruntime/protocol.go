@@ -27,6 +27,7 @@ type Request struct {
 	Tool        string `json:"tool"`
 	Action      string `json:"action"`
 	OperationID string `json:"operationId"`
+	Revision    uint64 `json:"revision"`
 }
 
 func (r Request) valid() bool {
@@ -35,15 +36,16 @@ func (r Request) valid() bool {
 	}
 	switch r.Action {
 	case "inspect":
-		return r.OperationID == ""
+		return r.OperationID == "" && r.Revision == 0
 	case "enable", "disable":
-		return operationID.MatchString(r.OperationID)
+		return operationID.MatchString(r.OperationID) && r.Revision > 0 && r.Revision < 1<<53
 	default:
 		return false
 	}
 }
 
 type Status struct {
+	Revision  uint64 `json:"revision"`
 	Requested bool   `json:"requested"`
 	State     string `json:"state"`
 	Version   string `json:"version"`
@@ -90,6 +92,7 @@ var fields = map[string]bool{
 	"protocol": true, "tool": true, "action": true, "operationId": true,
 	"status": true, "error": true, "requested": true, "state": true,
 	"version": true, "reason": true,
+	"revision": true,
 }
 
 // Keep both directions strict, including duplicate fields and trailing values.
