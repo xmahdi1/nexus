@@ -3,19 +3,20 @@
 
 import argparse
 import http.client
-from http.server import BaseHTTPRequestHandler
-import socket
-import ssl
-from threading import Thread
 import importlib.util
 import json
 import os
-from pathlib import Path
+import socket
 import sqlite3
+import ssl
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from threading import Thread
+from unittest.mock import MagicMock, patch
 
 import yaml
 
@@ -188,7 +189,7 @@ class DeploymentTests(unittest.TestCase):
             original.execute("INSERT INTO sample VALUES('preserved')")
             original.commit()
             deploy.snapshot(root / "source.db", root / "copy.db")
-            with sqlite3.connect(root / "copy.db") as copied:
+            with closing(sqlite3.connect(root / "copy.db")) as copied:
                 self.assertEqual(
                     copied.execute("SELECT value FROM sample").fetchone()[0], "preserved"
                 )
@@ -225,7 +226,7 @@ class DeploymentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old = root / "old.db"
-            with sqlite3.connect(old) as database:
+            with closing(sqlite3.connect(old)) as database, database:
                 database.execute("CREATE TABLE sample(value text)")
                 database.execute("INSERT INTO sample VALUES('old database')")
             config = root / "old.env"
@@ -314,7 +315,7 @@ class DeploymentTests(unittest.TestCase):
                 destination / "recovery" / "nexus.db",
                 destination / "data" / "nexus.db",
             ]:
-                with sqlite3.connect(path) as database:
+                with closing(sqlite3.connect(path)) as database:
                     self.assertEqual(
                         database.execute("SELECT value FROM sample").fetchone()[0], "old database"
                     )

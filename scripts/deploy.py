@@ -4,7 +4,6 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import shutil
@@ -14,6 +13,8 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import closing
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_IMAGE = "ghcr.io/xmahdi1/nexus"
@@ -181,9 +182,9 @@ def snapshot(source, target):
         if time.monotonic() > deadline:
             raise RuntimeError("Database copy timed out. Check that the old service is stopped.")
 
-    with sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True) as original:
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as original:
         original.execute("PRAGMA busy_timeout=5000")
-        with sqlite3.connect(target) as backup:
+        with closing(sqlite3.connect(target)) as backup, backup:
             original.backup(backup, pages=256, sleep=0.1, progress=progress)
             if backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise RuntimeError("Database integrity check failed.")

@@ -4,24 +4,25 @@ Requires an already-built current local image. No user configuration is read.
 """
 
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
-import secrets
-import ssl
-from threading import Thread
-import uuid
 import json
 import os
-from pathlib import Path
 import pty
+import secrets
 import select
 import signal
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
 
 from ansible_collections_test import artifact
 from tools_image_lab import run_worker
@@ -502,7 +503,7 @@ def main():
                 ],
                 source=args.source,
             )
-            with sqlite3.connect(original / "data" / "nexus.db") as db:
+            with closing(sqlite3.connect(original / "data" / "nexus.db")) as db:
                 mode, owner = db.execute(
                     "SELECT mode,owner_user_id FROM auth_state WHERE id=1"
                 ).fetchone()
@@ -523,7 +524,7 @@ def main():
                         "Fresh setup did not leave optional tools disabled in Settings."
                     )
             first_run(original, env)
-            with sqlite3.connect(original / "data" / "nexus.db") as db:
+            with closing(sqlite3.connect(original / "data" / "nexus.db")) as db, db:
                 db.execute("CREATE TABLE deployment_fixture(value text)")
                 db.execute("INSERT INTO deployment_fixture VALUES('preserved fixture')")
                 db.execute(
@@ -572,7 +573,7 @@ def main():
                 migrated / "data" / "nexus.db",
                 migrated / "recovery" / "nexus.db",
             ):
-                with sqlite3.connect(path) as db:
+                with closing(sqlite3.connect(path)) as db:
                     if (
                         db.execute("SELECT value FROM deployment_fixture").fetchone()[0]
                         != "preserved fixture"
