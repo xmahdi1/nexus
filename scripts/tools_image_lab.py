@@ -64,7 +64,7 @@ def run_worker(image, payload, network="none"):
         subprocess.run(DOCKER + ["rm", "--force", name], capture_output=True, timeout=15)
 
 
-def check_ssh(image, fixture_image, payload):
+def check_ssh(image, fixture_image, payload, managed=False):
     inspected = json.loads(
         subprocess.check_output(DOCKER + ["image", "inspect", fixture_image], timeout=10)
     )
@@ -215,6 +215,50 @@ os.execv('/usr/sbin/sshd',['/usr/sbin/sshd','-D','-e','-f','/run/sshd/config'])
                 != proof
             ):
                 raise RuntimeError("A rejected SSH target was modified.")
+            if managed:
+                # The Go test uses its own managed worker network and Unix socket.
+                # Reuse this target, including the deliberately incorrect host key.
+                container = subprocess.check_output(
+                    DOCKER + ["inspect", "--format", "{{.Id}}", name], text=True, timeout=5
+                ).strip()
+                fixture = Path(directory) / "managed-ssh.json"
+                payload["variables"]["private_value"] = uuid.uuid4().hex
+                with fixture.open("x", encoding="utf-8") as output:
+                    fixture.chmod(0o600)
+                    json.dump(
+                        {
+                            "container": container,
+                            "input": payload,
+                            "hostKey": "target " + host_key,
+                        },
+                        output,
+                    )
+                subprocess.run(
+                    [
+                        "go",
+                        "test",
+                        "-race",
+                        "-v",
+                        "-count=1",
+                        "-run",
+                        "^TestManagedRuntimeReachesVerifiedSSH$",
+                        "./internal/toolruntime",
+                        "-runtime-tools-image",
+                        image,
+                        "-runtime-ssh-fixture",
+                        str(fixture),
+                    ],
+                    cwd=ROOT / "nexus",
+                    check=True,
+                    timeout=150,
+                )
+                observed = subprocess.check_output(
+                    DOCKER + ["exec", name, "cat", "/home/fixture-target/proof"],
+                    text=True,
+                    timeout=5,
+                )
+                if observed != payload["variables"]["private_value"]:
+                    raise RuntimeError("The side effect of the managed worker was not observed.")
         print(
             "Packaged SSH worker passed: private target, real write, scoped key input, redacted output and rejected host-key change."
         )
@@ -227,7 +271,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
     parser.add_argument("--ssh-image", help="Already-local disposable SSH fixture image")
+    parser.add_argument(
+        "--managed-ssh", action="store_true", help="Also test SSH through the managed helper"
+    )
     args = parser.parse_args()
+    if args.managed_ssh and not args.ssh_image:
+        parser.error("--managed-ssh needs --ssh-image")
     image = args.image
     inspected = json.loads(
         subprocess.check_output(DOCKER + ["image", "inspect", image], timeout=10)
@@ -419,7 +468,7 @@ if os.fork() == 0:
         raise RuntimeError("The worker deadline did not terminate the private PID namespace.")
     payload["options"]["timeoutSeconds"] = 60
     if args.ssh_image:
-        check_ssh(image, args.ssh_image, payload)
+        check_ssh(image, args.ssh_image, payload, managed=args.managed_ssh)
     print(
         "Managed execution image passed: locked offline readiness, readonly environment, no runtime installer, rejected lock mismatch, actual playbook as UID10002 without capabilities/supervisor access, private output and rejected FIFO/symlink artifacts."
     )

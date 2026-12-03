@@ -22,10 +22,11 @@ type componentRecord struct {
 }
 
 type toolsRecord struct {
-	Installation string          `json:"installation"`
-	Ansible      componentRecord `json:"ansible"`
-	Vault        componentRecord `json:"vault"`
-	Network      networkRecord   `json:"network"`
+	Installation   string          `json:"installation"`
+	Ansible        componentRecord `json:"ansible"`
+	Vault          componentRecord `json:"vault"`
+	Network        networkRecord   `json:"network"`
+	AnsibleImageID string          `json:"ansibleImageId,omitempty"`
 }
 
 type jobReceipt struct {
@@ -43,16 +44,15 @@ type jobReceipt struct {
 // DockerRuntime owns only this installation's fixed tool sandboxes. It never
 // accepts a command or Docker configuration and never persists job stdin.
 type DockerRuntime struct {
-	cfg      Installation
-	engine   *engine
-	store    *receiptStore
-	tools    toolsRecord
-	verified time.Time
-	mu       chan struct{}
-	ctx      context.Context
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-	active   map[string]bool
+	cfg    Installation
+	engine *engine
+	store  *receiptStore
+	tools  toolsRecord
+	mu     chan struct{}
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	active map[string]bool
 }
 
 func OpenDockerRuntime(ctx context.Context, cfg Installation, statePath string) (*DockerRuntime, error) {
@@ -157,7 +157,6 @@ func (r *DockerRuntime) Reconcile(ctx context.Context, request Request) (Status,
 				*record = before
 				return Status{}, err
 			}
-			r.verified = time.Time{}
 		}
 	}
 	status := Status{Revision: record.Revision, Requested: record.Requested, State: "disabled"}
@@ -177,11 +176,15 @@ func (r *DockerRuntime) Reconcile(ctx context.Context, request Request) (Status,
 		}
 		return status, nil
 	}
-	if err := r.checkEnvironment(ctx); err != nil {
+	verify := r.verifyEnvironment
+	if request.Action == "enable" {
+		verify = r.checkEnvironment
+	}
+	if err := verify(ctx); err != nil {
 		status.State, status.Reason = "degraded", "health_check"
 		return status, nil
 	}
-	if err := r.ensureNetwork(ctx); err != nil {
+	if err := r.ansibleNetwork(ctx, request.Action == "enable"); err != nil {
 		status.State, status.Reason = "degraded", "operation_uncertain"
 		return status, nil
 	}
@@ -197,8 +200,16 @@ func randomIdentity() (string, error) {
 	return hex.EncodeToString(value[:]), nil
 }
 
+func (r *DockerRuntime) verifyEnvironment(ctx context.Context) error {
+	image, err := r.engine.resolveImage(ctx, r.cfg.ToolsImage)
+	if err != nil || image != r.tools.AnsibleImageID {
+		return ErrUnavailable
+	}
+	return nil
+}
+
 func (r *DockerRuntime) checkEnvironment(ctx context.Context) error {
-	if time.Since(r.verified) < 30*time.Second {
+	if r.verifyEnvironment(ctx) == nil {
 		return nil
 	}
 	if err := r.cleanHealthProbes(ctx); err != nil {
@@ -261,7 +272,12 @@ func (r *DockerRuntime) checkEnvironment(ctx context.Context) error {
 	if err := r.store.removeJob(id); err != nil {
 		return err
 	}
-	r.verified = time.Now()
+	before := r.tools.AnsibleImageID
+	r.tools.AnsibleImageID = ref.ImageID
+	if err := r.store.write("tools.json", r.tools); err != nil {
+		r.tools.AnsibleImageID = before
+		return err
+	}
 	return nil
 }
 
@@ -334,7 +350,7 @@ func (r *DockerRuntime) AnsibleJob(ctx context.Context, request JobRequest) (job
 	if jobsupervisor.DigestWithInput(program, request.Input) != request.Hash {
 		return unknown, ErrInput
 	}
-	if !r.tools.Ansible.Requested || r.checkEnvironment(ctx) != nil || r.ensureNetwork(ctx) != nil {
+	if !r.tools.Ansible.Requested || r.verifyEnvironment(ctx) != nil || r.ansibleNetwork(ctx, false) != nil {
 		return jobsupervisor.Snapshot{State: "unsupported", NoDispatch: true, Detail: "invalid_worker"}, nil
 	}
 	active, count, err := r.capacity()

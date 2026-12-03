@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -98,7 +99,7 @@ func listenHelper(ctx context.Context, path string, owner, group uint32) (*net.U
 		if previous.Mode&unix.S_IFMT != unix.S_IFSOCK || previous.Uid != owner {
 			return nil, ErrUnavailable
 		}
-		connection, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+		connection, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", path)
 		if err == nil {
 			_ = connection.Close()
 			return nil, ErrUnavailable

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -103,13 +102,11 @@ func (e *engine) prepareSandbox(ctx context.Context, cfg Installation, kind, ide
 	if !operationID.MatchString(cfg.ID) || !operationID.MatchString(identity) || !operationID.MatchString(invocation) || !imageDigest.MatchString(cfg.ToolsImage) || (kind != "ansible-health" && kind != "ansible-job") || (network != "none" && !digest(network)) {
 		return sandboxPlan{}, ErrInput
 	}
-	var image struct {
-		ID string `json:"Id"`
+	imageID, err := e.resolveImage(ctx, cfg.ToolsImage)
+	if err != nil {
+		return sandboxPlan{}, err
 	}
-	if err := e.read(ctx, "/v"+e.api+"/images/"+url.PathEscape(cfg.ToolsImage)+"/json", &image); err != nil || !strings.HasPrefix(image.ID, "sha256:") || !digest(strings.TrimPrefix(image.ID, "sha256:")) {
-		return sandboxPlan{}, ErrUnavailable
-	}
-	ref = sandboxRef{ImageID: image.ID, Name: "nexus-" + cfg.ID + "-" + kind + "-" + invocation, Labels: cfg.labels(kind)}
+	ref = sandboxRef{ImageID: imageID, Name: "nexus-" + cfg.ID + "-" + kind + "-" + invocation, Labels: cfg.labels(kind)}
 	ref.Labels["io.nexus.job"] = identity
 	ref.Labels["io.nexus.invocation"] = invocation
 	user, program, memory, pids := "10001:10001", "environment_health.py", int64(256<<20), 32
@@ -123,7 +120,7 @@ func (e *engine) prepareSandbox(ctx context.Context, cfg Installation, kind, ide
 		return sandboxPlan{}, ErrInput
 	}
 	config := map[string]any{
-		"Image": image.ID, "User": user, "WorkingDir": "/", "Labels": ref.Labels,
+		"Image": imageID, "User": user, "WorkingDir": "/", "Labels": ref.Labels,
 		"Entrypoint": []string{"python3", "-I", "/opt/nexus-tools/" + program},
 		"Cmd":        []string{}, "AttachStdout": true, "AttachStderr": true,
 		"AttachStdin": kind == "ansible-job", "OpenStdin": kind == "ansible-job", "StdinOnce": true, "Tty": false,

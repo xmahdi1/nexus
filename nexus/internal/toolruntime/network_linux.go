@@ -19,7 +19,10 @@ type networkState struct {
 	Containers              map[string]any
 }
 
-func (r *DockerRuntime) ensureNetwork(ctx context.Context) error {
+func (r *DockerRuntime) ansibleNetwork(ctx context.Context, reconcile bool) error {
+	if !reconcile && r.tools.Network.ID == "" {
+		return ErrUncertain
+	}
 	create := false
 	if r.tools.Network.Invocation == "" {
 		invocation, err := randomIdentity()
@@ -28,6 +31,7 @@ func (r *DockerRuntime) ensureNetwork(ctx context.Context) error {
 		}
 		r.tools.Network.Invocation = invocation
 		if err := r.store.write("tools.json", r.tools); err != nil {
+			r.tools.Network.Invocation = ""
 			return err
 		}
 		create = true
@@ -64,7 +68,10 @@ func (r *DockerRuntime) ensureNetwork(ctx context.Context) error {
 	}
 	if r.tools.Network.ID == "" {
 		r.tools.Network.ID = state.ID
-		return r.store.write("tools.json", r.tools)
+		if err := r.store.write("tools.json", r.tools); err != nil {
+			r.tools.Network.ID = ""
+			return err
+		}
 	}
 	return nil
 }
@@ -83,6 +90,12 @@ func (r *DockerRuntime) cleanHealthProbes(ctx context.Context) error {
 			continue
 		}
 		state, err := r.engine.inspectSandbox(ctx, receipt.Container)
+		if errors.Is(err, errMissing) && receipt.Container.ID != "" {
+			if err := r.store.removeJob(id); err != nil {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}

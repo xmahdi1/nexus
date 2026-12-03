@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"net/http"
 	"os"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/xmahdi1/nexus/internal/jobsupervisor"
 )
+
+var sshFixturePath = flag.String("runtime-ssh-fixture", "", "Private payload for a disposable SSH target created by tools_image_lab.py")
 
 func runtimeFixture(t *testing.T) (*DockerRuntime, context.Context) {
 	t.Helper()
@@ -138,9 +141,154 @@ func TestManagedRuntimeExecutesOnceAndPersistsOnlyReceipts(t *testing.T) {
 	}
 }
 
+func TestManagedRuntimeReachesVerifiedSSH(t *testing.T) {
+	if *sshFixturePath == "" {
+		t.Skip("requires the disposable SSH target from tools_image_lab.py")
+	}
+	if os.Geteuid() == 0 {
+		t.Fatal("run the SSH fixture as an unprivileged user on a disposable runner")
+	}
+	data, err := os.ReadFile(*sshFixturePath)
+	if err != nil {
+		t.Fatal("could not load the disposable SSH fixture")
+	}
+	defer clear(data)
+	var fixture struct {
+		Container string                     `json:"container"`
+		HostKey   string                     `json:"hostKey"`
+		Input     map[string]json.RawMessage `json:"input"`
+	}
+	var targets []map[string]any
+	if json.Unmarshal(data, &fixture) != nil || !digest(fixture.Container) ||
+		json.Unmarshal(fixture.Input["targets"], &targets) != nil || len(targets) != 1 ||
+		targets[0]["host"] != "target" || !strings.HasPrefix(fixture.HostKey, "target ssh-ed25519 ") {
+		t.Fatal("invalid disposable SSH fixture")
+	}
+	runtime, ctx := runtimeFixture(t)
+	enableRuntime(t, runtime, ctx)
+	network := "/networks/" + runtime.tools.Network.ID
+	if err := runtime.engine.mutate(ctx, http.MethodPost, network+"/connect", map[string]any{
+		"Container": fixture.Container, "EndpointConfig": map[string]any{"Aliases": []string{"target"}},
+	}, nil, 200); err != nil {
+		t.Fatal("could not connect the disposable target to the managed test network", err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := runtime.engine.mutate(cleanup, http.MethodPost, network+"/disconnect", map[string]string{
+			"Container": fixture.Container,
+		}, nil, 200); err != nil {
+			t.Error("could not disconnect the disposable SSH target", err)
+		}
+	})
+	listener, path := socket(t)
+	server := Server{APIUID: uint32(os.Geteuid()), Backend: runtime, Jobs: runtime, ToolsImage: runtime.cfg.ToolsImage}
+	serverContext, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(serverContext, listener) }()
+	defer func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error("managed socket failed", err)
+		}
+	}()
+	client, err := NewClient(path, uint32(os.Geteuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	program, _ := AnsibleProgram(runtime.cfg.ToolsImage)
+	for _, accept := range []bool{false, true} {
+		id := nonce(t)
+		fixture.Input["id"], _ = json.Marshal(id)
+		if accept {
+			targets[0]["knownHosts"] = fixture.HostKey
+		}
+		fixture.Input["targets"], _ = json.Marshal(targets)
+		input, _ := json.Marshal(fixture.Input)
+		hash := jobsupervisor.DigestWithInput(program, input)
+		result, err := client.ExecuteAnsible(ctx, jobsupervisor.Request{
+			Action: "start", ID: id, Hash: hash, Command: program, Input: input,
+			RuntimeSeconds: 60, Isolation: "ansible",
+		})
+		clear(input)
+		if err != nil || !operationID.MatchString(result.InvocationID) {
+			t.Fatal("managed SSH invocation was not observed", err)
+		}
+		request := jobsupervisor.Request{Action: "inspect", ID: id, Hash: hash, InvocationID: result.InvocationID}
+		for i := 0; i < 160 && err == nil && !result.Terminal(); i++ {
+			time.Sleep(100 * time.Millisecond)
+			result, err = client.ExecuteAnsible(ctx, request)
+		}
+		var report struct {
+			Hosts map[string]struct{ Changed, Unreachable int }
+		}
+		if err != nil || !result.Terminal() || result.ExitCode == nil ||
+			json.Unmarshal([]byte(result.Output), &report) != nil {
+			t.Fatal("managed SSH result was not verified", err)
+		}
+		target := report.Hosts["fixture"]
+		if accept && (*result.ExitCode != 0 || target.Changed != 1) ||
+			!accept && (*result.ExitCode == 0 || target.Unreachable != 1) {
+			t.Fatal("managed job did not enforce SSH host identity", target)
+		}
+		request.Action = "release"
+		if released, err := client.ExecuteAnsible(ctx, request); err != nil || !released.Released {
+			t.Fatal("managed SSH artifacts were not released", err)
+		}
+	}
+}
+
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestManagedRuntimeInspectsWithoutProvisioning(t *testing.T) {
+	image := "sha256:" + strings.Repeat("a", 64)
+	cfg := Installation{ID: nonce(t), ToolsImage: image}
+	network := networkRecord{Invocation: nonce(t), ID: strings.Repeat("b", 64)}
+	labels := cfg.labels("ansible-network")
+	labels["io.nexus.invocation"] = network.Invocation
+	ctx := context.Background()
+	runtime := DockerRuntime{
+		cfg: cfg, ctx: ctx, mu: make(chan struct{}, 1),
+		tools: toolsRecord{Ansible: componentRecord{Requested: true}, Network: network},
+	}
+	runtime.engine = &engine{api: "1.51", http: &http.Client{Transport: roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodGet {
+			t.Fatalf("inspection sent %s %s", request.Method, request.URL.Path)
+		}
+		var data []byte
+		switch request.URL.Path {
+		case "/v1.51/images/" + image + "/json":
+			data, _ = json.Marshal(map[string]string{"Id": image})
+		case "/v1.51/networks/" + network.ID:
+			data, _ = json.Marshal(networkState{
+				ID: network.ID, Name: "nexus-" + cfg.ID + "-ansible-" + network.Invocation,
+				Driver: "bridge", Scope: "local", Labels: labels,
+			})
+		default:
+			t.Fatalf("unexpected inspection path %s", request.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})}}
+	request := Request{Protocol: Protocol, Tool: "ansible", Action: "inspect"}
+	status, err := runtime.Reconcile(ctx, request)
+	if err != nil || status.State != "degraded" || status.Reason != "health_check" {
+		t.Fatal("an unverified image was reported ready", status, err)
+	}
+	runtime.tools.AnsibleImageID = image
+	status, err = runtime.Reconcile(ctx, request)
+	if err != nil || status.State != "ready" {
+		t.Fatal("the recorded health result was not reusable", status, err)
+	}
+	runtime.tools.Network.ID = ""
+	status, err = runtime.Reconcile(ctx, request)
+	if err != nil || status.State != "degraded" || status.Reason != "operation_uncertain" {
+		t.Fatal("an unconfirmed network was reported ready", status, err)
+	}
+}
 
 func TestManagedRuntimeRecoversLostCreateWithoutStartingTheJob(t *testing.T) {
 	runtime, ctx := runtimeFixture(t)

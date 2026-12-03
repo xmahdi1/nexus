@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -106,6 +107,22 @@ func (e *engine) probe(ctx context.Context) error {
 	}
 	e.api = api
 	return nil
+}
+
+func (e *engine) resolveImage(ctx context.Context, reference string) (string, error) {
+	if !imageDigest.MatchString(reference) {
+		return "", ErrInput
+	}
+	var image struct {
+		ID string `json:"Id"`
+	}
+	if err := e.read(ctx, "/v"+e.api+"/images/"+url.PathEscape(reference)+"/json", &image); err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(image.ID, "sha256:") || !digest(strings.TrimPrefix(image.ID, "sha256:")) {
+		return "", ErrUnavailable
+	}
+	return image.ID, nil
 }
 
 func (e *engine) read(ctx context.Context, path string, target any) error {

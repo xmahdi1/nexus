@@ -78,7 +78,7 @@ jobs:
           docker build --target helper -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-helper "$RUNNER_TEMP/nexus-source"
           docker build -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools "$RUNNER_TEMP/nexus-source"
           docker build --target ssh-fixture -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-ssh "$RUNNER_TEMP/nexus-source"
-          python scripts/tools_image_lab.py --image nexus:ci-tools --ssh-image nexus:ci-tools-ssh
+          python scripts/tools_image_lab.py --image nexus:ci-tools --ssh-image nexus:ci-tools-ssh --managed-ssh
           tools_id=$(docker image inspect nexus:ci-tools --format '{{.Id}}')
           cd nexus
           go test -race -v -count=1 ./internal/toolruntime -runtime-tools-image "$tools_id"
