@@ -38,6 +38,15 @@ function current(ticket: number) {
   return alive && ticket === generation && allowed.value;
 }
 
+function saveDownload(data: Blob, name: string) {
+  const url = URL.createObjectURL(data);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 async function load(initial = false) {
   if (pending.value || !allowed.value) return;
   const ticket = ++generation;
@@ -87,14 +96,10 @@ async function submit() {
     } else {
       const result = await api.vaultSetup.bootstrap(proof);
       if (current(ticket) && enabled.value) {
-        const url = URL.createObjectURL(
+        saveDownload(
           new Blob([JSON.stringify(result.recovery, null, 2)], { type: 'application/json' }),
+          'nexus-vault-recovery.json',
         );
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'nexus-vault-recovery.json';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 0);
         operation.value = result.operationId;
         message.value = 'Keep the recovery file somewhere private.';
       }
@@ -106,6 +111,25 @@ async function submit() {
     if (current(ticket)) pending.value = false;
   }
   if (current(ticket)) await load();
+}
+
+async function downloadSnapshot() {
+  if (pending.value || !enabled.value || !allowed.value || !confirmed.value || !password.value) return;
+  const ticket = ++generation;
+  const proof = password.value;
+  password.value = '';
+  pending.value = true;
+  error.value = '';
+  message.value = '';
+  try {
+    const archive = await api.vaultSetup.snapshot(proof);
+    if (current(ticket) && enabled.value) saveDownload(archive, 'nexus-vault.snap');
+  } catch (cause) {
+    if (current(ticket))
+      error.value = cause instanceof Error ? cause.message : 'Vault snapshot is unavailable.';
+  } finally {
+    if (current(ticket)) pending.value = false;
+  }
 }
 
 async function importShares(event: Event) {
@@ -187,6 +211,21 @@ onUnmounted(() => {
         <h2 class="font-medium">Vault is ready</h2>
         <p v-if="status.version" class="text-sm text-muted-foreground">{{ status.version }}</p>
         <VaultKV :mounts="managedMounts" managed />
+        <details v-if="confirmed" class="border-t pt-3">
+          <summary class="cursor-pointer text-sm font-medium">Vault backup</summary>
+          <form class="mt-3 space-y-3" @submit.prevent="downloadSnapshot">
+            <p class="text-sm text-muted-foreground">
+              Store the snapshot privately, separate from the recovery shares.
+            </p>
+            <label class="block text-sm">
+              Current password
+              <Input v-model="password" type="password" autocomplete="current-password" :disabled="pending" />
+            </label>
+            <Button type="submit" variant="outline" :disabled="pending || !password"
+              >Download snapshot</Button
+            >
+          </form>
+        </details>
       </section>
       <form
         v-else-if="

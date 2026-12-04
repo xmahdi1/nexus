@@ -66,7 +66,9 @@ func (r *DockerRuntime) CompleteVaultSetup(ctx context.Context, request VaultCom
 		if err := vault.RevokeVaultToken(setupContext, client, profile, token); err != nil {
 			return err
 		}
-	} else {
+		err = vault.VerifySnapshotCredential(setupContext, client, profile)
+	}
+	if err != nil {
 		identity := client.Transport.(*http.Transport).TLSClientConfig.Certificates[0]
 		if err := vault.ConfigureManagedController(setupContext, client, profile, identity, request.RootToken); err != nil {
 			return err
@@ -215,4 +217,20 @@ func (r *DockerRuntime) VaultKV(ctx context.Context, request VaultKVRequest) (va
 		Version: request.Version, Data: request.Data,
 	}
 	return vault.KV(ctx, client, profile, request.Action, input, func() bool { return ctx.Err() == nil })
+}
+
+func (r *DockerRuntime) SnapshotVault(ctx context.Context) ([]byte, error) {
+	if err := r.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer r.unlock()
+	if record, err := r.recoveryRecord(); err != nil || !record.Configured {
+		return nil, ErrUnavailable
+	}
+	client, profile, err := r.activeVaultClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer client.CloseIdleConnections()
+	return vault.ManagedSnapshot(ctx, client, profile)
 }

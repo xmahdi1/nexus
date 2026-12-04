@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/xmahdi1/nexus/internal/audit"
@@ -30,6 +31,45 @@ type ManagedVaultHandler struct {
 	Runtime      *toolruntime.Client
 	Installation string
 	Key          []byte
+}
+
+func (h *ManagedVaultHandler) Snapshot(w http.ResponseWriter, r *http.Request) {
+	input, access, ok := h.proof(w, r)
+	if !ok {
+		return
+	}
+	if input.First != "" || input.Second != "" || input.OperationID != "" {
+		writeErr(w, "Invalid Vault snapshot request.", "bad_request", 400)
+		return
+	}
+	var setup models.ManagedVaultSetup
+	if h.DB.WithContext(r.Context()).First(&setup, "id=? AND owner_id=? AND confirmed_at IS NOT NULL", h.Installation, access.User.ID).Error != nil {
+		writeErr(w, "Complete Vault setup before downloading a snapshot.", "vault_setup_required", 409)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	stopWatching := auth.WatchAccess(r, cancel)
+	defer stopWatching()
+	if !h.owner(access) || !h.enabled() || ctx.Err() != nil {
+		writeErr(w, "Vault access changed.", "forbidden", 403)
+		return
+	}
+	audit.MarkResource(r.Context(), "managed_vault_snapshot", h.Installation)
+	archive, err := h.Runtime.SnapshotVault(ctx)
+	defer clear(archive)
+	if !h.owner(access) || !h.enabled() || ctx.Err() != nil {
+		writeErr(w, "Vault access changed.", "forbidden", 403)
+		return
+	}
+	if err != nil || len(archive) < 3 || len(archive) > vault.MaxSnapshotBytes || archive[0] != 0x1f || archive[1] != 0x8b || archive[2] != 8 {
+		writeErr(w, "Vault could not export a snapshot. Check that it is unsealed and the snapshot is under 16 MiB.", "vault_snapshot_unavailable", 502)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="nexus-vault.snap"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(archive)))
+	_, _ = w.Write(archive)
 }
 
 type vaultOwnerInput struct {

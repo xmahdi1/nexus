@@ -367,4 +367,25 @@ func testManagedController(t *testing.T, ctx context.Context, client *http.Clien
 	if err != nil || !bytes.Contains(result.Data, []byte("controller-only-fixture")) {
 		t.Fatal("managed read failed after root token revocation", err)
 	}
+	if _, err := adminRPC(ctx, client, p, token, http.MethodGet, snapshotPath, nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("secret editor credential could export a full snapshot", err)
+	}
+	snapshotToken, err := managedCertificateToken(ctx, client, p, "snapshot", snapshotPolicyName)
+	if err != nil {
+		t.Fatal("snapshot credential could not be issued", err)
+	}
+	defer RevokeVaultToken(ctx, client, p, snapshotToken)
+	for _, path := range []string{snapshotPath, snapshotPath + "-force"} {
+		if _, err := adminRPC(ctx, client, p, snapshotToken, http.MethodPost, path, nil, true, func() bool { return true }); !errors.Is(err, ErrDenied) {
+			t.Fatal("snapshot export credential could modify storage", err)
+		}
+	}
+	if _, err := KV(ctx, client, p, "read", KVRequest{Token: snapshotToken, Mount: ManagedSecretMount, Path: "fixture/controller"}, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("snapshot export credential could read live secrets", err)
+	}
+	snapshot, err := ManagedSnapshot(ctx, client, p)
+	defer clear(snapshot)
+	if err != nil || len(snapshot) < 100 {
+		t.Fatal("managed snapshot export failed after root token revocation", err)
+	}
 }

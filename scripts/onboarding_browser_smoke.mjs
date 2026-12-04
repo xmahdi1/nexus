@@ -117,6 +117,14 @@ try {
     await page.getByRole('button', { name: 'Write secret version', exact: true }).click();
     await page.getByRole('button', { name: 'Write version', exact: true }).click();
     await page.getByText('Written version 1.', { exact: true }).waitFor();
+    await page.getByText('Vault backup', { exact: true }).click();
+    await password.fill(process.env.NEXUS_LAB_PASSWORD);
+    const snapshotDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download snapshot', exact: true }).click();
+    const snapshot = await snapshotDownload;
+    assert.equal(snapshot.suggestedFilename(), 'nexus-vault.snap');
+    const snapshotBytes = readFileSync(await snapshot.path());
+    assert.ok(snapshotBytes.length > 100 && snapshotBytes.subarray(0, 3).equals(Buffer.from([31, 139, 8])));
 
     await page.goto(url + '/settings#tools');
     const vault = page.getByLabel('Enable Vault', { exact: true });

@@ -33,6 +33,9 @@ func (*rejectingVault) CompleteVaultSetup(context.Context, VaultCompleteRequest)
 func (*rejectingVault) VaultKV(context.Context, VaultKVRequest) (vault.KVResult, error) {
 	return vault.KVResult{}, ErrUnavailable
 }
+func (*rejectingVault) SnapshotVault(context.Context) ([]byte, error) {
+	return nil, ErrUnavailable
+}
 
 func (v *rejectingVault) UnsealVault(_ context.Context, request VaultUnsealRequest) error {
 	v.unsealCalls++

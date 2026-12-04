@@ -25,6 +25,7 @@ type vaultBootstrapBackend interface {
 	UnsealVault(context.Context, VaultUnsealRequest) error
 	CompleteVaultSetup(context.Context, VaultCompleteRequest) error
 	VaultKV(context.Context, VaultKVRequest) (vault.KVResult, error)
+	SnapshotVault(context.Context) ([]byte, error)
 }
 
 type Server struct {
@@ -69,7 +70,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if (r.URL.Path != "/v1/component" && r.URL.Path != "/v1/ansible/job" && r.URL.Path != collectionRoute &&
 		r.URL.Path != vaultBootstrapRoute && r.URL.Path != vaultUnsealRoute && r.URL.Path != vaultCompleteRoute &&
-		r.URL.Path != vaultKVRoute) || r.URL.RawQuery != "" {
+		r.URL.Path != vaultKVRoute && r.URL.Path != vaultSnapshotRoute) || r.URL.RawQuery != "" {
 		fail(404, "not_found")
 		return
 	}
@@ -105,6 +106,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleVaultKV(w, r)
 		return
 	}
+	if r.URL.Path == vaultSnapshotRoute {
+		s.handleVaultSnapshot(w, r)
+		return
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	var request Request
 	if err != nil || decode(data, &request) != nil || !request.valid() {
@@ -119,6 +124,27 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeResponse(w, response{Protocol: Protocol, OperationID: request.OperationID, Status: &status})
+}
+
+func (s *Server) handleVaultSnapshot(w http.ResponseWriter, r *http.Request) {
+	if s.vault == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64))
+	var request vaultSnapshotRequest
+	if err != nil || decodeRecord(data, &request) != nil || request.Protocol != Protocol {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	archive, err := s.vault.SnapshotVault(r.Context())
+	defer clear(archive)
+	if err != nil || len(archive) == 0 || len(archive) > vault.MaxSnapshotBytes {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(archive)
 }
 
 func (s *Server) handleVaultKV(w http.ResponseWriter, r *http.Request) {

@@ -13,13 +13,21 @@ import (
 
 const controllerAuth = "nexus-controller"
 const controllerPolicyName = "nexus-controller"
+const snapshotPolicyName = "nexus-snapshot"
 const ManagedSecretMount = "nexus"
 
-const controllerPolicy = `path "auth/token/lookup-self" {
-  capabilities = ["read"]
-}
-path "auth/token/revoke-self" {
+const revokeSelfPolicy = `path "auth/token/revoke-self" {
   capabilities = ["update"]
+}
+`
+
+const snapshotPolicy = revokeSelfPolicy + `path "sys/storage/raft/snapshot" {
+  capabilities = ["read", "sudo"]
+}
+`
+
+const controllerPolicy = revokeSelfPolicy + `path "auth/token/lookup-self" {
+  capabilities = ["read"]
 }
 path "sys/mounts" {
   capabilities = ["read"]
@@ -39,8 +47,8 @@ func validBootstrapToken(token string) bool {
 	return token != "" && len(token) <= 8192 && !strings.ContainsAny(token, "\r\n\x00")
 }
 
-// ConfigureManagedController provisions only Nexus's certificate role and KV
-// mount. It uses the initialization token temporarily and leaves no copy.
+// ConfigureManagedController provisions the KV mount and separate certificate
+// roles for secret operations and snapshot export using the initial token.
 func ConfigureManagedController(ctx context.Context, c *http.Client, p Profile, identity tls.Certificate, root string) error {
 	if c == nil || p.Validate() != nil || p.Namespace != "" || !validBootstrapToken(root) || len(identity.Certificate) != 1 {
 		return ErrInvalidAdmin
@@ -78,18 +86,23 @@ func ConfigureManagedController(ctx context.Context, c *http.Client, p Profile, 
 	if err := ensure(controllerAuth, "cert", "/v1/sys/auth/"+controllerAuth, true, map[string]any{"type": "cert"}); err != nil {
 		return err
 	}
-	if _, err := adminRPC(ctx, &client, p, root, http.MethodPut, "/v1/sys/policies/acl/"+controllerPolicyName,
-		map[string]any{"policy": controllerPolicy}, true, current); err != nil {
-		return err
-	}
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: identity.Certificate[0]})
-	if _, err := adminRPC(ctx, &client, p, root, http.MethodPost, "/v1/auth/"+controllerAuth+"/certs/controller",
-		map[string]any{
-			"certificate": string(cert), "allowed_common_names": []string{leaf.Subject.CommonName},
-			"token_policies": []string{controllerPolicyName}, "token_no_default_policy": true,
-			"token_ttl": 300, "token_max_ttl": 300,
-		}, true, current); err != nil {
-		return err
+	for _, role := range []struct{ name, policyName, policy string }{
+		{"controller", controllerPolicyName, controllerPolicy},
+		{"snapshot", snapshotPolicyName, snapshotPolicy},
+	} {
+		if _, err := adminRPC(ctx, &client, p, root, http.MethodPut, "/v1/sys/policies/acl/"+role.policyName,
+			map[string]any{"policy": role.policy}, true, current); err != nil {
+			return err
+		}
+		if _, err := adminRPC(ctx, &client, p, root, http.MethodPost, "/v1/auth/"+controllerAuth+"/certs/"+role.name,
+			map[string]any{
+				"certificate": string(cert), "allowed_common_names": []string{leaf.Subject.CommonName},
+				"token_policies": []string{role.policyName}, "token_no_default_policy": true,
+				"token_ttl": 300, "token_max_ttl": 300,
+			}, true, current); err != nil {
+			return err
+		}
 	}
 	token, err := ManagedControllerToken(ctx, &client, p)
 	if err != nil {
@@ -98,19 +111,26 @@ func ConfigureManagedController(ctx context.Context, c *http.Client, p Profile, 
 	if err = verifyAdminMount(ctx, &client, p, token, ManagedSecretMount, "kv", false); err != nil {
 		return err
 	}
-	return RevokeVaultToken(ctx, &client, p, token)
+	if err := RevokeVaultToken(ctx, &client, p, token); err != nil {
+		return err
+	}
+	return VerifySnapshotCredential(ctx, &client, p)
 }
 
 // ManagedControllerToken authenticates with the installed client certificate
 // and admits only the short-lived controller policy.
 func ManagedControllerToken(ctx context.Context, c *http.Client, p Profile) (string, error) {
+	return managedCertificateToken(ctx, c, p, "controller", controllerPolicyName)
+}
+
+func managedCertificateToken(ctx context.Context, c *http.Client, p Profile, role, policy string) (string, error) {
 	if c == nil || p.Validate() != nil || p.Namespace != "" {
 		return "", ErrInvalidAdmin
 	}
 	client := *c
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	raw, err := adminRPC(ctx, &client, p, "", http.MethodPost, "/v1/auth/"+controllerAuth+"/login",
-		map[string]any{"name": "controller"}, true, func() bool { return ctx.Err() == nil })
+		map[string]any{"name": role}, true, func() bool { return ctx.Err() == nil })
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +141,7 @@ func ManagedControllerToken(ctx context.Context, c *http.Client, p Profile) (str
 		LeaseDuration int      `json:"lease_duration"`
 	}
 	if json.Unmarshal(raw["auth"], &auth) != nil || !validBootstrapToken(auth.ClientToken) ||
-		auth.LeaseDuration <= 0 || auth.LeaseDuration > 300 || len(auth.Policies) != 1 || auth.Policies[0] != controllerPolicyName {
+		auth.LeaseDuration <= 0 || auth.LeaseDuration > 300 || len(auth.Policies) != 1 || auth.Policies[0] != policy {
 		return "", ErrDenied
 	}
 	return auth.ClientToken, nil

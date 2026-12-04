@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/xmahdi1/nexus/internal/config"
 	"github.com/xmahdi1/nexus/internal/features"
@@ -23,6 +25,76 @@ import (
 	"github.com/xmahdi1/nexus/internal/toolruntime"
 	"github.com/xmahdi1/nexus/internal/vault"
 )
+
+func TestManagedVaultSnapshotRequiresOwnerProof(t *testing.T) {
+	database, _, cookie, owner := rbacFixture(t, "admin", "global", "")
+	if err := features.Initialize(database); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := features.Read(database, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := features.Update(database, settings.Revision, features.Vault, true, owner); err != nil {
+		t.Fatal(err)
+	}
+	installation := strings.Repeat("a", 32)
+	path := filepath.Join(t.TempDir(), "runtime.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := toolruntime.NewClient(path, uint32(os.Geteuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	archive := []byte{31, 139, 8, 0}
+	var calls atomic.Int32
+	helper := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input map[string]any
+		if r.URL.Path != "/v1/vault/snapshot" || json.NewDecoder(r.Body).Decode(&input) != nil || len(input) != 1 || input["protocol"] != float64(toolruntime.Protocol) {
+			t.Error("snapshot helper received data beyond its protocol version")
+			w.WriteHeader(400)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(archive)
+	})}
+	go helper.Serve(listener)
+	t.Cleanup(func() { _ = helper.Shutdown(context.Background()) })
+	cfg := &config.Config{EncryptionKey: bytes.Repeat([]byte{9}, 32)}
+	router := NewRouterWithManagedTools(database, cfg, nil, nil, nil, client, toolruntime.Installation{
+		ID: installation, VaultDir: "/fixture/runtime/vault",
+	})
+	request := func(body string) *httptest.ResponseRecorder {
+		return policyRequest(router, cookie, http.MethodPost, "/api/vault/snapshot", body)
+	}
+	const proof = `{"password":"RBAC fixture password"}`
+	if result := request(`{"password":"wrong fixture password"}`); result.Code != 403 {
+		t.Fatalf("wrong password returned %d", result.Code)
+	}
+	if result := request(proof); result.Code != 409 {
+		t.Fatalf("unconfirmed setup returned %d", result.Code)
+	}
+	confirmed := time.Now().UTC()
+	setup := models.ManagedVaultSetup{
+		ID: installation, OwnerID: owner, OperationID: strings.Repeat("b", 32),
+		PublicKey: bytes.Repeat([]byte{7}, 32), ConfirmedAt: &confirmed,
+	}
+	if err := database.Create(&setup).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := request(`{"password":"RBAC fixture password","operationId":"foreign"}`); result.Code != 400 {
+		t.Fatalf("arbitrary target returned %d", result.Code)
+	}
+	result := request(proof)
+	if result.Code != 200 || !bytes.Equal(result.Body.Bytes(), archive) || result.Header().Get("Cache-Control") != "no-store" ||
+		result.Header().Get("Content-Disposition") != `attachment; filename="nexus-vault.snap"` || calls.Load() != 1 {
+		t.Fatal("snapshot was not served privately and exactly once")
+	}
+}
 
 func TestManagedVaultOwnerRecovery(t *testing.T) {
 	database, _, cookie, _ := rbacFixture(t, "admin", "global", "")

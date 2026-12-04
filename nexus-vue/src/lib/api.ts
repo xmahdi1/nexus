@@ -1122,12 +1122,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 }
 
-async function downloadFile(path: string, method: 'GET' | 'POST' = 'GET'): Promise<Blob> {
+async function downloadFile(path: string, method: 'GET' | 'POST' = 'GET', body?: object): Promise<Blob> {
   const response = await fetch(`${BASE}${path}`, {
     credentials: 'include',
     method,
     cache: 'no-store',
     signal: AbortSignal.timeout(60_000),
+    headers: body && { 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
   });
   if (!response.ok || (response.headers.get('content-type') ?? '').includes('text/html'))
     return decodeResponse<never>(response, path);
@@ -1694,6 +1696,7 @@ export const api = {
       request<void>('POST', '/vault/recovery-confirm', { password, operationId }),
     unseal: (password: string, first: string, second: string) =>
       request<void>('POST', '/vault/unseal', { password, first, second }),
+    snapshot: (password: string) => downloadFile('/vault/snapshot', 'POST', { password }),
     kv: (action: 'list' | 'metadata' | 'read' | 'write', input: VaultKVInput) =>
       request<VaultKVResult>('POST', `/vault/kv/${action}`, {
         path: input.path,

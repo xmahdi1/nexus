@@ -195,7 +195,7 @@ func init() {
 	register("GET", "/api/settings/tools", "global", "settings.manage")
 	register("PUT", "/api/settings/tools/{tool}", "global", "settings.manage")
 	register("GET", "/api/vault/setup", "global", "settings.manage integrations.manage")
-	for _, path := range []string{"/api/vault/setup", "/api/vault/recovery-confirm", "/api/vault/unseal"} {
+	for _, path := range []string{"/api/vault/setup", "/api/vault/recovery-confirm", "/api/vault/unseal", "/api/vault/snapshot"} {
 		register("POST", path, "global", "settings.manage integrations.manage")
 	}
 	for _, action := range []string{"list", "metadata"} {
