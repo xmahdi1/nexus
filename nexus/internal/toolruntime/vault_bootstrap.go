@@ -3,12 +3,25 @@ package toolruntime
 import (
 	"context"
 	"encoding/json"
+	"time"
 )
 
 const vaultBootstrapRoute = "/v1/vault/bootstrap"
 const vaultUnsealRoute = "/v1/vault/unseal"
 const vaultCompleteRoute = "/v1/vault/complete"
 const maxVaultEnvelope = 12336
+const vaultSetupResponseTimeout = 35 * time.Second
+
+func (c *Client) postVaultSetup(ctx context.Context, route string, data []byte, limit int64) ([]byte, error) {
+	transport := c.transport.Clone()
+	defer transport.CloseIdleConnections()
+	transport.ResponseHeaderTimeout = vaultSetupResponseTimeout
+	client := *c.http
+	client.Transport = transport
+	client.Timeout = vaultSetupResponseTimeout + 2*time.Second
+	setup := Client{http: &client, transport: transport}
+	return setup.post(ctx, route, data, limit)
+}
 
 type VaultBootstrapRequest struct {
 	Protocol    int    `json:"protocol"`
@@ -62,7 +75,7 @@ func (c *Client) CompleteVaultSetup(ctx context.Context, request VaultCompleteRe
 	}
 	data, _ := json.Marshal(request)
 	defer clear(data)
-	body, err := c.post(ctx, vaultCompleteRoute, data, 200)
+	body, err := c.postVaultSetup(ctx, vaultCompleteRoute, data, 200)
 	var response vaultCompleteResponse
 	if err != nil || decodeFields(body, &response, vaultCompleteFields) != nil ||
 		response.Protocol != Protocol || !response.Configured {
@@ -109,7 +122,7 @@ func (c *Client) BootstrapVault(ctx context.Context, request VaultBootstrapReque
 		return nil, ErrInput
 	}
 	data, _ := json.Marshal(request)
-	body, err := c.post(ctx, vaultBootstrapRoute, data, 18000)
+	body, err := c.postVaultSetup(ctx, vaultBootstrapRoute, data, 18000)
 	if err != nil {
 		return nil, ErrUncertain
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"flag"
 	"net/http"
@@ -21,6 +22,37 @@ import (
 )
 
 var vaultInstallation = flag.String("runtime-vault-installation", "", "Check the managed Vault lifecycle of a disposable deploy_lab.py installation")
+
+func TestVaultSetupWaitsBeyondTheOrdinaryHelperDeadline(t *testing.T) {
+	listener, path := socket(t)
+	op := strings.Repeat("a", 32)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != vaultBootstrapRoute {
+			t.Error("unexpected helper route")
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(vaultBootstrapResponse{Protocol: Protocol, OperationID: op, Envelope: make([]byte, 80)})
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() { _ = server.Close() })
+	client, err := NewClient(path, uint32(os.Geteuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.transport.ResponseHeaderTimeout = 5 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	request := VaultBootstrapRequest{Protocol: Protocol, Action: "initialize", OperationID: op, PublicKey: make([]byte, 32)}
+	if ciphertext, err := client.BootstrapVault(ctx, request); err != nil || len(ciphertext) != 80 {
+		t.Fatalf("bootstrap lost the delayed receipt: %v", err)
+	}
+	if client.transport.ResponseHeaderTimeout != 5*time.Millisecond {
+		t.Fatal("the setup deadline changed the ordinary helper limit")
+	}
+}
 
 type rejectingVault struct{ unsealCalls int }
 

@@ -104,9 +104,19 @@ try {
     await recover.waitFor({ timeout: 30_000 });
     const password = page.getByLabel('Current password', { exact: true });
     await password.fill(process.env.NEXUS_LAB_PASSWORD);
-    const downloaded = page.waitForEvent('download');
-    await recover.click();
-    const file = await downloaded;
+    const setupResponse = page.waitForResponse(
+      (response) => response.url() === url + '/api/vault/setup' && response.request().method() === 'POST',
+      { timeout: 45_000 },
+    );
+    const [file] = await Promise.all([
+      page.waitForEvent('download', { timeout: 45_000 }),
+      setupResponse.then(async (response) => {
+        if (response.ok()) return;
+        const code = (await response.json()).code;
+        assert.fail(`Vault setup returned ${response.status()} (${String(code)})`);
+      }),
+      recover.click(),
+    ]);
     assert.equal(file.suggestedFilename(), 'nexus-vault-recovery.json');
     const path = await file.path();
     await password.fill(process.env.NEXUS_LAB_PASSWORD);
@@ -128,10 +138,22 @@ try {
 
     await page.goto(url + '/settings#tools');
     const vault = page.getByLabel('Enable Vault', { exact: true });
-    await vault.uncheck();
-    await page.getByRole('link', { name: 'Open Vault', exact: true }).waitFor({ state: 'hidden' });
-    await vault.check();
-    await page.getByRole('link', { name: 'Open Vault', exact: true }).click();
+    const vaultLink = page.getByRole('link', { name: 'Open Vault', exact: true });
+    await vaultLink.waitFor();
+    async function changeVault() {
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url() === url + '/api/settings/tools/vault' && response.request().method() === 'PUT',
+        ),
+        vault.click(),
+      ]);
+      assert.equal(response.status(), 200, 'Vault Settings update failed');
+    }
+    await changeVault();
+    await vaultLink.waitFor({ state: 'hidden' });
+    await changeVault();
+    await vaultLink.click();
     await page.getByLabel('Recovery file', { exact: true }).setInputFiles(path);
     await password.fill(process.env.NEXUS_LAB_PASSWORD);
     await page.getByRole('button', { name: 'Unseal Vault', exact: true }).click();

@@ -191,6 +191,7 @@ func (s *Server) handleVaultComplete(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(vaultSetupResponseTimeout))
 	if s.vault.CompleteVaultSetup(r.Context(), request) != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -209,6 +210,7 @@ func (s *Server) handleVaultBootstrap(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(vaultSetupResponseTimeout))
 	envelope, err := s.vault.BootstrapVault(r.Context(), request)
 	if err != nil || len(envelope) <= 48 || len(envelope) > maxVaultEnvelope {
 		w.WriteHeader(http.StatusServiceUnavailable)
