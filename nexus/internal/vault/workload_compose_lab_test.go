@@ -120,7 +120,8 @@ func TestComposeWorkloadLab(t *testing.T) {
 		output, err := run("for attempt in $(seq 1 25); do " + compose +
 			" logs --no-log-prefix web | grep -q '^fixture-vault-read-ok$' && exit 0; sleep 0.3; done; exit 1")
 		if err != nil {
-			t.Fatalf("the app did not read its scoped secret: %v, %.200s", err, output)
+			logs, _ := run(compose + " logs --no-log-prefix --tail 4 web")
+			t.Fatalf("the app did not read its scoped secret: %v, %.200s %.200s", err, output, logs)
 		}
 	}
 	requireAppRead()

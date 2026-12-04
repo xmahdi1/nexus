@@ -27,6 +27,9 @@ while True:
                 if json.load(response)["data"]["data"]["color"] == "blue":
                     print("fixture-vault-read-ok", flush=True)
                     time.sleep(3)
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, ssl.SSLError):
+                print("fixture-vault-tls:", error.reason.reason, flush=True)
         except (OSError, ValueError):
             pass
     time.sleep(0.5)

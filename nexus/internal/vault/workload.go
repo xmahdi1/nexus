@@ -50,6 +50,8 @@ func NewWorkloadServer(identity tls.Certificate, load WorkloadAccess, read Workl
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{identity},
 			ClientAuth: tls.RequireAnyClientCert, SessionTicketsDisabled: true,
+			// Use TLS 1.3 groups supported by the workload clients as well as Go.
+			CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
 			VerifyConnection: func(state tls.ConnectionState) error {
 				if len(state.PeerCertificates) == 0 {
 					return ErrDenied
