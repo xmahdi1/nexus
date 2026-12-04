@@ -16,7 +16,7 @@ on:
         description: Run all checks or a focused fixture suite
         type: choice
         default: all
-        options: [all, package, supervision, vault-tls]
+        options: [all, package, ssh, supervision, vault-tls]
   schedule:
     - cron: '19 5 * * 1'
 permissions:
@@ -87,7 +87,7 @@ jobs:
           go test -race -v -count=1 ./internal/toolruntime -runtime-tools-image "$tools_id"
   ssh:
     name: Disposable SSH and proxy engines
-    if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all') }}
+    if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'ssh') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
