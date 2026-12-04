@@ -12,6 +12,7 @@ import (
 // MaxSnapshotBytes bounds the in-memory owner download on either side of the
 // runtime socket. Store large clusters' snapshots with Vault operator tooling.
 const MaxSnapshotBytes = 16 << 20
+const MaxSnapshotUpload = MaxSnapshotBytes + 8192
 
 const snapshotPath = "/v1/sys/storage/raft/snapshot"
 

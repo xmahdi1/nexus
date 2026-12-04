@@ -51,7 +51,8 @@ func TestManagedVaultSnapshotAndRestoreRequireOwnerProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	archive := []byte{31, 139, 8, 0}
+	archive := make([]byte, (2<<20)+32)
+	copy(archive, []byte{31, 139, 8, 0})
 	var calls atomic.Int32
 	var restores atomic.Int32
 	operation := strings.Repeat("d", 32)

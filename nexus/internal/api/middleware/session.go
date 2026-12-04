@@ -14,6 +14,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/config"
 	"github.com/xmahdi1/nexus/internal/toolruntime"
+	"github.com/xmahdi1/nexus/internal/vault"
 )
 
 func authError(w http.ResponseWriter, status int, code, message string) {
@@ -79,6 +80,8 @@ func Security(cfg *config.Config) func(http.Handler) http.Handler {
 			maxBytes := int64(2 << 20)
 			if r.Method == http.MethodPost && r.URL.Path == "/api/automation/ansible/collections" {
 				maxBytes = toolruntime.MaxCollectionArchive
+			} else if r.Method == http.MethodPost && r.URL.Path == "/api/vault/restore" {
+				maxBytes = vault.MaxSnapshotUpload
 			} else if strings.HasSuffix(r.URL.Path, "/files/upload") {
 				maxBytes = 65 << 20
 			}

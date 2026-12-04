@@ -234,7 +234,8 @@ def first_run(installation, env):
             class Proxy(BaseHTTPRequestHandler):
                 def forward(self):
                     size = int(self.headers.get("Content-Length", "0"))
-                    if size > 4096 or self.headers.get("Transfer-Encoding"):
+                    limit = (16 << 20) + 8192 if self.path == "/api/vault/restore" else 4096
+                    if size > limit or self.headers.get("Transfer-Encoding"):
                         self.send_error(413)
                         return
                     body = self.rfile.read(size)

@@ -57,7 +57,7 @@ func (h *ManagedVaultHandler) RestoreSnapshot(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer h.restoreUpload.Unlock()
-	r.Body = http.MaxBytesReader(w, r.Body, vault.MaxSnapshotBytes+8192)
+	r.Body = http.MaxBytesReader(w, r.Body, vault.MaxSnapshotUpload)
 	approval, archive, ok := h.readRestoreUpload(w, r, access)
 	defer clear(archive)
 	if !ok || !h.restoreAllowed(r, access) {
