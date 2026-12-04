@@ -313,7 +313,7 @@ onUnmounted(() => {
                 >{{ repo.owner }}/{{ repo.name }}</a
               >
               <p class="text-sm">
-                {{ hostNames.get(repo.serverId) }} · configured
+                {{ repo.serverId ? hostNames.get(repo.serverId) : 'Shared GitHub' }} · configured
                 {{ new Date(repo.createdAt).toLocaleString() }}
               </p>
               <p class="text-xs text-muted-foreground">Matched {{ repo.matchedFields.join(', ') }}</p>
@@ -331,9 +331,13 @@ onUnmounted(() => {
                 </p>
               </details>
               <RouterLink
+                v-if="repo.serverId"
                 :to="`/servers/${encodeURIComponent(repo.serverId)}`"
                 class="text-sm text-primary underline"
                 >Open host tools</RouterLink
+              >
+              <RouterLink v-else to="/automation" class="text-sm text-primary underline"
+                >Open Automation</RouterLink
               >
             </article>
           </section>

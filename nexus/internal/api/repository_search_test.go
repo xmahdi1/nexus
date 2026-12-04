@@ -19,8 +19,46 @@ import (
 
 func repositorySearchGrant(t *testing.T, database *gorm.DB, actor, role, host string) {
 	t.Helper()
-	if err := database.Exec("INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at)VALUES(?,?,'user',?,'server',?,'fixture',CURRENT_TIMESTAMP)", "search-"+role+"-"+host, actor, role, host).Error; err != nil {
+	scope := "server"
+	if host == "" {
+		scope = "global"
+	}
+	if err := database.Exec("INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at)VALUES(?,?,'user',?,?,?,'fixture',CURRENT_TIMESTAMP)", "search-"+role+"-"+host, actor, role, scope, host).Error; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRepositorySearchKeepsSharedConnectionsOutOfHostScope(t *testing.T) {
+	database, _, cookie, actor := rbacFixture(t, "viewer", "server", "dev")
+	router := NewRouter(database, &config.Config{InventoryEnabled: true, AutomationEnabled: true}, nil, nil)
+	connection := repositorySearchConnection(t, database, 1, "", "example", "shared-repository")
+	project := ansible.Project{ID: strings.Repeat("a", 32), Name: "Shared project", CreatedBy: actor, CreatedAt: time.Now()}
+	revision := ansible.Revision{ID: strings.Repeat("b", 32), ProjectID: project.ID, SourceConnectionID: connection.ID, SourceRepositoryID: connection.RepositoryID, SourceCommitSHA: strings.Repeat("c", 40), BundleEnc: "PRIVATE-CONTENT", CreatedBy: actor, CreatedAt: time.Now()}
+	if err := database.Create(&project).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&revision).Error; err != nil {
+		t.Fatal(err)
+	}
+	repositorySearchGrant(t, database, actor, "github-actions-reader", "")
+	if page := repositorySearchRead(t, router, cookie, "q=shared-repository"); len(page.Repositories) != 0 || page.Scanned != 1 {
+		t.Fatal("shared repository affected host-scoped search", page)
+	}
+	repositorySearchGrant(t, database, actor, "viewer", "")
+	repositorySearchGrant(t, database, actor, "ansible-projects", "dev")
+	page := repositorySearchRead(t, router, cookie, "q=shared-repository")
+	if len(page.Repositories) != 1 || page.Repositories[0].ID != connection.ID ||
+		page.Repositories[0].ServerID != "" || len(page.Hosts) != 0 || len(page.Repositories[0].Imports) != 0 {
+		t.Fatal("shared metadata was missing or included a host or unauthorized project", page)
+	}
+	repositorySearchGrant(t, database, actor, "ansible-projects", "")
+	page = repositorySearchRead(t, router, cookie, "q=shared-repository")
+	if len(page.Repositories) != 1 || len(page.Repositories[0].Imports) != 1 ||
+		page.Repositories[0].Imports[0].RevisionID != revision.ID {
+		t.Fatal("permitted shared import provenance missing", page)
+	}
+	if page := repositorySearchRead(t, router, cookie, "q=shared-repository&serverId=dev"); len(page.Repositories) != 0 || page.Scanned != 1 {
+		t.Fatal("shared repository leaked into a filtered host window", page)
 	}
 }
 

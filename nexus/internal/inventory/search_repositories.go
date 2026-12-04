@@ -39,19 +39,26 @@ type repositorySearchScope struct {
 	connections []string
 	importHosts []string
 	scanned     int
+	shared      bool
 }
 
 func validRepositorySearchID(id string) bool { return githubactions.ValidRequestID(id) }
 
-func repositoryServers(tx *gorm.DB, actor string, allowed *gorm.DB) *gorm.DB {
-	return allowed.Where("servers.id IN (?)", authorization.New(tx).ServerQuery(actor, "github.actions.read").Select("servers.id"))
+func repositorySearchRows(tx *gorm.DB, actor string, allowed *gorm.DB, shared bool) *gorm.DB {
+	policy := authorization.New(tx)
+	hosts := allowed.Where("servers.id IN (?)", policy.ServerQuery(actor, "github.actions.read").Select("servers.id"))
+	rows := tx.Table("github_connections").Where("disabled=0")
+	if shared && policy.All(actor, "", "servers.read", "inventory.read", "github.actions.read") {
+		return rows.Where("(server_id='' OR server_id IN (?))", hosts.Select("servers.id"))
+	}
+	return rows.Where("server_id IN (?)", hosts.Select("servers.id"))
 }
 
 // Search local, explicitly selected metadata. Connection credentials and project
 // bundles are never read or decrypted; no provider client is constructed.
-func (s *Service) searchRepositories(tx *gorm.DB, actor string, allowed *gorm.DB, query searchQuery, cursor *searchCursor, limit int) ([]SearchRepository, repositorySearchScope, error) {
+func (s *Service) searchRepositories(tx *gorm.DB, actor string, allowed *gorm.DB, query searchQuery, cursor *searchCursor, limit int, shared bool) ([]SearchRepository, repositorySearchScope, error) {
 	result := []SearchRepository{}
-	scope := repositorySearchScope{}
+	scope := repositorySearchScope{shared: shared}
 	if cursor.RepositoriesDone {
 		return result, scope, nil
 	}
@@ -62,8 +69,9 @@ func (s *Service) searchRepositories(tx *gorm.DB, actor string, allowed *gorm.DB
 	var rows []SearchRepository
 	// The connection service creates lowercase 32-hex identities. Reject corrupt
 	// identities before the window so they cannot poison the continuation cursor.
-	if err := tx.Table("github_connections").Select("id", "server_id", "owner", "name", "repository_id", "created_at").
-		Where("server_id IN (?) AND disabled=0 AND id>? AND length(id)=32 AND id NOT GLOB ?", repositoryServers(tx, actor, allowed).Select("servers.id"), cursor.Repository, "*[^0-9a-f]*").
+	if err := repositorySearchRows(tx, actor, allowed, shared).
+		Select("id", "server_id", "owner", "name", "repository_id", "created_at").
+		Where("id>? AND length(id)=32 AND id NOT GLOB ?", cursor.Repository, "*[^0-9a-f]*").
 		Order("id").Limit(searchRepositoryWindow + 1).Scan(&rows).Error; err != nil {
 		return nil, scope, err
 	}
@@ -120,7 +128,8 @@ func (s *Service) checkRepositorySearchScope(ctx context.Context, actor string, 
 			return authorization.ErrDenied
 		}
 		var count int64
-		if err := tx.Table("github_connections").Where("id IN ? AND disabled=0 AND server_id IN (?)", scope.connections, repositoryServers(tx, actor, explorerServers(tx, actor)).Select("servers.id")).Count(&count).Error; err != nil {
+		if err := repositorySearchRows(tx, actor, explorerServers(tx, actor), scope.shared).
+			Where("id IN ?", scope.connections).Count(&count).Error; err != nil {
 			return err
 		}
 		if count != int64(len(scope.connections)) {
