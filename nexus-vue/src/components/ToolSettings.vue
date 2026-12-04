@@ -47,11 +47,13 @@ function runtimeMessage(tool: ManagedTool) {
   const status = state.value?.managed?.[tool];
   if (!status) return '';
   if (status.state === 'ready') return status.version ? `Ready · ${status.version}` : 'Ready';
-  if (status.state === 'stopping') return 'Finishing active runs';
+  if (status.state === 'stopping') return tool === 'vault' ? 'Stopping' : 'Finishing active runs';
   if (status.state === 'disabled') return 'Off';
+  if (status.reason === 'uninitialized') return 'Set up Vault';
+  if (status.reason === 'sealed') return 'Sealed';
   if (status.state === 'preparing') return 'Preparing';
   if (status.reason === 'operation_uncertain') return 'Change unconfirmed. Refresh to check.';
-  if (status.reason === 'health_check') return 'Worker health check failed';
+  if (status.reason === 'health_check') return 'Health check failed';
   return 'Runtime unavailable';
 }
 </script>
@@ -91,13 +93,23 @@ function runtimeMessage(tool: ManagedTool) {
             >
           </label>
           <Button
-            v-if="state?.managed?.[tool.id]?.state === 'degraded'"
+            v-if="
+              state?.managed?.[tool.id]?.state === 'degraded' && state.managed[tool.id]?.reason !== 'sealed'
+            "
             size="sm"
             variant="outline"
             class="mt-2"
             :disabled="pending"
             @click="change(tool.id, state!.tools[tool.id])"
             >Apply {{ tool.label }} setting</Button
+          >
+          <RouterLink
+            v-if="
+              tool.id === 'vault' && state?.managed?.vault && state.tools.vault && can('integrations.manage')
+            "
+            class="inline-flex mt-2 text-sm underline"
+            to="/vault"
+            >Open Vault</RouterLink
           >
         </div>
       </div>

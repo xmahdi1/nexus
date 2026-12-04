@@ -242,10 +242,10 @@ def main():
         raise RuntimeError("Run in an interactive Linux/macOS terminal with local Docker.")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NEXUS_", "COMPOSE_"))}
 
-    def command(args, capture=False, check=True, stdin=None):
+    def command(args, capture=False, check=True, stdin=None, timeout=None):
         kwargs = {"input": stdin} if stdin is not None else {}
         return subprocess.run(
-            args, env=env, check=check, capture_output=capture, text=True, **kwargs
+            args, env=env, check=check, capture_output=capture, text=True, timeout=timeout, **kwargs
         )
 
     if options.release and shutil.which("cosign") is None:
@@ -366,6 +366,7 @@ def main():
         image = command(
             ["docker", "image", "inspect", "--format", "{{.Id}}", tag], capture=True
         ).stdout.strip()
+        command(["docker", "pull", VAULT_RUNTIME_IMAGE], capture=True, timeout=240)
     if not re.fullmatch(DIGEST, image) and not (
         options.release and re.fullmatch(rf"{re.escape(RELEASE_IMAGE)}@{DIGEST}", image)
     ):

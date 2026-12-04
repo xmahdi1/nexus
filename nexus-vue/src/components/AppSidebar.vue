@@ -13,6 +13,7 @@ import {
   Search,
   Server,
   Settings as SettingsIcon,
+  Shield,
   Sun,
 } from '@lucide/vue';
 import { toolEnabled } from '@/lib/tool-preferences';
@@ -64,6 +65,13 @@ const navItems = computed(() => [
     : []),
   ...(featureFlags.value.backups && toolEnabled('backups') && canAny('backups.read')
     ? [{ to: '/backups', label: 'Backups', icon: Server }]
+    : []),
+  ...(featureFlags.value.managedVault &&
+  featureFlags.value.vault &&
+  toolEnabled('vault') &&
+  can('settings.manage') &&
+  can('integrations.manage')
+    ? [{ to: '/vault', label: 'Vault', icon: Shield }]
     : []),
   { to: '/settings', label: t('nav.settings'), icon: SettingsIcon },
 ]);

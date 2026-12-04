@@ -1684,13 +1684,33 @@ export const api = {
       throw error;
     }
   },
+  vaultSetup: {
+    status: () => request<{ confirmed: boolean }>('GET', '/vault/setup'),
+    bootstrap: (password: string) =>
+      request<{ operationId: string; recovery: { keys_base64: string[]; root_token: string } }>(
+        'POST',
+        '/vault/setup',
+        { password },
+      ),
+    confirm: (password: string, operationId: string) =>
+      request<void>('POST', '/vault/recovery-confirm', { password, operationId }),
+    unseal: (password: string, first: string, second: string) =>
+      request<void>('POST', '/vault/unseal', { password, first, second }),
+  },
   toolSettings: {
     read: async () => {
       const session = featureSession(),
         ticket = beginFeatureRead();
       try {
         const state = await request<ToolSettingsState>('GET', '/settings/tools');
-        applyToolSettings(state.revision, state.tools, session, ticket, !!state.managed?.ansible);
+        applyToolSettings(
+          state.revision,
+          state.tools,
+          session,
+          ticket,
+          !!state.managed?.ansible,
+          !!state.managed?.vault,
+        );
         return state;
       } catch (error) {
         failFeatureRead(ticket);
@@ -1703,7 +1723,14 @@ export const api = {
         revision,
         enabled,
       });
-      applyToolSettings(state.revision, state.tools, session, undefined, !!state.managed?.ansible);
+      applyToolSettings(
+        state.revision,
+        state.tools,
+        session,
+        undefined,
+        !!state.managed?.ansible,
+        !!state.managed?.vault,
+      );
       return state;
     },
   },

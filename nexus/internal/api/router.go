@@ -39,6 +39,10 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 }
 
 func NewRouterWithManagedAnsible(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor, managed *ansible.Runtime, runtimeClient *toolruntime.Client) http.Handler {
+	return NewRouterWithManagedTools(db, cfg, pool, mon, managed, runtimeClient, toolruntime.Installation{})
+}
+
+func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor, managed *ansible.Runtime, runtimeClient *toolruntime.Client, installation toolruntime.Installation) http.Handler {
 	nexusMW.SetTrustProxy(cfg.TrustProxy)
 
 	r := chi.NewRouter()
@@ -56,7 +60,8 @@ func NewRouterWithManagedAnsible(db *gorm.DB, cfg *config.Config, pool *nexusssh
 
 	authH := handlers.NewAuthHandler(cfg, db)
 	policyH := handlers.NewAuthorizationHandler(db, cfg)
-	toolsH := &handlers.ToolSettingsHandler{DB: db, Config: cfg, Runtime: runtimeClient}
+	managedVault := runtimeClient != nil && installation.VaultDir != ""
+	toolsH := &handlers.ToolSettingsHandler{DB: db, Config: cfg, Runtime: runtimeClient, ManagedVault: managedVault}
 	accountsH := handlers.NewAccountHandler(db, cfg)
 	serversH := handlers.NewServersHandler(db, cfg.EncryptionKey, pool, mon)
 	metricsH := metrics.NewHandler(db, cfg.EncryptionKey, pool)
@@ -218,6 +223,16 @@ func NewRouterWithManagedAnsible(db *gorm.DB, cfg *config.Config, pool *nexusssh
 		r.Get("/api/features", toolsH.Features)
 		r.Get("/api/settings/tools", toolsH.Read)
 		r.Put("/api/settings/tools/{tool}", toolsH.Update)
+		if managedVault {
+			vaultSetup := &handlers.ManagedVaultHandler{
+				DB: db, Sessions: auth.NewService(db, cfg), Runtime: runtimeClient,
+				Installation: installation.ID, Key: cfg.EncryptionKey,
+			}
+			r.Get("/api/vault/setup", vaultSetup.Status)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/setup", vaultSetup.Bootstrap)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/recovery-confirm", vaultSetup.ConfirmRecovery)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/unseal", vaultSetup.Unseal)
+		}
 		for _, action := range remoteaction.Catalog() {
 			if action.ID == "github-runner" || (managed != nil && strings.HasPrefix(action.ID, "ansible-environment-")) {
 				continue

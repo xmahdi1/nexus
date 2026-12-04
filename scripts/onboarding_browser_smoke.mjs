@@ -94,8 +94,30 @@ try {
       assert.equal(staged.checksum, basename(archive, '.tar.gz'));
     }
     await ansible.uncheck();
-    await page.getByText('Off', { exact: true }).waitFor();
+    await ansible.locator('..').getByText('Off', { exact: true }).waitFor();
     console.log('The installer-provisioned helper enabled and disabled Ansible from Settings.');
+  }
+  if (features.managedVault) {
+    await page.getByLabel('Enable Vault', { exact: true }).check();
+    await page.getByRole('link', { name: 'Open Vault', exact: true }).click();
+    const recover = page.getByRole('button', { name: 'Download recovery file', exact: true });
+    await recover.waitFor({ timeout: 30_000 });
+    const password = page.getByLabel('Current password', { exact: true });
+    await password.fill(process.env.NEXUS_LAB_PASSWORD);
+    const downloaded = page.waitForEvent('download');
+    await recover.click();
+    const file = await downloaded;
+    assert.equal(file.suggestedFilename(), 'nexus-vault-recovery.json');
+    const path = await file.path();
+    await password.fill(process.env.NEXUS_LAB_PASSWORD);
+    await page.getByRole('button', { name: 'I saved the recovery file', exact: true }).click();
+    await page.getByLabel('Recovery file', { exact: true }).setInputFiles(path);
+    await password.fill(process.env.NEXUS_LAB_PASSWORD);
+    await page.getByRole('button', { name: 'Unseal Vault', exact: true }).click();
+    await page.getByRole('heading', { name: 'Vault is ready', exact: true }).waitFor({ timeout: 30_000 });
+    console.log('Managed Vault setup, recovery download and owner unseal passed.');
+    await page.getByRole('link', { name: 'Getting started', exact: true }).click();
+    await page.getByRole('button', { name: 'Step 3 Choose tools' }).click();
   }
   await capture('welcome-tools');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();

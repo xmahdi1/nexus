@@ -21,9 +21,10 @@ import (
 )
 
 type ToolSettingsHandler struct {
-	DB      *gorm.DB
-	Config  *config.Config
-	Runtime *toolruntime.Client
+	DB           *gorm.DB
+	Config       *config.Config
+	Runtime      *toolruntime.Client
+	ManagedVault bool
 }
 
 type toolSettingsView struct {
@@ -31,30 +32,42 @@ type toolSettingsView struct {
 	Managed map[string]toolruntime.Status `json:"managed,omitempty"`
 }
 
-func (h *ToolSettingsHandler) managed(ctx context.Context, state features.State, action string) toolSettingsView {
+func (h *ToolSettingsHandler) managed(ctx context.Context, state features.State, selected, action string) toolSettingsView {
 	view := toolSettingsView{State: state}
 	if h.Runtime == nil {
 		return view
 	}
-	request := toolruntime.Request{Protocol: toolruntime.Protocol, Tool: features.Ansible, Action: action}
+	view.Managed = map[string]toolruntime.Status{
+		features.Ansible: h.managedStatus(ctx, state, features.Ansible, selected, action),
+	}
+	if h.ManagedVault {
+		view.Managed[features.Vault] = h.managedStatus(ctx, state, features.Vault, selected, action)
+	}
+	return view
+}
+
+func (h *ToolSettingsHandler) managedStatus(ctx context.Context, state features.State, tool, selected, action string) toolruntime.Status {
+	if tool != selected {
+		action = "inspect"
+	}
+	request := toolruntime.Request{Protocol: toolruntime.Protocol, Tool: tool, Action: action}
 	if action != "inspect" {
 		request.Revision = uint64(state.Revision)
-		sum := sha256.Sum256([]byte("nexus:tool-setting:v1\x00ansible\x00" + action + "\x00" + strconv.Itoa(state.Revision)))
+		sum := sha256.Sum256([]byte("nexus:tool-setting:v1\x00" + tool + "\x00" + action + "\x00" + strconv.Itoa(state.Revision)))
 		request.OperationID = hex.EncodeToString(sum[:16])
 	}
 	status, err := h.Runtime.Call(ctx, request)
 	switch {
 	case err != nil:
-		status = toolruntime.Status{Requested: state.Tools[features.Ansible], State: "degraded", Reason: "unavailable"}
+		status = toolruntime.Status{Requested: state.Tools[tool], State: "degraded", Reason: "unavailable"}
 		if errors.Is(err, toolruntime.ErrUncertain) {
 			status.Reason = "operation_uncertain"
 		}
-	case status.Requested != state.Tools[features.Ansible] ||
+	case status.Requested != state.Tools[tool] ||
 		(action != "inspect" && status.Revision != request.Revision):
-		status = toolruntime.Status{Requested: state.Tools[features.Ansible], State: "degraded", Reason: "operation_uncertain"}
+		status = toolruntime.Status{Requested: state.Tools[tool], State: "degraded", Reason: "operation_uncertain"}
 	}
-	view.Managed = map[string]toolruntime.Status{features.Ansible: status}
-	return view
+	return status
 }
 
 // A settings read failure must never reopen the legacy execution routes.
@@ -82,6 +95,9 @@ func (h *ToolSettingsHandler) Features(w http.ResponseWriter, r *http.Request) {
 	values["automation"] = values[features.Ansible] || values[features.GitHub]
 	if h.Runtime != nil {
 		values["managedAnsible"] = true
+		if h.ManagedVault {
+			values["managedVault"] = true
+		}
 	}
 	writeJSON(w, values, 200)
 }
@@ -107,7 +123,7 @@ func (h *ToolSettingsHandler) Read(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "Tool settings unavailable.", "settings_unavailable", 503)
 		return
 	}
-	view := h.managed(r.Context(), state, "inspect")
+	view := h.managed(r.Context(), state, "", "inspect")
 	if !access.AuthorizedNow() {
 		writeErr(w, "Settings access revoked.", "forbidden", 403)
 		return
@@ -162,7 +178,8 @@ func (h *ToolSettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "Could not save tool settings.", "settings_unavailable", 503)
 	default:
 		action := "inspect"
-		if h.Runtime != nil && chi.URLParam(r, "tool") == features.Ansible {
+		tool := chi.URLParam(r, "tool")
+		if h.Runtime != nil && (tool == features.Ansible || (tool == features.Vault && h.ManagedVault)) {
 			// A newer settings request can win while this one is committing.
 			// The helper independently rejects earlier lifecycle revisions.
 			current, err := features.Read(h.DB.WithContext(r.Context()), ToolDefaults(h.Config))
@@ -173,7 +190,7 @@ func (h *ToolSettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		view := h.managed(r.Context(), state, action)
+		view := h.managed(r.Context(), state, tool, action)
 		if !access.AuthorizedNow() {
 			writeErr(w, "Settings access revoked.", "forbidden", 403)
 			return

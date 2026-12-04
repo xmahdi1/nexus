@@ -382,31 +382,6 @@ def check_collection(installation, lock):
     print("Staged Ansible collection passed checksum and offline worker installation.")
 
 
-def check_managed_vault(installation, env):
-    config = json.loads((installation / "runtime" / "installation.json").read_text())
-    if "vaultDir" not in config:
-        return
-    subprocess.run(["docker", "pull", config["vaultImage"]], env=env, check=True, timeout=300)
-    subprocess.run(
-        [
-            "go",
-            "test",
-            "-race",
-            "-v",
-            "-count=1",
-            "-run",
-            "^TestInstalledVaultStartsAndStopsOwnedService$",
-            "./internal/toolruntime",
-            "-runtime-vault-installation",
-            str(installation),
-        ],
-        cwd=ROOT / "nexus",
-        env=env,
-        check=True,
-        timeout=120,
-    )
-
-
 def common(mode):
     return [
         (b"(new/migrate)", mode),
@@ -559,8 +534,6 @@ def main():
                         (uuid.uuid4().hex, owner, owner),
                     )
             first_run(original, env)
-            if args.source:
-                check_managed_vault(original, env)
             with closing(sqlite3.connect(original / "data" / "nexus.db")) as db, db:
                 db.execute("CREATE TABLE deployment_fixture(value text)")
                 db.execute("INSERT INTO deployment_fixture VALUES('preserved fixture')")

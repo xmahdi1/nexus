@@ -22,6 +22,18 @@ func TestRotationRecoverySet(t *testing.T) {
 	}
 	connection, _ := database.DB()
 	defer connection.Close()
+	setup := models.ManagedVaultSetup{
+		ID: strings.Repeat("a", 32), OperationID: strings.Repeat("b", 32),
+		OwnerID: "u", PublicKey: bytes.Repeat([]byte{5}, 32),
+	}
+	recoveryKey := bytes.Repeat([]byte{6}, 32)
+	setup.KeyEnc, err = nexuscrypto.EncryptVaultRecoveryKey(key, setup.ID, setup.OperationID, recoveryKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&setup).Error; err != nil {
+		t.Fatal(err)
+	}
 	central, err := nexuscrypto.EncryptCentralAnsibleOutput(key, "central-run", []byte("central receipt fixture"))
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +96,18 @@ func TestRotationRecoverySet(t *testing.T) {
 	}
 	rotatedConn, _ := rotated.DB()
 	defer rotatedConn.Close()
+	var rotatedSetup models.ManagedVaultSetup
+	if err := rotated.First(&rotatedSetup, "id=?", setup.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := nexuscrypto.DecryptVaultRecoveryKey(next, setup.ID, setup.OperationID, rotatedSetup.KeyEnc)
+	if err != nil || !bytes.Equal(recovered, recoveryKey) || setup.KeyEnc == rotatedSetup.KeyEnc {
+		t.Fatal("Vault recovery recipient did not survive rotation", err)
+	}
+	clear(recovered)
+	if _, err := nexuscrypto.DecryptVaultRecoveryKey(next, setup.ID, strings.Repeat("c", 32), rotatedSetup.KeyEnc); err == nil {
+		t.Fatal("Vault recovery material accepted a different setup operation")
+	}
 	var local models.SupervisedRun
 	if err := rotated.First(&local, "id=?", "central-run").Error; err != nil || local.Kind != "ansible" || local.ServerID != "" || local.OutputEnc == central {
 		t.Fatal("central execution context or ciphertext was not preserved", err)

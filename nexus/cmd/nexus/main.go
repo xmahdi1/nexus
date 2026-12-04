@@ -183,7 +183,7 @@ func main() {
 	}
 
 	backups.Configured(database, cfg, pool).Run(ctx)
-	router := api.NewRouterWithManagedAnsible(database, cfg, pool, mon, managed, runtimeClient)
+	router := api.NewRouterWithManagedTools(database, cfg, pool, mon, managed, runtimeClient, installation)
 	if managed != nil {
 		managed.Run(ctx)
 	}

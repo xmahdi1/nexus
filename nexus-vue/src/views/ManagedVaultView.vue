@@ -1,0 +1,239 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import AppLayout from '@/components/AppLayout.vue';
+import Button from '@/components/ui/Button.vue';
+import Input from '@/components/ui/Input.vue';
+import { api, type ToolSettingsState } from '@/lib/api';
+import { can } from '@/lib/auth';
+import { featureFlags } from '@/lib/features';
+
+const state = ref<ToolSettingsState>();
+const confirmed = ref(false);
+const ownerLoaded = ref(false);
+const operation = ref('');
+const password = ref('');
+const firstShare = ref('');
+const secondShare = ref('');
+const pending = ref(false);
+const message = ref('');
+const error = ref('');
+const allowed = computed(() => can('settings.manage') && can('integrations.manage'));
+const status = computed(() => state.value?.managed?.vault);
+const enabled = computed(() => featureFlags.value.managedVault && featureFlags.value.vault);
+let generation = 0;
+let alive = true;
+let polls = 0;
+let timer: ReturnType<typeof setInterval> | undefined;
+
+function clearPrivate() {
+  operation.value = '';
+  password.value = '';
+  firstShare.value = '';
+  secondShare.value = '';
+}
+
+function current(ticket: number) {
+  return alive && ticket === generation && allowed.value;
+}
+
+async function load(initial = false) {
+  if (pending.value || !allowed.value) return;
+  const ticket = ++generation;
+  pending.value = true;
+  error.value = '';
+  try {
+    if (initial) await api.features();
+    const tools = await api.toolSettings.read();
+    if (!current(ticket)) return;
+    state.value = tools;
+    if (tools.managed?.vault) {
+      const setup = await api.vaultSetup.status();
+      if (current(ticket)) {
+        confirmed.value = setup.confirmed;
+        ownerLoaded.value = true;
+      }
+    }
+  } catch (cause) {
+    if (current(ticket)) error.value = cause instanceof Error ? cause.message : 'Vault is unavailable.';
+  } finally {
+    if (current(ticket)) pending.value = false;
+  }
+}
+
+async function submit() {
+  if (pending.value || !enabled.value || !allowed.value || !ownerLoaded.value || !password.value) return;
+  const ticket = ++generation;
+  const proof = password.value;
+  password.value = '';
+  pending.value = true;
+  error.value = '';
+  message.value = '';
+  try {
+    if (confirmed.value) {
+      const first = firstShare.value;
+      const second = secondShare.value;
+      firstShare.value = '';
+      secondShare.value = '';
+      await api.vaultSetup.unseal(proof, first, second);
+      if (current(ticket)) message.value = 'Vault accepted the recovery shares.';
+    } else if (operation.value) {
+      await api.vaultSetup.confirm(proof, operation.value);
+      if (current(ticket)) {
+        confirmed.value = true;
+        operation.value = '';
+      }
+    } else {
+      const result = await api.vaultSetup.bootstrap(proof);
+      if (current(ticket) && enabled.value) {
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify(result.recovery, null, 2)], { type: 'application/json' }),
+        );
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'nexus-vault-recovery.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+        operation.value = result.operationId;
+        message.value = 'Keep the recovery file somewhere private.';
+      }
+    }
+  } catch (cause) {
+    if (current(ticket)) error.value = cause instanceof Error ? cause.message : 'Vault setup is unavailable.';
+    return;
+  } finally {
+    if (current(ticket)) pending.value = false;
+  }
+  if (current(ticket)) await load();
+}
+
+async function importShares(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  const ticket = generation;
+  if (!file || !enabled.value || !current(ticket)) return;
+  try {
+    if (file.size > 16384) throw new Error();
+    const kit = JSON.parse(await file.text());
+    const shares = kit.keys_base64;
+    if (
+      !Array.isArray(shares) ||
+      shares.length !== 3 ||
+      !shares.every((share) => typeof share === 'string' && /^[a-zA-Z0-9+/=]{24,172}$/.test(share))
+    )
+      throw new Error();
+    if (current(ticket) && enabled.value) [firstShare.value, secondShare.value] = shares;
+  } catch {
+    if (current(ticket)) error.value = 'Choose a Vault recovery file or enter two shares.';
+  }
+}
+
+watch(allowed, (value) => {
+  if (!value) {
+    generation++;
+    pending.value = false;
+    ownerLoaded.value = false;
+    clearPrivate();
+  }
+});
+watch(enabled, (value, previous) => {
+  if (!value && previous) {
+    generation++;
+    pending.value = false;
+    ownerLoaded.value = false;
+    clearPrivate();
+  }
+});
+onMounted(() => {
+  void load(true);
+  timer = setInterval(() => {
+    if (
+      enabled.value &&
+      polls < 12 &&
+      !pending.value &&
+      !operation.value &&
+      ((status.value?.state === 'preparing' && !status.value.reason) ||
+        status.value?.reason === 'health_check')
+    ) {
+      polls++;
+      void load();
+    }
+  }, 1500);
+});
+onUnmounted(() => {
+  alive = false;
+  generation++;
+  if (timer) clearInterval(timer);
+  clearPrivate();
+});
+</script>
+
+<template>
+  <AppLayout>
+    <div class="max-w-3xl mx-auto p-4 sm:p-6 space-y-4">
+      <header class="flex flex-wrap gap-3 justify-between items-center">
+        <h1 class="text-2xl font-semibold">Vault</h1>
+        <Button v-if="allowed" variant="outline" :disabled="pending" @click="load()">Refresh</Button>
+      </header>
+      <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
+      <p v-if="message" role="status" class="text-sm">{{ message }}</p>
+      <p v-if="!allowed">The installation owner manages Vault recovery.</p>
+      <p v-else-if="!enabled && !pending">
+        Enable Vault in <RouterLink class="underline" to="/settings#tools">Settings</RouterLink>.
+      </p>
+      <section v-else-if="status?.state === 'ready'" class="bg-card border rounded-xl p-5 space-y-2">
+        <h2 class="font-medium">Vault is ready</h2>
+        <p v-if="status.version" class="text-sm text-muted-foreground">{{ status.version }}</p>
+      </section>
+      <form
+        v-else-if="
+          ownerLoaded && (status?.reason === 'uninitialized' || status?.reason === 'sealed' || operation)
+        "
+        class="bg-card border rounded-xl p-5 space-y-4"
+        @submit.prevent="submit"
+      >
+        <h2 class="font-medium">{{ confirmed ? 'Unseal Vault' : 'Set up Vault' }}</h2>
+        <template v-if="confirmed">
+          <label class="block text-sm">
+            Recovery file
+            <Input type="file" accept=".json,application/json" :disabled="pending" @change="importShares" />
+          </label>
+          <div class="grid sm:grid-cols-2 gap-3">
+            <label class="block text-sm">
+              First recovery share
+              <Input v-model="firstShare" type="password" autocomplete="off" :disabled="pending" />
+            </label>
+            <label class="block text-sm">
+              Second recovery share
+              <Input v-model="secondShare" type="password" autocomplete="off" :disabled="pending" />
+            </label>
+          </div>
+        </template>
+        <p v-else class="text-sm text-muted-foreground">
+          {{
+            operation
+              ? 'Confirm once you have saved the file. Nexus will discard its recovery key.'
+              : 'Save the recovery file. Vault needs two of its shares after a restart.'
+          }}
+        </p>
+        <label class="block text-sm">
+          Current password
+          <Input v-model="password" type="password" autocomplete="current-password" :disabled="pending" />
+        </label>
+        <Button
+          type="submit"
+          :disabled="pending || !password || (confirmed && (!firstShare || !secondShare))"
+        >
+          {{
+            confirmed ? 'Unseal Vault' : operation ? 'I saved the recovery file' : 'Download recovery file'
+          }}
+        </Button>
+      </form>
+      <p v-else-if="enabled" class="text-sm text-muted-foreground">
+        {{
+          status?.state === 'preparing' ? 'Starting Vault.' : 'Vault is unavailable. Check Tools in Settings.'
+        }}
+      </p>
+    </div>
+  </AppLayout>
+</template>

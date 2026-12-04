@@ -194,6 +194,10 @@ func init() {
 	self("GET", "/api/features")
 	register("GET", "/api/settings/tools", "global", "settings.manage")
 	register("PUT", "/api/settings/tools/{tool}", "global", "settings.manage")
+	register("GET", "/api/vault/setup", "global", "settings.manage integrations.manage")
+	for _, path := range []string{"/api/vault/setup", "/api/vault/recovery-confirm", "/api/vault/unseal"} {
+		register("POST", path, "global", "settings.manage integrations.manage")
+	}
 	self("GET", "/api/version")
 	for _, action := range remoteaction.Catalog() {
 		register("POST", "/api/servers/{id}/operations/"+action.Route, "server", strings.Join(action.Permissions, " "))
