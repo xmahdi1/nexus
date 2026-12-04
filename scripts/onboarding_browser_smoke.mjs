@@ -181,9 +181,23 @@ try {
       await page.getByText('Ready · 2.22.0', { exact: true }).waitFor();
       await page.goto(url + '/automation');
       await page.getByPlaceholder('New project name', { exact: true }).fill('Vault fixture project');
-      await page.getByRole('button', { name: 'Create project', exact: true }).click();
-      const access = page.locator('details').filter({ hasText: 'Project Vault access' });
-      await access.getByText('Project Vault access', { exact: true }).click();
+      const [projectResponse] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url() === url + '/api/automation/ansible/projects' &&
+            response.request().method() === 'POST',
+        ),
+        page.getByRole('button', { name: 'Create project', exact: true }).click(),
+      ]);
+      assert.equal(projectResponse.status(), 201, 'Could not create the shared Ansible project');
+      const project = await projectResponse.json();
+      const grantsURL = url + '/api/automation/ansible/projects/' + project.id + '/vault-grants';
+      const grantStatus = await context.request.get(grantsURL);
+      assert.equal(grantStatus.status(), 200, 'Could not read the shared Vault grant list');
+      assert.equal((await grantStatus.json()).canManage, true, 'Owner cannot manage shared Vault grants');
+      const accessSummary = page.locator('summary').filter({ hasText: 'Project Vault access' });
+      await accessSummary.click();
+      const access = accessSummary.locator('..');
       await access.getByLabel('Secret path', { exact: true }).fill('fixture/owner');
       await access.getByLabel('Key', { exact: true }).fill('marker');
       await access.getByLabel('Current password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
