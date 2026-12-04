@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { launchBrowser } from './browser_tools.mjs';
 const url = process.env.NEXUS_LAB_URL;
 const ssh = process.env.NEXUS_LAB_SSH_CONTAINER;
@@ -97,6 +98,7 @@ try {
     await ansible.locator('..').getByText('Off', { exact: true }).waitFor();
     console.log('The installer-provisioned helper enabled and disabled Ansible from Settings.');
   }
+  let vaultGrantBudgetAt = 0;
   if (features.managedVault) {
     await page.getByLabel('Enable Vault', { exact: true }).check();
     await page.getByRole('link', { name: 'Open Vault', exact: true }).click();
@@ -122,6 +124,7 @@ try {
     await password.fill(process.env.NEXUS_LAB_PASSWORD);
     await page.getByRole('button', { name: 'I saved the recovery file', exact: true }).click();
     await page.getByRole('heading', { name: 'Vault is ready', exact: true }).waitFor({ timeout: 30_000 });
+    vaultGrantBudgetAt = Date.now() + 61_000;
     await page.getByLabel('Secret key or directory', { exact: true }).fill('fixture/owner');
     await page.getByLabel('New secret JSON', { exact: true }).fill('{"marker":"disposable fixture"}');
     await page.getByRole('button', { name: 'Write secret version', exact: true }).click();
@@ -175,40 +178,6 @@ try {
     assert.equal((await restoreResponse.json()).state, 'submitted');
     await page.getByText('Vault accepted the snapshot.', { exact: false }).waitFor();
     console.log('Managed Vault setup, recovery download and owner unseal passed.');
-    if (features.managedAnsible) {
-      await page.goto(url + '/settings#tools');
-      await page.getByLabel('Enable Ansible', { exact: true }).check();
-      await page.getByText('Ready · 2.22.0', { exact: true }).waitFor();
-      await page.goto(url + '/automation');
-      await page.getByPlaceholder('New project name', { exact: true }).fill('Vault fixture project');
-      const [projectResponse] = await Promise.all([
-        page.waitForResponse(
-          (response) =>
-            response.url() === url + '/api/automation/ansible/projects' &&
-            response.request().method() === 'POST',
-        ),
-        page.getByRole('button', { name: 'Create project', exact: true }).click(),
-      ]);
-      assert.equal(projectResponse.status(), 201, 'Could not create the shared Ansible project');
-      const project = await projectResponse.json();
-      const grantsURL = url + '/api/automation/ansible/projects/' + project.id + '/vault-grants';
-      const grantStatus = await context.request.get(grantsURL);
-      assert.equal(grantStatus.status(), 200, 'Could not read the shared Vault grant list');
-      assert.equal((await grantStatus.json()).canManage, true, 'Owner cannot manage shared Vault grants');
-      const accessSummary = page.locator('summary').filter({ hasText: 'Project Vault access' });
-      await accessSummary.click();
-      const access = accessSummary.locator('..');
-      await access.getByLabel('Secret path', { exact: true }).fill('fixture/owner');
-      await access.getByLabel('Key', { exact: true }).fill('marker');
-      await access.getByLabel('Current password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
-      await access.getByRole('button', { name: 'Grant access', exact: true }).click();
-      await access.getByText('fixture/owner · marker · v1', { exact: true }).waitFor();
-      await access.getByRole('button', { name: 'Revoke', exact: true }).click();
-      await access.getByLabel('Current password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
-      await access.getByRole('button', { name: 'Confirm revocation', exact: true }).click();
-      await access.getByText('fixture/owner · marker · v1', { exact: true }).waitFor({ state: 'hidden' });
-      console.log('The owner granted and revoked one Vault field for a shared Ansible project.');
-    }
     await page.goto(url + '/settings');
     await page.getByRole('link', { name: 'Getting started', exact: true }).click();
     await page.getByRole('button', { name: 'Step 3 Choose tools' }).click();
@@ -325,6 +294,54 @@ try {
   );
   assert.equal(executionRequests, 0, 'editing files must never execute code, deploy or reload');
   await capture('code-editor');
+  if (features.managedAnsible && vaultGrantBudgetAt) {
+    // Vault setup and recovery use the credential limit. Wait for two slots to free up.
+    await delay(Math.max(0, vaultGrantBudgetAt - Date.now()));
+    await page.goto(url + '/settings#tools');
+    await page.getByLabel('Enable Ansible', { exact: true }).check();
+    await page.getByText('Ready · 2.22.0', { exact: true }).waitFor();
+    await page.goto(url + '/automation');
+    await page.getByPlaceholder('New project name', { exact: true }).fill('Vault fixture project');
+    const [projectResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url() === url + '/api/automation/ansible/projects' &&
+          response.request().method() === 'POST',
+      ),
+      page.getByRole('button', { name: 'Create project', exact: true }).click(),
+    ]);
+    assert.equal(projectResponse.status(), 201, 'Could not create the shared Ansible project');
+    const project = await projectResponse.json();
+    const grantsURL = url + '/api/automation/ansible/projects/' + project.id + '/vault-grants';
+    const grantStatus = await context.request.get(grantsURL);
+    assert.equal(grantStatus.status(), 200, 'Could not read the shared Vault grant list');
+    assert.equal((await grantStatus.json()).canManage, true, 'Owner cannot manage shared Vault grants');
+    const accessSummary = page.locator('summary').filter({ hasText: 'Project Vault access' });
+    await accessSummary.click();
+    const access = accessSummary.locator('..');
+    await access.getByLabel('Secret path', { exact: true }).fill('fixture/owner');
+    await access.getByLabel('Key', { exact: true }).fill('marker');
+    await access.getByLabel('Current password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
+    const [granted] = await Promise.all([
+      page.waitForResponse(
+        (response) => response.url() === grantsURL && response.request().method() === 'POST',
+      ),
+      access.getByRole('button', { name: 'Grant access', exact: true }).click(),
+    ]);
+    assert.equal(granted.status(), 201, 'Could not grant shared Vault access');
+    await access.getByText('fixture/owner · marker · v1', { exact: true }).waitFor();
+    await access.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await access.getByLabel('Current password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
+    const [revoked] = await Promise.all([
+      page.waitForResponse(
+        (response) => response.url().startsWith(grantsURL + '/') && response.url().endsWith('/revoke'),
+      ),
+      access.getByRole('button', { name: 'Confirm revocation', exact: true }).click(),
+    ]);
+    assert.equal(revoked.status(), 204, 'Could not revoke shared Vault access');
+    await access.getByText('fixture/owner · marker · v1', { exact: true }).waitFor({ state: 'hidden' });
+    console.log('The owner granted and revoked one Vault field for a shared Ansible project.');
+  }
   console.log(
     'Fresh onboarding passed: named-owner login over TLS, secure cookie, guide, Settings, real first-server creation/key/test, reload persistence and SFTP code editing/snippets/fields/undo without execution.',
   );

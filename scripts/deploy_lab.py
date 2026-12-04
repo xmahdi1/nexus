@@ -312,7 +312,7 @@ def first_run(installation, env):
                     ["node", str(ROOT / "scripts/onboarding_browser_smoke.mjs")],
                     env=fixture_env,
                     check=True,
-                    timeout=90,
+                    timeout=150,
                 )
                 if "NEXUS_LAB_COLLECTION" in fixture_env:
                     check_runtime_restart(installation, env)
