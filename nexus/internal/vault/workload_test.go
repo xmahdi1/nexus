@@ -3,16 +3,12 @@ package vault
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"io"
 	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -27,24 +23,6 @@ import (
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
 	"golang.org/x/crypto/ssh"
 )
-
-func workloadCertificate(t *testing.T, usage x509.ExtKeyUsage, serial int64) tls.Certificate {
-	t.Helper()
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	template := x509.Certificate{
-		SerialNumber: big.NewInt(serial), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
-		ExtKeyUsage: []x509.ExtKeyUsage{usage}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
-	}
-	certificate, err := x509.CreateCertificate(rand.Reader, &template, &template, public, private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tls.Certificate{Certificate: [][]byte{certificate}, PrivateKey: private}
-}
 
 func TestWorkloadRelayOverDisposableSSH(t *testing.T) {
 	address := os.Getenv("NEXUS_DISPOSABLE_SSH_ADDR")
@@ -96,28 +74,33 @@ func TestWorkloadRelayOverDisposableSSH(t *testing.T) {
 		wrong.Close()
 		t.Fatal("connector accepted a changed host key")
 	}
-	server := workloadCertificate(t, x509.ExtKeyUsageServerAuth, 21)
-	consumer := workloadCertificate(t, x509.ExtKeyUsageClientAuth, 22)
-	private, err := x509.MarshalPKCS8PrivateKey(consumer.PrivateKey)
+	now := time.Now()
+	credentials, err := IssueWorkloadIdentity(id, now, now.Add(time.Hour))
 	if err != nil {
-		t.Fatal("could not generate the disposable consumer key")
+		t.Fatal("could not generate the disposable workload credentials")
 	}
-	defer clear(private)
+	defer credentials.Clear()
+	server, err := credentials.ServerTLS()
+	if err != nil {
+		t.Fatal("the issued relay identity is invalid")
+	}
+	peer, err := credentials.PeerFingerprint()
+	if err != nil {
+		t.Fatal("the issued workload identity is invalid")
+	}
 	directory := filepath.Dir(socket)
 	if _, err := run("umask 077; mkdir -p -- "+directory, nil); err != nil {
 		t.Fatal("could not prepare the disposable socket directory")
 	}
 	for _, file := range []struct {
-		name, kind string
-		bytes      []byte
+		name  string
+		bytes []byte
 	}{
-		{"server.pem", "CERTIFICATE", server.Certificate[0]},
-		{"client.pem", "CERTIFICATE", consumer.Certificate[0]},
-		{"client-key.pem", "PRIVATE KEY", private},
+		{"server.pem", credentials.Trust},
+		{"client.pem", credentials.ClientCert},
+		{"client-key.pem", credentials.ClientKey},
 	} {
-		data := pem.EncodeToMemory(&pem.Block{Type: file.kind, Bytes: file.bytes})
-		_, err := run("umask 077; cat > "+directory+"/"+file.name, bytes.NewReader(data))
-		clear(data)
+		_, err := run("umask 077; cat > "+directory+"/"+file.name, bytes.NewReader(file.bytes))
 		if err != nil {
 			t.Fatal("could not prepare the disposable identity files")
 		}
@@ -130,7 +113,7 @@ func TestWorkloadRelayOverDisposableSSH(t *testing.T) {
 			if !enabled.Load() {
 				return WorkloadGrant{}, ErrDenied
 			}
-			return WorkloadGrant{Path: "workload/config", ClientCertificate: sha256.Sum256(consumer.Certificate[0]), ExpiresAt: time.Now().Truncate(time.Hour).Add(2 * time.Hour)}, nil
+			return WorkloadGrant{Path: "workload/config", ClientCertificate: peer, ExpiresAt: now.Add(time.Hour)}, nil
 		}, func(_ context.Context, path string) (KVResult, error) {
 			if path != "workload/config" {
 				return KVResult{}, ErrDenied
@@ -189,16 +172,37 @@ exit 1`, nil)
 }
 
 func TestWorkloadRelayRechecksAuthorizationAfterReading(t *testing.T) {
-	identity := workloadCertificate(t, x509.ExtKeyUsageServerAuth, 1)
-	first := workloadCertificate(t, x509.ExtKeyUsageClientAuth, 2)
-	second := workloadCertificate(t, x509.ExtKeyUsageClientAuth, 3)
+	id := strings.Repeat("d", 32)
+	now := time.Now()
+	identity, err := IssueWorkloadIdentity(id, now, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer identity.Clear()
+	serverTLS, err := identity.ServerTLS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := tls.X509KeyPair(identity.ClientCert, identity.ClientKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, private, err := IssueWorkloadClient(id, now, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	second, err := tls.X509KeyPair(cert, private)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const path = "fixture/attached"
 	var current atomic.Pointer[WorkloadGrant]
 	current.Store(&WorkloadGrant{Path: path, ClientCertificate: sha256.Sum256(first.Certificate[0]), ExpiresAt: time.Now().Add(time.Hour)})
 	var calls atomic.Int32
 	var blocked atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
-	relay, err := NewWorkloadServer(identity, func(context.Context) (WorkloadGrant, error) {
+	relay, err := NewWorkloadServer(serverTLS, func(context.Context) (WorkloadGrant, error) {
 		if grant := current.Load(); grant != nil {
 			return *grant, nil
 		}
@@ -247,11 +251,13 @@ func TestWorkloadRelayRechecksAuthorizationAfterReading(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	newClient := func(identity tls.Certificate) *http.Client {
+	newClient := func(clientIdentity tls.Certificate) *http.Client {
 		pool := x509.NewCertPool()
-		pool.AddCert(server.Certificate())
+		if !pool.AppendCertsFromPEM(identity.Trust) {
+			t.Fatal("the generated workload trust could not be loaded")
+		}
 		client := &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{identity}},
+			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{clientIdentity}},
 		}}
 		t.Cleanup(client.CloseIdleConnections)
 		return client
