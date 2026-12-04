@@ -1,27 +1,36 @@
 package ansible
 
 import (
+	"context"
+	"strings"
+	"time"
+
 	"github.com/xmahdi1/nexus/internal/audit"
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/features"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
+	"github.com/xmahdi1/nexus/internal/vault"
 	"gorm.io/gorm"
-	"strings"
-	"time"
 )
 
 type Service struct {
-	DB           *gorm.DB
-	Key          []byte
-	Sessions     *auth.Service
-	Enabled      bool
-	VaultEnabled bool
-	Repositories RepositoryReader
+	DB             *gorm.DB
+	Key            []byte
+	Sessions       *auth.Service
+	Enabled        bool
+	VaultEnabled   bool
+	Repositories   RepositoryReader
+	managedProgram string
+	managedVault   func(context.Context, toolruntime.VaultKVRequest) (vault.KVResult, error)
 }
 
 func (s *Service) require(a *auth.Access, server string, high bool, permissions ...string) error {
 	if !s.enabledNow() {
 		return ErrDisabled
+	}
+	if server == "" && s.managedProgram == "" {
+		return ErrDenied
 	}
 	if a == nil || !a.AuthorizedNow() || !authorization.New(s.DB).All(a.User.ID, server, permissions...) {
 		return ErrDenied
@@ -34,6 +43,11 @@ func (s *Service) require(a *auth.Access, server string, high bool, permissions 
 	}
 	return nil
 }
+
+func (s *Service) CanStageCollection(a *auth.Access) error {
+	return s.require(a, "", false, "ansible.projects.manage")
+}
+
 func (s *Service) project(server, id string) (Project, error) {
 	var p Project
 	if !idPattern.MatchString(id) {
@@ -157,8 +171,13 @@ func (s *Service) createRevision(a *auth.Access, server, project string, bundle 
 			return err
 		}
 		if source != nil {
-			if err := inside.require(a, server, true, "github.projects.read", "secrets.use"); err != nil {
+			if err := inside.require(a, source.ServerID, true, "github.projects.read", "secrets.use"); err != nil {
 				return err
+			}
+			if server == "" && source.ServerID != "" {
+				if err := inside.require(a, source.ServerID, false, "servers.read"); err != nil {
+					return err
+				}
 			}
 		}
 		var current Project

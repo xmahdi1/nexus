@@ -145,7 +145,7 @@ def install(root, update=False):
     return {"state": "ready", "version": VERSION, "root": str(root), "lockHash": record["lockHash"]}
 
 
-def verify(root, record, installing=False):
+def verify(root, record, installing=False, check_installer=True):
     if record.get("state") != ("installing" if installing else "ready"):
         raise ValueError("Environment installation is incomplete")
     if (root / "ansible.cfg").is_symlink() or (root / "ansible.cfg").read_bytes() != config(root):
@@ -162,7 +162,8 @@ def verify(root, record, installing=False):
     actual = json.loads(command(root, [str(root / "venv/bin/python"), "-I", "-c", script], timeout=30))
     if any(actual.get(name) != version for name, version in expected.items()) or set(actual) - set(expected) - {"pip", "setuptools"}:
         raise ValueError("Installed package versions differ from the reviewed lock")
-    command(root, [str(root / "venv/bin/python"), "-I", "-m", "pip", "--isolated", "check"], timeout=30)
+    if check_installer:
+        command(root, [str(root / "venv/bin/python"), "-I", "-m", "pip", "--isolated", "check"], timeout=30)
     version = command(root, [str(root / "venv/bin/ansible"), "--version"], timeout=30).decode().splitlines()[0]
     if version != f"ansible [core {VERSION}]":
         raise ValueError("Unexpected Ansible version")

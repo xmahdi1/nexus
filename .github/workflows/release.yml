@@ -71,7 +71,7 @@ jobs:
     name: Release image (${{ matrix.arch }})
     needs: plan
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +111,31 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r scripts/requirements-ci.txt
           GOBIN="$RUNNER_TEMP/bin" go install github.com/regclient/regclient/cmd/regctl@v0.11.7
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build native managed tool archives
+        id: companions
+        run: |
+          set -euo pipefail
+          for component in helper worker vault; do
+            recipe=Dockerfile.tools
+            target=(--target helper)
+            case "$component" in
+              worker) target=(--target runtime) ;;
+              vault) recipe=Dockerfile.vault; target=() ;;
+            esac
+            docker buildx build "$RUNNER_TEMP/nexus" \
+              --file "$RUNNER_TEMP/nexus/$recipe" "${target[@]}" --platform "linux/$ARCH" \
+              --label "io.nexus.release.version=$VERSION" \
+              --label "io.nexus.release.revision=$GITHUB_SHA" \
+              --label "io.nexus.release.component=$component" \
+              --output "type=oci,dest=$RUNNER_TEMP/$component.tar" \
+              --provenance=false --sbom=false
+            python3 scripts/ci/release.py native \
+              "$RUNNER_TEMP/$component.tar" "$ARCH" "$VERSION" "$GITHUB_SHA" \
+              "$RUNNER_TEMP/evidence/$component.json" --component "$component"
+          done
+          bound=$(jq -sc 'map({key: .component, value: .image.digest}) | from_entries' \
+            "$RUNNER_TEMP/evidence/"{helper,worker,vault}.json)
+          echo "images=$bound" >> "$GITHUB_OUTPUT"
       - name: Build the native OCI archive
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -123,6 +148,7 @@ jobs:
             VERSION=${{ needs.plan.outputs.version }}
             REVISION=${{ github.sha }}
             BUILD_DATE=${{ needs.plan.outputs.date }}
+            COMPANION_IMAGES=${{ steps.companions.outputs.images }}
       - name: Test the archive by digest in a loopback registry
         run: |
           set -euo pipefail
@@ -132,6 +158,13 @@ jobs:
           registry=$(docker port "$registry_id" 5000/tcp)
           curl --fail --retry 10 --retry-delay 1 --retry-connrefused "http://$registry/v2/"
           regctl registry set "$registry" --tls disabled
+          for component in helper worker vault; do
+            tested=$(jq -er .image.digest "$RUNNER_TEMP/evidence/$component.json")
+            regctl image import "$registry/nexus:$component" "$RUNNER_TEMP/$component.tar"
+            test "$(regctl image digest "$registry/nexus:$component")" = "$tested"
+            docker pull "$registry/nexus@$tested"
+            docker tag "$registry/nexus@$tested" "nexus:release-$component"
+          done
           regctl image import "$registry/nexus:test" "$RUNNER_TEMP/image.tar"
           test "$(regctl image digest "$registry/nexus:test")" = "$digest"
           docker pull "$registry/nexus@$digest"
@@ -140,7 +173,9 @@ jobs:
             jq -e --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg arch "$ARCH"               '.version == $version and .commit == $commit and .arch == $arch and .os == "linux"'
           docker run --rm --network none nexus:release-test api-catalog > "$RUNNER_TEMP/evidence/api-catalog.json"
           python3 scripts/ci/health_image.py --image nexus:release-test
-          NEXUS_BROWSER_SANDBOX=false python3 scripts/deploy_lab.py --image nexus:release-test
+          NEXUS_BROWSER_SANDBOX=false python3 scripts/deploy_lab.py --image nexus:release-test \
+            --release-fixture "$registry/nexus@$digest"
+          python3 scripts/tools_image_lab.py --image nexus:release-worker
           python3 scripts/ci/schema8_fixture.py
           old=$(docker image inspect nexus:ci-schema8 --format '{{.Id}}')
           python3 scripts/secrets_image_lab.py --old-image "$old" --new-image nexus:release-test
@@ -160,6 +195,17 @@ jobs:
         run: |
           jq -e '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH" or .Severity == "CRITICAL")] | length == 0' \
             "$RUNNER_TEMP/evidence/vulnerabilities.json"
+      - name: Scan and inventory native managed tools
+        run: |
+          set -euo pipefail
+          for component in helper worker vault; do
+            image="nexus:release-$component"
+            report="$RUNNER_TEMP/evidence/$component-vulnerabilities.json"
+            trivy image --scanners vuln --format json --output "$report" "$image"
+            jq -e '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH" or .Severity == "CRITICAL")] | length == 0' "$report"
+            trivy image --format spdx-json \
+              --output "$RUNNER_TEMP/evidence/nexus-$component-$ARCH.spdx.json" "$image"
+          done
       - name: Create the architecture SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
@@ -176,7 +222,7 @@ jobs:
           path: ${{ runner.temp }}/evidence/
           if-no-files-found: error
           retention-days: 3
-      - name: Encrypt the pre-approval image
+      - name: Encrypt the tested pre-approval images
         if: ${{ inputs.publish }}
         env:
           AGE_RECIPIENT: ${{ vars.NEXUS_RELEASE_RECIPIENT }}
@@ -184,12 +230,14 @@ jobs:
           set -euo pipefail
           [[ "$AGE_RECIPIENT" =~ ^age1[a-z0-9]+$ ]]
           GOBIN="$RUNNER_TEMP/bin" go install filippo.io/age/cmd/age@v1.3.2
-          age -r "$AGE_RECIPIENT" -o "$RUNNER_TEMP/image.tar.age" "$RUNNER_TEMP/image.tar"
+          for component in image helper worker vault; do
+            age -r "$AGE_RECIPIENT" -o "$RUNNER_TEMP/$component.tar.age" "$RUNNER_TEMP/$component.tar"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ inputs.publish }}
         with:
           name: sealed-${{ matrix.arch }}
-          path: ${{ runner.temp }}/image.tar.age
+          path: ${{ runner.temp }}/*.tar.age
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
@@ -218,6 +266,11 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           printf 'Version %s\n\nSource commit: %s\n\nTested OCI index: %s\n' \
             "$VERSION" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          for arch in amd64 arm64; do
+            printf '\nManaged tools (%s)\n\n' "$arch" >> "$GITHUB_STEP_SUMMARY"
+            jq -r '.companions | to_entries[] | "- \(.key) \(.value)"' \
+              "$RUNNER_TEMP/evidence/evidence-$arch/platform.json" >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Validate versioned installation files
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -240,7 +293,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.repository == 'xmahdi1/nexus' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner }}
     needs: [plan, index]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     environment: release
     concurrency:
       group: ghcr-release
@@ -295,7 +348,11 @@ jobs:
           test "sha256:$actual" = "$DIGEST"
           for arch in amd64 arm64; do
             mkdir -p "$RUNNER_TEMP/archives/$arch"
-            printf '%s\n' "$AGE_IDENTITY" | age -d -i -               -o "$RUNNER_TEMP/archives/$arch/image.tar"               "$RUNNER_TEMP/sealed/sealed-$arch/image.tar.age"
+            for component in image helper worker vault; do
+              printf '%s\n' "$AGE_IDENTITY" | age -d -i - \
+                -o "$RUNNER_TEMP/archives/$arch/$component.tar" \
+                "$RUNNER_TEMP/sealed/sealed-$arch/$component.tar.age"
+            done
           done
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -354,7 +411,7 @@ jobs:
           cp "$RUNNER_TEMP/signature.json" "$files/"
           cp "$PROVENANCE_FILE" "$files/provenance.jsonl"
           for arch in amd64 arm64; do
-            cp "$RUNNER_TEMP/evidence/evidence-$arch/nexus-$arch.spdx.json" "$files/"
+            cp "$RUNNER_TEMP/evidence/evidence-$arch/"*.spdx.json "$files/"
           done
           python3 scripts/ci/release_assets.py "$files" --checksums
           printf 'Image: %s@%s\n\nNative Linux AMD64 and ARM64.\n\n' \

@@ -564,7 +564,12 @@ onUnmounted(() => {
           </template>
         </div>
         <p v-if="!visible.length && !loading" class="text-sm text-muted-foreground">
-          No matching observations loaded. Collection is available from each host’s Inventory tab.
+          No matching observations. Collect data from
+          <RouterLink
+            :to="{ path: '/inventory', query: serverId ? { server: serverId } : {} }"
+            class="underline"
+            >Inventory</RouterLink
+          >.
         </p>
         <Button
           v-if="next && items.length < 500"

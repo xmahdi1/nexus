@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 import pwd
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -21,7 +22,7 @@ def write(path, data, mode=0o600):
         target.write(data)
 
 
-def main():
+def main(*, container=False):
     global STAGE
     os.umask(0o077)
     data = sys.stdin.buffer.read(98305)
@@ -29,25 +30,36 @@ def main():
     if len(data) > 98304 or os.geteuid() != 0 or sys.version_info[:2] not in ((3, 13), (3, 14), (3, 15)):
         raise ValueError('prerequisites')
     request = json.loads(data)
+    if container:
+        timeout = request['options']['timeoutSeconds']
+        if type(timeout) is not int or not 10 <= timeout <= 600:
+            raise ValueError('deadline')
+        signal.alarm(timeout)
     identity = request['id']
-    if not re.fullmatch('[a-f0-9]{32}', identity) or identity != os.environ.get('NEXUS_JOB_ID'):
+    if not re.fullmatch('[a-f0-9]{32}', identity) or (not container and identity != os.environ.get('NEXUS_JOB_ID')):
         raise ValueError('identity')
     if not os.path.ismount(ROOT) or ROOT.lstat().st_uid != 0:
         raise ValueError('missing private mount')
-    username = 'nxa-' + identity[:20]
-    try:
-        pwd.getpwnam(username)
-    except KeyError:
-        pass
+    username = 'nexus-job' if container else 'nxa-' + identity[:20]
+    if container:
+        user = pwd.getpwnam(username)
+        if user.pw_uid != 10002 or user.pw_gid != 10002:
+            raise ValueError('container account')
     else:
-        raise ValueError('existing identity')
+        try:
+            pwd.getpwnam(username)
+        except KeyError:
+            pass
+        else:
+            raise ValueError('existing identity')
     STAGE = 'managed_environment'
     manager = pwd.getpwnam('nexus-ansible')
-    owner = Path('/var/lib/nexus-ansible-owner.json')
-    if owner.is_symlink() or owner.stat().st_uid != 0 or stat.S_IMODE(owner.stat().st_mode) != 0o600:
-        raise ValueError('environment owner')
-    if json.loads(owner.read_text()) != {'kind': 'nexus-ansible-controller-v1', 'uid': manager.pw_uid, 'gid': manager.pw_gid}:
-        raise ValueError('environment identity')
+    if not container:
+        owner = Path('/var/lib/nexus-ansible-owner.json')
+        if owner.is_symlink() or owner.stat().st_uid != 0 or stat.S_IMODE(owner.stat().st_mode) != 0o600:
+            raise ValueError('environment owner')
+        if json.loads(owner.read_text()) != {'kind': 'nexus-ansible-controller-v1', 'uid': manager.pw_uid, 'gid': manager.pw_gid}:
+            raise ValueError('environment identity')
     if SOURCE.is_symlink() or SOURCE.stat().st_uid != manager.pw_uid or stat.S_IMODE(SOURCE.stat().st_mode) != 0o700:
         raise ValueError('environment root')
     marker_path = SOURCE / '.nexus-environment.json'
@@ -136,6 +148,8 @@ def main():
     home.mkdir(mode=0o700)
     project = home / 'project'
     project.mkdir(mode=0o700)
+    if request['bundle']['main'] not in request['bundle']['files']:
+        raise ValueError('project entrypoint')
     for name, content in request['bundle']['files'].items():
         path = PurePosixPath(name)
         if path.is_absolute() or any(part in ('.', '..') or part.startswith('.') for part in path.parts) or str(path) != name:
@@ -188,10 +202,11 @@ def main():
         command += ['--vault-password-file', str(home / 'vault-password')]
     command.append(str(project / request['bundle']['main']))
     STAGE = 'dedicated_account'
-    subprocess.run(['/usr/sbin/useradd', '--system', '--user-group', '--home-dir', str(home), '--shell', '/usr/sbin/nologin', username], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-    user = pwd.getpwnam(username)
-    receipt = Path('/run/nexus-jobs') / identity / 'ansible-account.json'
-    write(receipt, json.dumps({'name': username, 'uid': user.pw_uid}).encode())
+    if not container:
+        subprocess.run(['/usr/sbin/useradd', '--system', '--user-group', '--home-dir', str(home), '--shell', '/usr/sbin/nologin', username], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        user = pwd.getpwnam(username)
+        receipt = Path('/run/nexus-jobs') / identity / 'ansible-account.json'
+        write(receipt, json.dumps({'name': username, 'uid': user.pw_uid}).encode())
     for directory, dirs, files in os.walk(home):
         os.chown(directory, user.pw_uid, user.pw_gid)
         for name in files:
@@ -221,7 +236,7 @@ def main():
         recap = {}
         path = home / 'recap.json'
         if path.exists():
-            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as source:
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as source:
                 info = os.fstat(source.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != user.pw_uid or info.st_size > 8192:
                     raise ValueError('recap artifact')
@@ -258,7 +273,8 @@ def main():
         return 0 if result.returncode == 0 else 1
     finally:
         shutil.rmtree(home)
-        subprocess.run(['/usr/sbin/userdel', username], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        if not container:
+            subprocess.run(['/usr/sbin/userdel', username], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
 
 
 if __name__ == '__main__':

@@ -3,16 +3,18 @@ package middleware
 import (
 	"encoding/base64"
 	"encoding/json"
-	"github.com/gorilla/websocket"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gorilla/websocket"
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/config"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
+	"github.com/xmahdi1/nexus/internal/vault"
 )
 
 func authError(w http.ResponseWriter, status int, code, message string) {
@@ -76,7 +78,11 @@ func Security(cfg *config.Config) func(http.Handler) http.Handler {
 				}
 			}
 			maxBytes := int64(2 << 20)
-			if strings.HasSuffix(r.URL.Path, "/files/upload") {
+			if r.Method == http.MethodPost && r.URL.Path == "/api/automation/ansible/collections" {
+				maxBytes = toolruntime.MaxCollectionArchive
+			} else if r.Method == http.MethodPost && r.URL.Path == "/api/vault/restore" {
+				maxBytes = vault.MaxSnapshotUpload
+			} else if strings.HasSuffix(r.URL.Path, "/files/upload") {
 				maxBytes = 65 << 20
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxBytes)

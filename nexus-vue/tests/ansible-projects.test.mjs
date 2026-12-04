@@ -53,6 +53,7 @@ test('revoked project reveal discards pending content and integer variables stay
     'ui/Button',
     'ui/Input',
     'AnsibleVaultReference',
+    'AnsibleVaultGrants',
     'AnsibleRunsPanel',
     'AnsibleOrchestrationPanel',
     'AnsibleAuthoringTools',

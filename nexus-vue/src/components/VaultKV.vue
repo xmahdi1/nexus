@@ -6,7 +6,7 @@ import { useConfirm } from '@/composables/useConfirm';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 
-const props = defineProps<{ serverId: string; mounts: string[] }>();
+const props = defineProps<{ serverId?: string; mounts: string[]; managed?: boolean }>();
 const { confirm } = useConfirm();
 const mount = ref(props.mounts[0] ?? '');
 const path = ref('');
@@ -47,16 +47,22 @@ watch(
 function permitted(action: Action) {
   const extra =
     action === 'read' ? 'secrets.reveal' : action === 'write' ? 'secrets.create' : 'secrets.metadata.read';
-  return ['integrations.manage', 'servers.connect', 'secrets.use', extra].every((permission) =>
-    can(permission, props.serverId),
-  );
+  const permissions = ['integrations.manage', 'secrets.use', extra];
+  if (!props.managed) permissions.push('servers.connect');
+  return permissions.every((permission) => can(permission, props.serverId));
 }
+watch(
+  () => permitted('read'),
+  (allowed) => {
+    if (!allowed) clear();
+  },
+);
 async function perform(action: Action) {
   if (busy.value || !permitted(action)) return;
   const server = props.serverId;
   const sequence = generation;
   const input: VaultKVInput = { token: token.value, mount: mount.value.replace(/\/$/, ''), path: path.value };
-  if (!input.token) {
+  if (!input.token && !props.managed) {
     error.value = 'Supply a short-lived Vault token for this operation.';
     return;
   }
@@ -91,8 +97,10 @@ async function perform(action: Action) {
   status.value = '';
   revealed.value = '';
   try {
-    const result = await api.vault.kv(server, action, input);
-    if (!alive || server !== props.serverId || sequence !== generation) return;
+    const result = props.managed
+      ? await api.vaultSetup.kv(action, input)
+      : await api.vault.kv(server ?? '', action, input);
+    if (!alive || server !== props.serverId || sequence !== generation || !permitted(action)) return;
     if (result.keys) keys.value = result.keys;
     if (result.metadata) version.value = result.metadata.version;
     if (action === 'read' && result.dataJson) revealed.value = result.dataJson;
@@ -118,7 +126,7 @@ async function perform(action: Action) {
       Values are revealed only on request. Writes always check the expected version. Nothing retries
       automatically; inspect remote metadata after an uncertain write.
     </p>
-    <label class="block text-sm"
+    <label v-if="!managed" class="block text-sm"
       >KV-v2 mount<select
         v-model="mount"
         class="block rounded border bg-background p-2 w-full"
@@ -130,7 +138,7 @@ async function perform(action: Action) {
     <label class="block text-sm"
       >Secret key or directory<Input v-model="path" placeholder="team/application" :disabled="busy"
     /></label>
-    <label class="block text-sm"
+    <label v-if="!managed" class="block text-sm"
       >Vault token for this operation<Input
         v-model="token"
         type="password"

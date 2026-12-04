@@ -33,11 +33,18 @@ const inspectable = computed(
   () => readable.value && can('logs.read', props.serverId) && can('secrets.use', props.serverId),
 );
 const vaultServers = computed(() => {
+  if (!props.serverId) return [];
   const ids = new Set<string>();
   const password = props.plan?.options.vaultPassword;
-  if (password) ids.add(password.serverId);
+  if (password?.serverId) ids.add(password.serverId);
   for (const value of Object.values(props.plan?.variables ?? {}))
-    if (value && typeof value === 'object' && 'serverId' in value && typeof value.serverId === 'string')
+    if (
+      value &&
+      typeof value === 'object' &&
+      'serverId' in value &&
+      typeof value.serverId === 'string' &&
+      value.serverId
+    )
       ids.add(value.serverId);
   return [...ids].sort();
 });

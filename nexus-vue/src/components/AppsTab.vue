@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { toolEnabled } from '@/lib/tool-preferences';
 import { featureFlags } from '@/lib/features';
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { toast } from 'vue-sonner';
 import {
   Search,
@@ -25,8 +25,18 @@ import Label from '@/components/ui/Label.vue';
 import { useConfirm } from '@/composables/useConfirm';
 
 const showRunner = ref(false);
-const props = defineProps<{ serverId: string }>();
+const props = defineProps<{ serverId: string; catalog: boolean }>();
 const { confirm } = useConfirm();
+const canDeploy = computed(
+  () => !!props.serverId && can('deployments.execute', props.serverId) && can('secrets.use', props.serverId),
+);
+const canUseRunner = computed(
+  () =>
+    !!props.serverId &&
+    featureFlags.value.github &&
+    toolEnabled('runners') &&
+    can('github.runners.read', props.serverId),
+);
 
 const VAR_TYPES = ['string', 'password', 'number', 'select'];
 
@@ -60,6 +70,7 @@ const customForm = ref({
 });
 
 let themeObserver: MutationObserver | null = null;
+let active = true;
 
 const categories = computed(() => {
   const cats = new Set(templates.value.map((t) => t.category));
@@ -70,7 +81,8 @@ const filtered = computed(() => {
   let list = templates.value.filter(
     (t) =>
       (t.id !== 'github-runner' || (featureFlags.value.github && toolEnabled('runners'))) &&
-      (t.id !== 'vault' || (featureFlags.value.vault && toolEnabled('vault'))),
+      (t.id !== 'vault' ||
+        (!featureFlags.value.managedVault && featureFlags.value.vault && toolEnabled('vault'))),
   );
   if (activeCategory.value !== 'All') list = list.filter((t) => t.category === activeCategory.value);
   if (search.value)
@@ -92,9 +104,10 @@ function isUrl(s: string) {
 
 function openDeploy(tpl: AppTemplate) {
   if (tpl.setupKind === 'github-runner') {
-    showRunner.value = true;
+    if (canUseRunner.value) showRunner.value = true;
     return;
   }
+  if (!canDeploy.value) return;
   selectedTpl.value = tpl;
   deployName.value = tpl.id;
   deployOutput.value = '';
@@ -112,6 +125,7 @@ function closeDeploy() {
 }
 
 async function load() {
+  if (!props.serverId) return;
   try {
     deployed.value = await api.templates.listDeployed(props.serverId);
   } catch {
@@ -120,30 +134,36 @@ async function load() {
 }
 
 async function runDeploy() {
-  if (!selectedTpl.value) return;
+  if (!active || !canDeploy.value || !selectedTpl.value || deploying.value) return;
+  const template = selectedTpl.value;
+  const name = deployName.value;
+  const variables = { ...deployVars.value };
   if (
     !(await confirm({
       title: 'Deploy application?',
-      message: `Deploy ${deployName.value} on ${props.serverId}? The template can create services and persistent data. Inspect any prior failed or uncertain deployment before retrying.`,
+      message: `Deploy ${name} on ${props.serverId}? The template can create services and persistent data. Inspect any prior failed or uncertain deployment before retrying.`,
       confirmText: 'Deploy',
       destructive: true,
     }))
   )
     return;
+  if (!active || !canDeploy.value || selectedTpl.value !== template || deploying.value) return;
   deploying.value = true;
   deployOutput.value = '';
   try {
     const res = await api.templates.deploy(props.serverId, {
-      templateId: selectedTpl.value.id,
-      appName: deployName.value,
-      variables: deployVars.value,
+      templateId: template.id,
+      appName: name,
+      variables,
     });
+    if (!active || !canDeploy.value) return;
     deployOutput.value = res.output || '';
     postDeploy.value = res.postDeploy || '';
     deployDone.value = true;
     deployed.value.unshift(res.app);
-    toast.success(`${selectedTpl.value.name} deployed!`);
+    toast.success(`${template.name} deployed!`);
   } catch (e: any) {
+    if (!active) return;
     deployOutput.value = e?.output || (e instanceof Error ? e.message : 'Deploy failed');
     deployDone.value = true;
     toast.error('Deploy failed — check output');
@@ -160,7 +180,7 @@ async function removeApp(app: DeployedApp) {
     confirmText: 'Remove',
     destructive: true,
   });
-  if (!ok) return;
+  if (!ok || !active || !canDeploy.value) return;
   try {
     await api.templates.remove(props.serverId, app.id);
     deployed.value = deployed.value.filter((a) => a.id !== app.id);
@@ -259,42 +279,58 @@ async function deleteCustom(tpl: AppTemplate) {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   themeObserver = new MutationObserver(() => {
     isDark.value = document.documentElement.classList.contains('dark');
   });
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-  try {
-    templates.value = await api.templates.list();
-    await load();
-  } catch {
-    toast.error('Failed to load templates');
-  } finally {
-    loading.value = false;
-  }
+  void load();
 });
 
-onUnmounted(() => themeObserver?.disconnect());
+watch(
+  () => props.catalog,
+  async (enabled, _, onCleanup) => {
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    templates.value = [];
+    selectedTpl.value = null;
+    showCustom.value = false;
+    if (!enabled) return;
+    loading.value = true;
+    try {
+      const list = await api.templates.list();
+      if (current) templates.value = list;
+    } catch {
+      if (current) toast.error('Failed to load templates');
+    } finally {
+      if (current) loading.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+onUnmounted(() => {
+  active = false;
+  themeObserver?.disconnect();
+});
 </script>
 
 <template>
   <div class="space-y-6">
-    <RunnerSetup
-      v-if="showRunner && featureFlags.github && toolEnabled('runners')"
-      :server-id="serverId"
-      @close="showRunner = false"
-    />
-    <Button
-      v-if="featureFlags.github && toolEnabled('runners') && can('github.runners.read', serverId)"
-      variant="outline"
-      @click="showRunner = true"
-      >Manage GitHub runners</Button
-    >
+    <RunnerSetup v-if="showRunner && canUseRunner" :server-id="serverId" @close="showRunner = false" />
+    <Button v-if="canUseRunner" variant="outline" @click="showRunner = true">Manage GitHub runners</Button>
 
-    <div class="space-y-3">
+    <div v-if="catalog" class="space-y-3">
       <div class="flex items-center justify-between">
         <h2 class="text-sm font-medium text-muted-foreground uppercase tracking-wide">App Marketplace</h2>
-        <Button variant="outline" class="gap-1.5 text-xs sm:text-sm" @click="openCustomCreate">
+        <Button
+          v-if="can('templates.manage')"
+          variant="outline"
+          class="gap-1.5 text-xs sm:text-sm"
+          @click="openCustomCreate"
+        >
           <Plus class="h-3.5 w-3.5" />Custom template
         </Button>
       </div>
@@ -319,19 +355,23 @@ onUnmounted(() => themeObserver?.disconnect());
       </div>
     </div>
 
-    <div v-if="loading" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+    <div v-if="catalog && loading" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
       <div v-for="i in 8" :key="i" class="h-28 rounded-xl bg-muted animate-pulse" />
     </div>
 
-    <div v-else class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+    <div v-else-if="catalog" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
       <div
         v-for="tpl in filtered"
         :key="tpl.id"
-        class="group relative bg-card border rounded-xl p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:shadow-md transition-all duration-200 space-y-3"
+        class="group relative bg-card border rounded-xl p-3 sm:p-4 space-y-3"
+        :class="
+          (tpl.setupKind === 'github-runner' ? canUseRunner : canDeploy) &&
+          'cursor-pointer hover:border-primary/50 hover:shadow-md'
+        "
         @click="openDeploy(tpl)"
       >
         <div
-          v-if="!tpl.builtIn"
+          v-if="!tpl.builtIn && can('templates.manage')"
           class="absolute top-2 right-2 hidden group-hover:flex gap-1 z-10"
           @click.stop
         >
@@ -444,6 +484,7 @@ onUnmounted(() => themeObserver?.disconnect());
               </td>
               <td class="px-4 py-3 text-right">
                 <Button
+                  v-if="canDeploy"
                   size="icon"
                   variant="ghost"
                   class="h-7 w-7 text-destructive hover:text-destructive"

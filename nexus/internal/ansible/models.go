@@ -68,6 +68,7 @@ type Bundle struct {
 	Variables   []Variable        `json:"variables"`
 }
 type VaultReference struct {
+	GrantID  string `json:"grantId,omitempty"`
 	ServerID string `json:"serverId"`
 	Mount    string `json:"mount"`
 	Path     string `json:"path"`

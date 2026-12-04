@@ -52,17 +52,20 @@ func (h *VaultHandler) kv(w http.ResponseWriter, r *http.Request, action string)
 		if err != nil {
 			return nil, err
 		}
-		// JSON text preserves number spelling across the browser's JSON parser.
-		// Do not decode secret numbers into JavaScript Number on either boundary.
-		response := struct {
-			Keys                  []string          `json:"keys,omitempty"`
-			Metadata              *vault.KVMetadata `json:"metadata,omitempty"`
-			DataJSON              string            `json:"dataJson,omitempty"`
-			AutomaticRetryAllowed bool              `json:"automaticRetryAllowed"`
-		}{Keys: result.Keys, Metadata: result.Metadata}
-		if action == "read" {
-			response.DataJSON = string(result.Data)
-		}
-		return response, nil
+		return vaultKVResponse(result, action), nil
 	})
+}
+
+func vaultKVResponse(result vault.KVResult, action string) any {
+	// JSON text preserves number spelling across the browser's JSON parser.
+	response := struct {
+		Keys                  []string          `json:"keys,omitempty"`
+		Metadata              *vault.KVMetadata `json:"metadata,omitempty"`
+		DataJSON              string            `json:"dataJson,omitempty"`
+		AutomaticRetryAllowed bool              `json:"automaticRetryAllowed"`
+	}{Keys: result.Keys, Metadata: result.Metadata}
+	if action == "read" {
+		response.DataJSON = string(result.Data)
+	}
+	return response
 }

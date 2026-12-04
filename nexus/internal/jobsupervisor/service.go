@@ -12,14 +12,22 @@ import (
 )
 
 type Service struct {
-	DB    *gorm.DB
-	Key   []byte
-	Pool  *nexusssh.Pool
-	Guard func() bool
+	DB             *gorm.DB
+	Key            []byte
+	Pool           *nexusssh.Pool
+	Guard          func() bool
+	managedAnsible func(context.Context, Request) (Snapshot, error)
 }
 
 func NewService(database *gorm.DB, key []byte, pool *nexusssh.Pool) *Service {
 	return &Service{DB: database, Key: key, Pool: pool}
+}
+
+// NewManagedAnsibleService retains the existing reservation, cancellation and
+// encrypted receipt ledger while using the installation-local execution path.
+// It admits only central Ansible runs, never another profile or remote host.
+func NewManagedAnsibleService(database *gorm.DB, key []byte, execute func(context.Context, Request) (Snapshot, error)) *Service {
+	return &Service{DB: database, Key: key, managedAnsible: execute}
 }
 
 // Dispatch requires a durable row created in the task's claim transaction. Its
@@ -111,6 +119,9 @@ func (service *Service) Inspect(ctx context.Context, run models.SupervisedRun, a
 	return service.call(ctx, run, Request{Action: action, ID: run.ID, Hash: run.CommandHash, InvocationID: run.InvocationID})
 }
 func (service *Service) Cached(run models.SupervisedRun) (Snapshot, error) {
+	if run.ServerID == "" && run.Kind != "ansible" {
+		return Snapshot{State: "unknown"}, errors.New("invalid central receipt context")
+	}
 	result := Snapshot{State: run.State, Verified: run.VerifiedAt != nil, Empty: run.FinishedAt != nil, ExitCode: run.ExitCode, InvocationID: run.InvocationID, Truncated: run.Truncated, Released: run.ArtifactsRemoved, Detail: run.Detail}
 	result.NoDispatch = run.FinishedAt != nil && (run.State == "not_started" || run.State == "unsupported" || run.State == "capacity_exceeded")
 	if run.OutputEnc != "" {
@@ -136,46 +147,31 @@ func (service *Service) call(ctx context.Context, run models.SupervisedRun, requ
 		}
 		return result, cause
 	}
-	var server models.Server
-	if err := service.DB.First(&server, "id=?", run.ServerID).Error; err != nil {
-		return beforeSubmission(err)
-	}
-	key, err := nexuscrypto.Decrypt(service.Key, server.PrivateKeyEnc)
-	if err != nil {
-		return beforeSubmission(errors.New("could not load job transport"))
-	}
-	defer clear(key)
-	if service.Pool == nil {
-		return beforeSubmission(errors.New("job transport unavailable"))
-	}
-	client, err := service.Pool.GetContext(ctx, nexusssh.ServerConfig{ID: server.ID, Host: server.Host, Port: server.Port, User: server.Username, PrivKey: key})
+	execute, err := service.transport(ctx, run, request)
 	if err != nil {
 		return beforeSubmission(err)
 	}
-	result := Snapshot{State: "unknown", Detail: "transport_unavailable"}
 	if request.Action == "start" && service.Guard != nil && !service.Guard() {
-		result = Snapshot{State: "not_started", NoDispatch: true, Detail: "execution_authority_changed"}
+		result := Snapshot{State: "not_started", NoDispatch: true, Detail: "execution_authority_changed"}
 		if err := service.Save(run, result); err != nil {
 			return Snapshot{State: "unknown"}, err
 		}
 		return result, nil
 	}
-	if err == nil {
-		if request.Action == "start" {
-			var current models.SupervisedRun
-			if err := service.DB.First(&current, "id=?", run.ID).Error; err != nil {
-				return Snapshot{State: "unknown"}, err
-			}
-			if current.CancelRequestedAt != nil {
-				result = Snapshot{State: "not_started", NoDispatch: true, Detail: "cancelled_before_dispatch"}
-				return result, service.Save(run, result)
-			}
+	if request.Action == "start" {
+		var current models.SupervisedRun
+		if err := service.DB.First(&current, "id=?", run.ID).Error; err != nil {
+			return Snapshot{State: "unknown"}, err
 		}
-		if request.Action == "start" {
-			request.BeforeDispatch = service.Guard
+		if current.CancelRequestedAt != nil {
+			result := Snapshot{State: "not_started", NoDispatch: true, Detail: "cancelled_before_dispatch"}
+			return result, service.Save(run, result)
 		}
-		result, err = Execute(ctx, client, request)
 	}
+	if request.Action == "start" {
+		request.BeforeDispatch = service.Guard
+	}
+	result, err := execute(ctx, request)
 	if request.Action != "start" && (result.State == "unsupported" || result.NoDispatch) {
 		result = Snapshot{State: "unknown", Detail: "supervisor_unavailable"}
 	}
@@ -189,6 +185,32 @@ func (service *Service) call(ctx context.Context, run models.SupervisedRun, requ
 		}
 	}
 	return result, err
+}
+
+func (service *Service) transport(ctx context.Context, run models.SupervisedRun, request Request) (func(context.Context, Request) (Snapshot, error), error) {
+	if service.managedAnsible != nil {
+		if run.Kind != "ansible" || run.ServerID != "" || run.TaskID != "" || (request.Action == "start" && request.Isolation != "ansible") {
+			return nil, errors.New("managed transport requires a central Ansible run")
+		}
+		return service.managedAnsible, nil
+	}
+	var server models.Server
+	if err := service.DB.First(&server, "id=?", run.ServerID).Error; err != nil {
+		return nil, err
+	}
+	key, err := nexuscrypto.Decrypt(service.Key, server.PrivateKeyEnc)
+	if err != nil {
+		return nil, errors.New("could not load job transport")
+	}
+	defer clear(key)
+	if service.Pool == nil {
+		return nil, errors.New("job transport unavailable")
+	}
+	client, err := service.Pool.GetContext(ctx, nexusssh.ServerConfig{ID: server.ID, Host: server.Host, Port: server.Port, User: server.Username, PrivKey: key})
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, request Request) (Snapshot, error) { return Execute(ctx, client, request) }, nil
 }
 func (service *Service) Save(run models.SupervisedRun, result Snapshot) error {
 	return service.DB.Transaction(func(tx *gorm.DB) error {
@@ -217,7 +239,13 @@ func (service *Service) Save(run models.SupervisedRun, result Snapshot) error {
 			updates["verified_at"] = now
 		}
 		if result.Verified {
-			encrypted, err := nexuscrypto.EncryptJobOutput(service.Key, current.ID, current.ServerID, []byte(result.Output))
+			var encrypted string
+			var err error
+			if current.ServerID == "" && current.Kind == "ansible" {
+				encrypted, err = nexuscrypto.EncryptCentralAnsibleOutput(service.Key, current.ID, []byte(result.Output))
+			} else {
+				encrypted, err = nexuscrypto.EncryptJobOutput(service.Key, current.ID, current.ServerID, []byte(result.Output))
+			}
 			if err != nil {
 				return err
 			}

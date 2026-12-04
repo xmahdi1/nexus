@@ -1,0 +1,50 @@
+# Managed-tool packaging in development; no image publication is enabled here.
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS helper-build
+WORKDIR /build
+COPY nexus/go.mod nexus/go.sum ./
+RUN go mod download
+COPY nexus/ ./
+RUN CGO_ENABLED=0 go build -trimpath -o /nexus-runtime ./cmd/nexus-runtime
+
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates python3 'openssh-client-default>=10.3_p1-r2' \
+    'busybox>=1.37.0-r32' 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
+RUN addgroup -g 10001 nexus-ansible && \
+    adduser -D -H -u 10001 -G nexus-ansible -h /var/lib/nexus-ansible -s /sbin/nologin nexus-ansible && \
+    addgroup -g 10002 nexus-job && \
+    adduser -D -H -u 10002 -G nexus-job -h /run/nexus-ansible-job/home -s /sbin/nologin nexus-job && \
+    mkdir -p /var/lib/nexus-ansible /opt/nexus-tools && \
+    chown 10001:10001 /var/lib/nexus-ansible && chmod 700 /var/lib/nexus-ansible
+COPY integrations/ansible/environment.py integrations/ansible/requirements.lock /opt/nexus-tools/
+
+FROM base AS ssh-fixture
+RUN apk add --no-cache 'openssh-server>=10.3_p1-r2'
+
+FROM base AS environment
+COPY integrations/tools/bootstrap.lock /opt/nexus-tools/
+USER 10001:10001
+RUN python3 -I /opt/nexus-tools/environment.py install --root /var/lib/nexus-ansible/environment && \
+    python3 -I /opt/nexus-tools/environment.py health --root /var/lib/nexus-ansible/environment && \
+    /var/lib/nexus-ansible/environment/venv/bin/python -I -m pip --isolated --disable-pip-version-check \
+    install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --no-input \
+    -r /opt/nexus-tools/bootstrap.lock && \
+    /var/lib/nexus-ansible/environment/venv/bin/python -I -m pip --isolated check && \
+    /var/lib/nexus-ansible/environment/venv/bin/python -I -m pip --isolated uninstall --yes pip && \
+    rm -rf /var/lib/nexus-ansible/environment/home/.cache
+
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS helper
+RUN apk upgrade --no-cache && apk add --no-cache 'busybox>=1.37.0-r32'
+COPY --from=helper-build /nexus-runtime /usr/local/bin/nexus-runtime
+COPY LICENSE /usr/share/nexus/LICENSE
+ENTRYPOINT ["/usr/local/bin/nexus-runtime"]
+
+FROM base AS runtime
+COPY --from=environment --chown=10001:10001 /var/lib/nexus-ansible/environment /var/lib/nexus-ansible/environment
+RUN chmod 700 /var/lib/nexus-ansible/environment && \
+    mkdir -p /var/lib/nexus-ansible/collections/artifacts && chmod 700 /var/lib/nexus-ansible/collections/artifacts && \
+    python3 -I -c 'import ensurepip,shutil;from pathlib import Path;shutil.rmtree(Path(ensurepip.__file__).parent / "_bundled")'
+COPY integrations/tools/environment_health.py /opt/nexus-tools/
+COPY integrations/tools/ansible_worker.py nexus/internal/ansible/job_remote.py nexus/internal/ansible/job_callback.py nexus/internal/ansible/collections.py /opt/nexus-tools/
+COPY LICENSE /usr/share/nexus/LICENSE
+USER 10001:10001
+ENTRYPOINT ["python3", "-I", "/opt/nexus-tools/environment_health.py"]

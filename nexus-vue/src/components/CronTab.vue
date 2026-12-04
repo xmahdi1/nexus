@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import { toast } from 'vue-sonner';
 import { Clock, Loader2, Plus, RefreshCw, Trash2 } from '@lucide/vue';
 import { api } from '@/lib/api';
@@ -11,6 +11,7 @@ import { useConfirm } from '@/composables/useConfirm';
 
 const props = defineProps<{ serverId: string }>();
 const { confirm } = useConfirm();
+let active = true;
 
 const PRESETS = [
   { label: 'Every minute', value: '* * * * *' },
@@ -56,6 +57,9 @@ async function load() {
 }
 
 onMounted(load);
+onUnmounted(() => {
+  active = false;
+});
 
 async function addJob() {
   if (!form.value.schedule || !form.value.command) {
@@ -83,7 +87,7 @@ async function deleteJob(job: CronJob) {
     confirmText: 'Delete',
     destructive: true,
   });
-  if (!ok) return;
+  if (!ok || !active) return;
   try {
     await api.cron.delete(props.serverId, job.raw);
     toast.success('Deleted');

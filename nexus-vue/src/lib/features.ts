@@ -2,6 +2,8 @@ import { shallowRef } from 'vue';
 
 export interface FeatureFlags {
   ansible: boolean;
+  managedAnsible?: boolean;
+  managedVault?: boolean;
   github: boolean;
   automation: boolean;
   backups: boolean;
@@ -46,6 +48,8 @@ export function finishFeatureRead(ticket: number, input: FeatureInput) {
     const ansible = (input.ansible ?? input.automation) === true;
     const github = (input.github ?? input.automation) === true;
     featureFlags.value = {
+      ...(input.managedAnsible === true ? { managedAnsible: true } : {}),
+      ...(input.managedVault === true ? { managedVault: true } : {}),
       ansible,
       github,
       automation: ansible || github,
@@ -66,6 +70,8 @@ export function applyToolSettings(
   values: Record<string, boolean>,
   expectedSession = session,
   readTicket?: number,
+  managedAnsible?: boolean,
+  managedVault?: boolean,
 ) {
   if (
     expectedSession !== session ||
@@ -77,6 +83,8 @@ export function applyToolSettings(
   finishFeatureRead(++generation, {
     ...disabled,
     ...values,
+    managedAnsible: managedAnsible ?? featureFlags.value.managedAnsible,
+    managedVault: managedVault ?? featureFlags.value.managedVault,
     automation: values.ansible === true || values.github === true,
   });
 }

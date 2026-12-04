@@ -9,6 +9,8 @@ const capabilities = shallowRef<{ global: Record<string, boolean>; servers: Reco
   servers: {},
 });
 let generation = 0;
+let verification: Promise<boolean> | undefined;
+let loggingOut: Promise<unknown> | undefined;
 export function can(permission: string, serverId = ''): boolean {
   return (
     !!capabilities.value.global[permission] ||
@@ -29,8 +31,18 @@ try {
 export function isAuthed(): boolean {
   return authenticated;
 }
-export async function verifySession(): Promise<boolean> {
-  const current = ++generation;
+export function verifySession(): Promise<boolean> {
+  if (loggingOut) return Promise.resolve(false);
+  if (verification) return verification;
+  const pending = readSession(generation);
+  verification = pending;
+  void pending.then(() => {
+    if (verification === pending) verification = undefined;
+  });
+  return pending;
+}
+
+async function readSession(current: number): Promise<boolean> {
   try {
     const me = await api.auth.me();
     const next = await api.auth.permissions();
@@ -50,13 +62,25 @@ export async function verifySession(): Promise<boolean> {
   }
 }
 export async function markAuthed(): Promise<void> {
+  ++generation;
+  verification = undefined;
   if (!(await verifySession())) throw new Error('Could not confirm the server session. Sign in again.');
 }
 export async function signOut(): Promise<void> {
+  if (loggingOut) {
+    await loggingOut;
+    return;
+  }
   ++generation;
+  verification = undefined;
   authenticated = false;
   resetFeatures();
   setToolPreferenceUser('');
   capabilities.value = { global: {}, servers: {} };
-  await api.auth.logout();
+  loggingOut = api.auth.logout();
+  try {
+    await loggingOut;
+  } finally {
+    loggingOut = undefined;
+  }
 }

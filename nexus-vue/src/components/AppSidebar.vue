@@ -7,12 +7,16 @@ import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import {
   Bookmark,
+  Clock,
+  Globe,
   LayoutDashboard,
   LogOut,
   Moon,
+  Package,
   Search,
   Server,
   Settings as SettingsIcon,
+  Shield,
   Sun,
 } from '@lucide/vue';
 import { toolEnabled } from '@/lib/tool-preferences';
@@ -46,12 +50,22 @@ const navItems = computed(() => [
   { to: '/servers', label: t('nav.servers'), icon: Server },
   ...(inventoryEnabled.value && toolEnabled('inventory') && canAny('inventory.read') && canAny('servers.read')
     ? [
+        { to: '/inventory', label: 'Inventory', icon: Server },
         { to: '/explorer', label: 'Explorer', icon: Server },
         { to: '/search', label: 'Search', icon: Search },
       ]
     : []),
   ...(can('services.read') && toolEnabled('services')
     ? [{ to: '/services', label: 'Services', icon: Bookmark }]
+    : []),
+  ...(toolEnabled('apps') &&
+  ((can('templates.read') && can('compose.read')) || (canAny('deployments.read') && canAny('servers.read')))
+    ? [{ to: '/apps', label: 'Apps', icon: Package }]
+    : []),
+  ...(canAny('servers.read') &&
+  ((toolEnabled('proxy') && canAny('proxy.read') && canAny('proxy.manage')) ||
+    (toolEnabled('firewall') && canAny('firewall.read') && canAny('network.read')))
+    ? [{ to: '/network', label: 'Networking', icon: Globe }]
     : []),
   ...((featureFlags.value.ansible &&
     toolEnabled('ansible') &&
@@ -63,6 +77,19 @@ const navItems = computed(() => [
     : []),
   ...(featureFlags.value.backups && toolEnabled('backups') && canAny('backups.read')
     ? [{ to: '/backups', label: 'Backups', icon: Server }]
+    : []),
+  ...((((toolEnabled('tasks') || toolEnabled('cron')) && canAny('logs.read')) ||
+    (featureFlags.value.operationSupervision && toolEnabled('operations'))) &&
+  canAny('jobs.read') &&
+  canAny('servers.read')
+    ? [{ to: '/jobs', label: 'Jobs', icon: Clock }]
+    : []),
+  ...(featureFlags.value.managedVault &&
+  featureFlags.value.vault &&
+  toolEnabled('vault') &&
+  can('settings.manage') &&
+  can('integrations.manage')
+    ? [{ to: '/vault', label: 'Vault', icon: Shield }]
     : []),
   { to: '/settings', label: t('nav.settings'), icon: SettingsIcon },
 ]);

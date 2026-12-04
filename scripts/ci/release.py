@@ -12,6 +12,8 @@ import tarfile
 INDEX = "application/vnd.oci.image.index.v1+json"
 MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 PREFIX = "org.opencontainers.image."
+COMPANION_LABEL = "io.nexus.release.companions"
+COMPONENTS = ("helper", "worker", "vault")
 ARCHITECTURES = ("amd64", "arm64")
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(rc|edge)\.(0|[1-9]\d*))?")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -47,7 +49,7 @@ def archive_blob(tar, descriptor):
     return data
 
 
-def native_descriptor(archive, architecture, version, commit):
+def native_image(archive, architecture, version, commit, component=None):
     version_parts(version)
     with tarfile.open(archive, "r:") as tar:
         index = json.loads(archive_json(tar, "index.json"))
@@ -61,13 +63,53 @@ def native_descriptor(archive, architecture, version, commit):
         if (config["os"], config["architecture"]) != ("linux", architecture):
             raise ValueError("image platform does not match the native job")
         labels = config["config"]["Labels"]
-        if labels[PREFIX + "version"] != version or labels[PREFIX + "revision"] != commit:
+        version_label = "io.nexus.release.version" if component else PREFIX + "version"
+        revision_label = "io.nexus.release.revision" if component else PREFIX + "revision"
+        if labels.get(version_label) != version or labels.get(revision_label) != commit:
             raise ValueError("unexpected image version or source revision")
-    return {
+        if component and labels.get("io.nexus.release.component") != component:
+            raise ValueError("unexpected managed tool component")
+    descriptor = {
         "mediaType": MANIFEST,
         "digest": descriptor["digest"],
         "size": descriptor["size"],
         "platform": {"architecture": architecture, "os": "linux"},
+    }
+    return descriptor, labels
+
+
+def native_descriptor(archive, architecture, version, commit):
+    return native_image(archive, architecture, version, commit)[0]
+
+
+def bound_companions(labels):
+    return json.loads(labels.get(COMPANION_LABEL) or "{}")
+
+
+def native_record(evidence, arch, version, commit, component=None):
+    filename = f"{component}.json" if component else "platform.json"
+    record = json.loads((evidence / f"evidence-{arch}" / filename).read_bytes())
+    if (record["version"], record["commit"], record.get("component")) != (
+        version,
+        commit,
+        component,
+    ):
+        raise ValueError("native validation belongs to a different release or component")
+    descriptor = record["image"]
+    if (
+        descriptor["platform"] != {"architecture": arch, "os": "linux"}
+        or descriptor["mediaType"] != MANIFEST
+        or not DIGEST.fullmatch(descriptor["digest"])
+        or not 0 < descriptor["size"] <= 256 * 1024
+    ):
+        raise ValueError("invalid native image descriptor")
+    return record
+
+
+def release_companions(evidence, arch, version, commit):
+    return {
+        component: native_record(evidence, arch, version, commit, component)["image"]["digest"]
+        for component in COMPONENTS
     }
 
 
@@ -81,18 +123,10 @@ def release_index(evidence, version, commit):
         raise ValueError("invalid source revision")
     manifests = []
     for arch in ARCHITECTURES:
-        record = json.loads((evidence / f"evidence-{arch}" / "platform.json").read_bytes())
-        if (record["version"], record["commit"]) != (version, commit):
-            raise ValueError("native validation belongs to a different release")
-        descriptor = record["image"]
-        if (
-            descriptor["platform"] != {"architecture": arch, "os": "linux"}
-            or descriptor["mediaType"] != MANIFEST
-            or not DIGEST.fullmatch(descriptor["digest"])
-            or not 0 < descriptor["size"] <= 256 * 1024
-        ):
-            raise ValueError("invalid native image descriptor")
-        manifests.append(descriptor)
+        record = native_record(evidence, arch, version, commit)
+        if record["companions"] != release_companions(evidence, arch, version, commit):
+            raise ValueError("native application was tested with different managed tools")
+        manifests.append(record["image"])
     return {
         "schemaVersion": 2,
         "mediaType": INDEX,
@@ -135,14 +169,27 @@ def stage(image, version, commit, archives, evidence, index_file, run):
         raise ValueError("index differs from the tested platform evidence")
     if not re.fullmatch(r"\d+-\d+", run):
         raise ValueError("invalid build run")
-    check_immutable_tag(f"{image}:{version}", digest(index))
+    validated = []
     for arch, descriptor in zip(ARCHITECTURES, expected["manifests"], strict=True):
         archive = archives / arch / "image.tar"
-        if native_descriptor(archive, arch, version, commit) != descriptor:
+        actual, labels = native_image(archive, arch, version, commit)
+        if actual != descriptor or bound_companions(labels) != release_companions(
+            evidence, arch, version, commit
+        ):
             raise ValueError("release archive does not match the tested image")
-        reference = f"{image}:candidate-{run}-{arch}"
+        for component in COMPONENTS:
+            companion = archives / arch / f"{component}.tar"
+            tested = native_record(evidence, arch, version, commit, component)["image"]
+            if native_image(companion, arch, version, commit, component)[0] != tested:
+                raise ValueError("release companion archive differs from the tested image")
+            validated.append((f"{arch}-{component}", companion, tested["digest"]))
+        validated.append((arch, archive, descriptor["digest"]))
+
+    check_immutable_tag(f"{image}:{version}", digest(index))
+    for label, archive, tested in validated:
+        reference = f"{image}:candidate-{run}-{label}"
         registry("image", "import", reference, str(archive))
-        if digest(remote_manifest(f"{image}@{descriptor['digest']}")) != descriptor["digest"]:
+        if digest(remote_manifest(f"{image}@{tested}")) != tested:
             raise ValueError("published native manifest differed from the tested image")
     put_index(f"{image}:candidate-{run}", index)
 
@@ -200,6 +247,7 @@ def main():
     native.add_argument("version")
     native.add_argument("commit")
     native.add_argument("output", type=Path)
+    native.add_argument("--component", choices=COMPONENTS)
 
     assemble = commands.add_parser("assemble")
     assemble.add_argument("evidence", type=Path)
@@ -228,10 +276,15 @@ def main():
         _, qualifier, _ = version_parts(args.version)
         print(qualifier or "stable")
     elif args.command == "native":
-        descriptor = native_descriptor(args.archive, args.architecture, args.version, args.commit)
-        write_json(
-            args.output, {"version": args.version, "commit": args.commit, "image": descriptor}
+        descriptor, labels = native_image(
+            args.archive, args.architecture, args.version, args.commit, args.component
         )
+        record = {"version": args.version, "commit": args.commit, "image": descriptor}
+        if args.component:
+            record["component"] = args.component
+        else:
+            record["companions"] = bound_companions(labels)
+        write_json(args.output, record)
         print(descriptor["digest"])
     elif args.command == "assemble":
         write_json(args.output, release_index(args.evidence, args.version, args.commit))

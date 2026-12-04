@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline schema-8 → schema-44 image upgrade and matching-old-image rollback.
+"""Offline schema-8 image upgrade and matching-old-image rollback.
 Requires local Docker, bcrypt, cryptography, and an already-local schema-8 image.
 Never starts application workers, publishes ports, or reads a deployment .env.
 """
@@ -77,6 +77,8 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             timeout=60,
         )
 
+    target_schema = json.loads(cli(args.new_image, "version").stdout)["databaseSchema"]
+    assert type(target_schema) is int and target_schema >= 46, "expected a current Nexus image"
     cli(args.old_image, "db-migrate", "/data/fixture.db")
     cli(args.old_image, "owner-bootstrap", "--from-env", "owner")
     cli(args.old_image, "owner-activate", "owner")
@@ -138,7 +140,10 @@ with tempfile.TemporaryDirectory(prefix="nexus-secret-image-lab-") as directory:
             .decode()
             == notification_token
         )
-        assert database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 44
+        assert (
+            database.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]
+            == target_schema
+        )
         assert database.execute(
             "SELECT revision,overrides FROM tool_settings WHERE id=1"
         ).fetchone() == (1, "{}")

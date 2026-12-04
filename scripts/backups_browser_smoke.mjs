@@ -210,6 +210,8 @@ try {
   });
   await page.getByLabel('Backup target', { exact: true }).selectOption('controller');
   await workspace.getByRole('button', { name: 'Set up a backup', exact: true }).click();
+  await page.waitForURL(url + '/backups?server=controller');
+  await workspace.getByRole('heading', { name: 'Backups · Ansible controller', exact: true }).waitFor();
   await workspace.getByRole('button', { name: 'Detect backup sources', exact: true }).click();
   assert.equal(await workspace.getByRole('checkbox', { name: /Unsupported plugin/ }).isDisabled(), true);
   await workspace.getByRole('checkbox', { name: /Fixture application/ }).check();

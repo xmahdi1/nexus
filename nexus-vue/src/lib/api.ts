@@ -11,6 +11,9 @@ export type ManagedTool = 'ansible' | 'github' | 'backups' | 'vault' | 'inventor
 export interface ToolSettingsState {
   revision: number;
   tools: Record<ManagedTool | 'jobSupervision' | 'operationSupervision', boolean>;
+  managed?: Partial<
+    Record<ManagedTool, { requested: boolean; state: string; version: string; reason: string }>
+  >;
 }
 
 export interface GitHubOrganization {
@@ -342,8 +345,15 @@ export interface AnsibleBundle {
   variables: AnsibleVariable[];
 }
 export interface AnsibleVaultReference {
+  grantId?: string;
   serverId: string;
   mount: string;
+  path: string;
+  field: string;
+  version: number;
+}
+export interface AnsibleVaultGrant {
+  id: string;
   path: string;
   field: string;
   version: number;
@@ -786,6 +796,30 @@ export interface VaultKVInput {
   version?: number;
   dataJson?: string;
 }
+
+export interface VaultRestoreStatus {
+  operationId?: string;
+  state: 'idle' | 'submitted' | 'unconfirmed' | 'reviewed' | 'rejected';
+}
+
+export interface ManagedVaultConnection {
+  id: string;
+  serverId: string;
+  workload: string;
+  kind: 'systemd' | 'compose';
+  appId?: string;
+  path: string;
+  state: 'preparing' | 'ready' | 'degraded' | 'revoked';
+  revision: number;
+  expiresAt: string;
+  connected: boolean;
+  cleanupPending: boolean;
+}
+export interface VaultComposeTarget {
+  project: string;
+  service: string;
+  fingerprint: string;
+}
 export interface VaultKVResult {
   keys?: string[];
   metadata?: { version: number };
@@ -1086,13 +1120,15 @@ export interface InteractiveRun extends SupervisedRun {
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
+  const archive = body instanceof Blob ? body : undefined;
+  const form = body instanceof FormData ? body : undefined;
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
       signal: AbortSignal.timeout(60_000),
       credentials: 'include',
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body: body ? JSON.stringify(body) : undefined,
+      headers: body && !form ? { 'Content-Type': archive ? 'application/gzip' : 'application/json' } : {},
+      body: form ?? archive ?? (body ? JSON.stringify(body) : undefined),
     });
   } catch (error) {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method))
@@ -1118,12 +1154,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 }
 
-async function downloadFile(path: string, method: 'GET' | 'POST' = 'GET'): Promise<Blob> {
+async function downloadFile(path: string, method: 'GET' | 'POST' = 'GET', body?: object): Promise<Blob> {
   const response = await fetch(`${BASE}${path}`, {
     credentials: 'include',
     method,
     cache: 'no-store',
     signal: AbortSignal.timeout(60_000),
+    headers: body && { 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
   });
   if (!response.ok || (response.headers.get('content-type') ?? '').includes('text/html'))
     return decodeResponse<never>(response, path);
@@ -1211,6 +1249,14 @@ function responseError(res: Response, data: any): Error {
   return Object.assign(new Error(message), data, { message, operationId, status: res.status });
 }
 
+function githubBase(server: string) {
+  return server ? `/servers/${encodeURIComponent(server)}/github` : '/automation/github';
+}
+
+function ansibleBase(server: string) {
+  return server ? `/servers/${encodeURIComponent(server)}/ansible` : '/automation/ansible';
+}
+
 function backupBase(scope: string) {
   return scope ? '/servers/' + encodeURIComponent(scope) + '/backups' : '/backups/nexus';
 }
@@ -1221,8 +1267,7 @@ function inventoryDocumentPath(serverId: string, resourceId?: string): string {
 
 export const api = {
   githubOrganizations: {
-    list: (sid: string) =>
-      request<GitHubOrganization[]>('GET', `/servers/${encodeURIComponent(sid)}/github/organizations`),
+    list: (sid: string) => request<GitHubOrganization[]>('GET', `${githubBase(sid)}/organizations`),
     create: (
       sid: string,
       input: {
@@ -1232,112 +1277,93 @@ export const api = {
         installationId: number;
         privateKey: string;
       },
-    ) =>
-      request<GitHubOrganization>('POST', `/servers/${encodeURIComponent(sid)}/github/organizations`, input),
+    ) => request<GitHubOrganization>('POST', `${githubBase(sid)}/organizations`, input),
     disable: (sid: string, id: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/github/organizations/${encodeURIComponent(id)}/disable`,
-      ),
+      request<void>('POST', `${githubBase(sid)}/organizations/${encodeURIComponent(id)}/disable`),
     history: (sid: string) =>
-      request<GitHubOrganizationChange[]>(
-        'GET',
-        `/servers/${encodeURIComponent(sid)}/github/organization-changes`,
-      ),
+      request<GitHubOrganizationChange[]>('GET', `${githubBase(sid)}/organization-changes`),
     runners: (sid: string, id: string, page = 1) =>
       request<{ total_count: number; runners: GitHubProviderRunner[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/organizations/${encodeURIComponent(id)}/runners?page=${page}`,
+        `${githubBase(sid)}/organizations/${encodeURIComponent(id)}/runners?page=${page}`,
       ),
     remove: (sid: string, id: string, requestId: string, runnerId: number, name: string) =>
       request<GitHubOrganizationResult>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/organizations/${encodeURIComponent(id)}/runners/remove`,
+        `${githubBase(sid)}/organizations/${encodeURIComponent(id)}/runners/remove`,
         { requestId, runnerId, name },
       ),
     registration: (sid: string, id: string, requestId: string) =>
       request<GitHubOrganizationResult>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/organizations/${encodeURIComponent(id)}/registration-token`,
+        `${githubBase(sid)}/organizations/${encodeURIComponent(id)}/registration-token`,
         { requestId },
       ),
   },
   githubActions: {
     webhook: (sid: string, id: string) =>
-      request<GitHubWebhookInfo>(
-        'GET',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/webhook`,
-      ),
+      request<GitHubWebhookInfo>('GET', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/webhook`),
     rotateWebhook: (sid: string, id: string) =>
       request<{ webhook: GitHubWebhookInfo; secret: string }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/webhook`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/webhook`,
       ),
     disableWebhook: (sid: string, id: string) =>
-      request<void>(
-        'DELETE',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/webhook`,
-      ),
+      request<void>('DELETE', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/webhook`),
     webhookEvents: (sid: string, id: string) =>
       request<GitHubRunObservation[]>(
         'GET',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/events`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/events`,
       ),
-    changes: (sid: string) =>
-      request<GitHubChange[]>('GET', `/servers/${encodeURIComponent(sid)}/github/changes`),
+    changes: (sid: string) => request<GitHubChange[]>('GET', `${githubBase(sid)}/changes`),
     providerRunners: (sid: string, id: string, page = 1) =>
       request<{ total_count: number; runners: GitHubProviderRunner[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/provider-runners?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/provider-runners?page=${page}`,
       ),
     removeProviderRunner: (sid: string, id: string, requestId: string, runnerId: number, name: string) =>
       request<{ change: GitHubChange; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/provider-runners/remove`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/provider-runners/remove`,
         { requestId, runnerId, name },
       ),
     workflowFile: (sid: string, id: string, branch: string, path: string) =>
       request<GitHubWorkflowFile>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/workflow-file`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflow-file`,
         { branch, path },
       ),
     publishWorkflow: (sid: string, id: string, input: GitHubWorkflowEdit) =>
       request<{ change: GitHubChange; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/workflow-change`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflow-change`,
         input,
       ),
     run: (sid: string, id: string, run: number) =>
-      request<GitHubRun>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}`,
-      ),
+      request<GitHubRun>('POST', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}`),
     artifacts: (sid: string, id: string, run: number, page = 1) =>
       request<{ total_count: number; artifacts: GitHubArtifact[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/artifacts?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/artifacts?page=${page}`,
       ),
     jobLog: (sid: string, id: string, run: number, job: number) =>
       request<{ content: string; redacted: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/jobs/${job}/logs`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/jobs/${job}/logs`,
       ),
     artifactDownload: (sid: string, id: string, run: number, artifact: number) =>
       downloadFile(
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/artifacts/${artifact}/download`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/artifacts/${artifact}/download`,
         'POST',
       ),
-    cancellations: (sid: string) =>
-      request<GitHubCancellation[]>('GET', `/servers/${encodeURIComponent(sid)}/github/cancellations`),
+    cancellations: (sid: string) => request<GitHubCancellation[]>('GET', `${githubBase(sid)}/cancellations`),
     cancelRun: (sid: string, id: string, run: number, requestId: string, runAttempt: number) =>
       request<{ cancellation: GitHubCancellation; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/cancel`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/cancel`,
         { requestId, runAttempt },
       ),
-    connections: (sid: string) =>
-      request<GitHubConnection[]>('GET', `/servers/${encodeURIComponent(sid)}/github/connections`),
+    connections: (sid: string) => request<GitHubConnection[]>('GET', `${githubBase(sid)}/connections`),
     create: (
       sid: string,
       input: {
@@ -1348,29 +1374,25 @@ export const api = {
         installationId: number;
         privateKey: string;
       },
-    ) => request<GitHubConnection>('POST', `/servers/${encodeURIComponent(sid)}/github/connections`, input),
+    ) => request<GitHubConnection>('POST', `${githubBase(sid)}/connections`, input),
     disable: (sid: string, id: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/disable`,
-      ),
+      request<void>('POST', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/disable`),
     workflows: (sid: string, id: string, page: number) =>
       request<{ total_count: number; workflows: GitHubWorkflow[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/workflows?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflows?page=${page}`,
       ),
     runs: (sid: string, id: string, page: number) =>
       request<{ total_count: number; workflow_runs: GitHubRun[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs?page=${page}`,
       ),
     jobs: (sid: string, id: string, run: number, page: number) =>
       request<{ total_count: number; jobs: GitHubJob[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/jobs?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/jobs?page=${page}`,
       ),
-    history: (sid: string) =>
-      request<GitHubSubmission[]>('GET', `/servers/${encodeURIComponent(sid)}/github/dispatches`),
+    history: (sid: string) => request<GitHubSubmission[]>('GET', `${githubBase(sid)}/dispatches`),
     dispatch: (
       sid: string,
       id: string,
@@ -1378,7 +1400,7 @@ export const api = {
     ) =>
       request<{ submission: GitHubSubmission; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/dispatch`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/dispatch`,
         input,
       ),
   },
@@ -1430,81 +1452,57 @@ export const api = {
       request<BackupObservation>('POST', backupBase(scope) + '/runs/' + encodeURIComponent(id) + '/cleanup'),
   },
   playbooks: {
-    queue: (sid: string) =>
-      request<AnsibleQueueEntry[]>('GET', `/servers/${encodeURIComponent(sid)}/ansible/queue`),
+    queue: (sid: string) => request<AnsibleQueueEntry[]>('GET', `${ansibleBase(sid)}/queue`),
     enqueue: (
       sid: string,
       pid: string,
       input: { requestId: string; afterRunId?: string; notBefore?: string },
     ) =>
-      request<AnsibleQueueEntry>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/plans/${encodeURIComponent(pid)}/queue`,
-        input,
-      ),
+      request<AnsibleQueueEntry>('POST', `${ansibleBase(sid)}/plans/${encodeURIComponent(pid)}/queue`, input),
     cancelQueue: (sid: string, id: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/queue/${encodeURIComponent(id)}/cancel`,
-      ),
-    schedules: (sid: string) =>
-      request<AnsibleSchedule[]>('GET', `/servers/${encodeURIComponent(sid)}/ansible/schedules`),
+      request<void>('POST', `${ansibleBase(sid)}/queue/${encodeURIComponent(id)}/cancel`),
+    schedules: (sid: string) => request<AnsibleSchedule[]>('GET', `${ansibleBase(sid)}/schedules`),
     createSchedule: (
       sid: string,
       input: { name: string; planId: string; intervalMinutes: number; firstAt?: string },
-    ) => request<AnsibleSchedule>('POST', `/servers/${encodeURIComponent(sid)}/ansible/schedules`, input),
+    ) => request<AnsibleSchedule>('POST', `${ansibleBase(sid)}/schedules`, input),
     setSchedule: (sid: string, id: string, enabled: boolean) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/schedules/${encodeURIComponent(id)}`,
-        { enabled },
-      ),
-    presets: (sid: string) =>
-      request<AnsiblePreset[]>('GET', `/servers/${encodeURIComponent(sid)}/ansible/presets`),
+      request<void>('POST', `${ansibleBase(sid)}/schedules/${encodeURIComponent(id)}`, { enabled }),
+    presets: (sid: string) => request<AnsiblePreset[]>('GET', `${ansibleBase(sid)}/presets`),
     createPreset: (sid: string, name: string, planId: string) =>
-      request<AnsiblePreset>('POST', `/servers/${encodeURIComponent(sid)}/ansible/presets`, { name, planId }),
+      request<AnsiblePreset>('POST', `${ansibleBase(sid)}/presets`, { name, planId }),
     presetContent: (sid: string, id: string) =>
       request<AnsiblePresetSelection>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/presets/${encodeURIComponent(id)}/content`,
+        `${ansibleBase(sid)}/presets/${encodeURIComponent(id)}/content`,
       ),
     archivePreset: (sid: string, id: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/presets/${encodeURIComponent(id)}/archive`,
-      ),
+      request<void>('POST', `${ansibleBase(sid)}/presets/${encodeURIComponent(id)}/archive`),
     preparePreset: (
       sid: string,
       id: string,
       variables: Record<string, unknown>,
       vaultPassword?: AnsibleVaultReference,
     ) =>
-      request<AnsiblePlanView>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/presets/${encodeURIComponent(id)}/prepare`,
-        { variables, ...(vaultPassword ? { vaultPassword } : {}) },
-      ),
-    templates: (sid: string) =>
-      request<AnsibleProjectTemplate[]>('GET', `/servers/${encodeURIComponent(sid)}/ansible/templates`),
+      request<AnsiblePlanView>('POST', `${ansibleBase(sid)}/presets/${encodeURIComponent(id)}/prepare`, {
+        variables,
+        ...(vaultPassword ? { vaultPassword } : {}),
+      }),
+    templates: (sid: string) => request<AnsibleProjectTemplate[]>('GET', `${ansibleBase(sid)}/templates`),
     createTemplate: (sid: string, name: string, bundle: AnsibleBundle) =>
-      request<AnsibleProjectTemplate>('POST', `/servers/${encodeURIComponent(sid)}/ansible/templates`, {
+      request<AnsibleProjectTemplate>('POST', `${ansibleBase(sid)}/templates`, {
         name,
         bundle,
       }),
     templateContent: (sid: string, id: string) =>
-      request<AnsibleBundle>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/templates/${encodeURIComponent(id)}/content`,
-      ),
+      request<AnsibleBundle>('POST', `${ansibleBase(sid)}/templates/${encodeURIComponent(id)}/content`),
     archiveTemplate: (sid: string, id: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/templates/${encodeURIComponent(id)}/archive`,
-      ),
+      request<void>('POST', `${ansibleBase(sid)}/templates/${encodeURIComponent(id)}/archive`),
     importRevision: (
       sid: string,
       pid: string,
       input: {
+        sourceServerId?: string;
         connectionId: string;
         commitSha: string;
         main: string;
@@ -1515,58 +1513,41 @@ export const api = {
     ) =>
       request<AnsibleRevision>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/projects/${encodeURIComponent(pid)}/revisions/import`,
+        `${ansibleBase(sid)}/projects/${encodeURIComponent(pid)}/revisions/import`,
         input,
       ),
-    runs: (sid: string) => request<AnsibleRun[]>('GET', `/servers/${encodeURIComponent(sid)}/ansible/runs`),
+    runs: (sid: string) => request<AnsibleRun[]>('GET', `${ansibleBase(sid)}/runs`),
     run: (sid: string, plan: string, requestId: string, vaultTokens: Record<string, string>) =>
       request<{ run: AnsibleRun; error?: string; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/plans/${encodeURIComponent(plan)}/run`,
+        `${ansibleBase(sid)}/plans/${encodeURIComponent(plan)}/run`,
         { requestId, vaultTokens },
       ),
     inspectRun: (sid: string, id: string) =>
-      request<AnsibleRunObservation>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/runs/${encodeURIComponent(id)}/inspect`,
-      ),
+      request<AnsibleRunObservation>('POST', `${ansibleBase(sid)}/runs/${encodeURIComponent(id)}/inspect`),
     cancelRun: (sid: string, id: string) =>
-      request<RunObservation>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/runs/${encodeURIComponent(id)}/cancel`,
-      ),
+      request<RunObservation>('POST', `${ansibleBase(sid)}/runs/${encodeURIComponent(id)}/cancel`),
     releaseRun: (sid: string, id: string) =>
-      request<RunObservation>(
-        'DELETE',
-        `/servers/${encodeURIComponent(sid)}/ansible/runs/${encodeURIComponent(id)}/artifacts`,
-      ),
-    projects: (sid: string) =>
-      request<AnsibleProject[]>('GET', `/servers/${encodeURIComponent(sid)}/ansible/projects`),
+      request<RunObservation>('DELETE', `${ansibleBase(sid)}/runs/${encodeURIComponent(id)}/artifacts`),
+    projects: (sid: string) => request<AnsibleProject[]>('GET', `${ansibleBase(sid)}/projects`),
     create: (sid: string, name: string) =>
-      request<AnsibleProject>('POST', `/servers/${encodeURIComponent(sid)}/ansible/projects`, { name }),
+      request<AnsibleProject>('POST', `${ansibleBase(sid)}/projects`, { name }),
     archive: (sid: string, pid: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/projects/${encodeURIComponent(pid)}/archive`,
-      ),
+      request<void>('POST', `${ansibleBase(sid)}/projects/${encodeURIComponent(pid)}/archive`),
     revisions: (sid: string, pid: string) =>
-      request<AnsibleRevision[]>(
-        'GET',
-        `/servers/${encodeURIComponent(sid)}/ansible/projects/${encodeURIComponent(pid)}/revisions`,
-      ),
+      request<AnsibleRevision[]>('GET', `${ansibleBase(sid)}/projects/${encodeURIComponent(pid)}/revisions`),
     publish: (sid: string, pid: string, bundle: AnsibleBundle) =>
       request<AnsibleRevision>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/projects/${encodeURIComponent(pid)}/revisions`,
+        `${ansibleBase(sid)}/projects/${encodeURIComponent(pid)}/revisions`,
         bundle,
       ),
     content: (sid: string, pid: string, rid: string) =>
       request<AnsibleBundle>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/projects/${encodeURIComponent(pid)}/revisions/${encodeURIComponent(rid)}/content`,
+        `${ansibleBase(sid)}/projects/${encodeURIComponent(pid)}/revisions/${encodeURIComponent(rid)}/content`,
       ),
-    plans: (sid: string) =>
-      request<AnsiblePlan[]>('GET', `/servers/${encodeURIComponent(sid)}/ansible/plans`),
+    plans: (sid: string) => request<AnsiblePlan[]>('GET', `${ansibleBase(sid)}/plans`),
     prepare: (
       sid: string,
       pid: string,
@@ -1581,25 +1562,18 @@ export const api = {
     ) =>
       request<AnsiblePlanView>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/projects/${encodeURIComponent(pid)}/plans`,
+        `${ansibleBase(sid)}/projects/${encodeURIComponent(pid)}/plans`,
         input,
       ),
     reveal: (sid: string, id: string) =>
-      request<AnsiblePlanView>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/plans/${encodeURIComponent(id)}/content`,
-      ),
+      request<AnsiblePlanView>('POST', `${ansibleBase(sid)}/plans/${encodeURIComponent(id)}/content`),
     approve: (sid: string, plan: AnsiblePlanView) =>
-      request<AnsiblePlanView>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/plans/${encodeURIComponent(plan.id)}/approve`,
-        { planDigest: plan.digest, revisionDigest: plan.revisionDigest },
-      ),
+      request<AnsiblePlanView>('POST', `${ansibleBase(sid)}/plans/${encodeURIComponent(plan.id)}/approve`, {
+        planDigest: plan.digest,
+        revisionDigest: plan.revisionDigest,
+      }),
     cancel: (sid: string, id: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/ansible/plans/${encodeURIComponent(id)}/cancel`,
-      ),
+      request<void>('POST', `${ansibleBase(sid)}/plans/${encodeURIComponent(id)}/cancel`),
   },
 
   runners: {
@@ -1616,6 +1590,28 @@ export const api = {
       ),
   },
   ansible: {
+    vaultGrants: (project: string) =>
+      request<{ grants: AnsibleVaultGrant[]; canManage: boolean }>(
+        'GET',
+        `/automation/ansible/projects/${encodeURIComponent(project)}/vault-grants`,
+      ),
+    grantVault: (
+      project: string,
+      input: { path: string; field: string; version: number; password: string },
+    ) =>
+      request<AnsibleVaultGrant>(
+        'POST',
+        `/automation/ansible/projects/${encodeURIComponent(project)}/vault-grants`,
+        input,
+      ),
+    revokeVault: (project: string, grant: string, password: string) =>
+      request<void>(
+        'POST',
+        `/automation/ansible/projects/${encodeURIComponent(project)}/vault-grants/${encodeURIComponent(grant)}/revoke`,
+        { password },
+      ),
+    stageCollection: (archive: File) =>
+      request<{ sha256: string }>('POST', '/automation/ansible/collections', archive),
     groups: () => request<Array<{ id: string; name: string }>>('GET', '/automation/ansible/groups'),
     preview: (groupId: string) =>
       request<AnsibleInventoryPreview>(
@@ -1722,13 +1718,86 @@ export const api = {
       throw error;
     }
   },
+  vaultSetup: {
+    status: () => request<{ confirmed: boolean }>('GET', '/vault/setup'),
+    bootstrap: (password: string) =>
+      request<{ operationId: string; recovery: { keys_base64: string[] } }>('POST', '/vault/setup', {
+        password,
+      }),
+    confirm: (password: string, operationId: string) =>
+      request<void>('POST', '/vault/recovery-confirm', { password, operationId }),
+    unseal: (password: string, first: string, second: string) =>
+      request<void>('POST', '/vault/unseal', { password, first, second }),
+    snapshot: (password: string) => downloadFile('/vault/snapshot', 'POST', { password }),
+    restoreStatus: () => request<VaultRestoreStatus>('GET', '/vault/restore'),
+    restore: (password: string, operationId: string, previous: string, snapshot: File) => {
+      const upload = new FormData();
+      upload.append('approval', JSON.stringify({ password, operationId, previous, backupSaved: true }));
+      upload.append('snapshot', snapshot);
+      return request<VaultRestoreStatus>('POST', '/vault/restore', upload);
+    },
+    reviewRestore: (password: string, operationId: string) =>
+      request<VaultRestoreStatus>('POST', '/vault/restore-review', { password, operationId }),
+    connections: () => request<ManagedVaultConnection[]>('GET', '/vault/connections'),
+    composeTargets: (serverId: string, appId: string) =>
+      request<VaultComposeTarget[]>(
+        'GET',
+        `/vault/connections/compose-targets?${new URLSearchParams({ serverId, appId })}`,
+      ),
+    connect: (serverId: string, unit: string, path: string, password: string) =>
+      request<ManagedVaultConnection>('POST', '/vault/connections', {
+        serverId,
+        unit,
+        path,
+        password,
+        approved: true,
+      }),
+    connectCompose: (
+      serverId: string,
+      appId: string,
+      target: VaultComposeTarget,
+      path: string,
+      password: string,
+    ) =>
+      request<ManagedVaultConnection>('POST', '/vault/connections', {
+        serverId,
+        appId,
+        target,
+        path,
+        password,
+        approved: true,
+      }),
+    revoke: (id: string, password: string) =>
+      request<void>('POST', `/vault/connections/${encodeURIComponent(id)}/revoke`, { password }),
+    cleanupConnection: (id: string, password: string) =>
+      request<void>('POST', `/vault/connections/${encodeURIComponent(id)}/cleanup`, { password }),
+    rotateConnection: (id: string, revision: number, password: string) =>
+      request<ManagedVaultConnection>('POST', `/vault/connections/${encodeURIComponent(id)}/rotate`, {
+        password,
+        revision,
+        approved: true,
+      }),
+    kv: (action: 'list' | 'metadata' | 'read' | 'write', input: VaultKVInput) =>
+      request<VaultKVResult>('POST', `/vault/kv/${action}`, {
+        path: input.path,
+        version: input.version,
+        dataJson: input.dataJson,
+      }),
+  },
   toolSettings: {
     read: async () => {
       const session = featureSession(),
         ticket = beginFeatureRead();
       try {
         const state = await request<ToolSettingsState>('GET', '/settings/tools');
-        applyToolSettings(state.revision, state.tools, session, ticket);
+        applyToolSettings(
+          state.revision,
+          state.tools,
+          session,
+          ticket,
+          !!state.managed?.ansible,
+          !!state.managed?.vault,
+        );
         return state;
       } catch (error) {
         failFeatureRead(ticket);
@@ -1741,7 +1810,14 @@ export const api = {
         revision,
         enabled,
       });
-      applyToolSettings(state.revision, state.tools, session);
+      applyToolSettings(
+        state.revision,
+        state.tools,
+        session,
+        undefined,
+        !!state.managed?.ansible,
+        !!state.managed?.vault,
+      );
       return state;
     },
   },

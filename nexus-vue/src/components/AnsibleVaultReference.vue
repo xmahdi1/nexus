@@ -1,10 +1,39 @@
 <script setup lang="ts">
-import type { AnsibleVaultReference, Server } from '@/lib/api';
+import type { AnsibleVaultGrant, AnsibleVaultReference, Server } from '@/lib/api';
 const model = defineModel<AnsibleVaultReference>({ required: true });
-defineProps<{ servers: Server[]; disabled?: boolean }>();
+const props = defineProps<{ servers: Server[]; grants?: AnsibleVaultGrant[]; disabled?: boolean }>();
+
+function choose(event: Event) {
+  const id = (event.target as HTMLSelectElement).value;
+  const grant = props.grants?.find((row) => row.id === id);
+  model.value = {
+    grantId: grant?.id,
+    serverId: '',
+    mount: 'nexus',
+    path: grant?.path ?? '',
+    field: grant?.field ?? '',
+    version: grant?.version ?? 1,
+  };
+}
 </script>
 <template>
-  <div class="grid sm:grid-cols-2 gap-2 border rounded p-3 text-sm">
+  <label v-if="grants" class="block text-sm">
+    Shared Vault secret
+    <select
+      :value="model.grantId ?? ''"
+      :disabled="disabled"
+      class="block w-full rounded border bg-background p-2"
+      @change="choose"
+    >
+      <option value="">
+        {{ grants.length ? 'Choose a project grant' : 'No Vault grants for this project' }}
+      </option>
+      <option v-for="grant in grants" :key="grant.id" :value="grant.id">
+        {{ grant.path }} · {{ grant.field }} · v{{ grant.version }}
+      </option>
+    </select>
+  </label>
+  <div v-else class="grid sm:grid-cols-2 gap-2 border rounded p-3 text-sm">
     <label
       >Vault server<select
         aria-label="Vault server"

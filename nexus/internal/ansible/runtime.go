@@ -14,6 +14,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/jobsupervisor"
 	"github.com/xmahdi1/nexus/internal/models"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
 	"gorm.io/gorm"
 )
 
@@ -52,8 +53,39 @@ func NewRuntime(service *Service, pool *nexusssh.Pool, supervised bool) *Runtime
 	return r
 }
 
+// NewManagedRuntime uses the local supervisor with the same approval, queue,
+// encryption and job history as ordinary Ansible runs. Keep the installation
+// scope separate from all registered hosts.
+func NewManagedRuntime(service *Service, pool *nexusssh.Pool, supervised bool, client *toolruntime.Client, image string) (*Runtime, error) {
+	program, err := toolruntime.AnsibleProgram(image)
+	if err != nil || client == nil {
+		return nil, ErrInput
+	}
+	managed := *service
+	managed.managedProgram = program
+	managed.managedVault = client.VaultKV
+	runtime := NewRuntime(&managed, pool, supervised)
+	runtime.controller = func(guard func() bool) jobController {
+		job := jobsupervisor.NewManagedAnsibleService(runtime.DB, runtime.Key, client.ExecuteAnsible)
+		job.Guard = guard
+		return job
+	}
+	return runtime, nil
+}
+
+func (r *Runtime) matchesScope(server string) bool {
+	return (server == "") == (r.managedProgram != "")
+}
+
+func (r *Runtime) scope(query *gorm.DB) *gorm.DB {
+	if r.managedProgram != "" {
+		return query.Where("server_id=''")
+	}
+	return query.Where("server_id<>''")
+}
+
 func (r *Runtime) Allowed(run models.SupervisedRun) bool {
-	if !r.supervisedNow() || !r.enabledNow() || run.Kind != "ansible" || run.TaskID != "" {
+	if !r.matchesScope(run.ServerID) || !r.supervisedNow() || !r.enabledNow() || run.Kind != "ansible" || run.TaskID != "" {
 		return false
 	}
 	plan, err := r.AuthorizedPlan(run.OperationContext)
@@ -67,6 +99,9 @@ func (r *Runtime) Start(ctx context.Context, a *auth.Access, server, planID, ide
 }
 func (r *Runtime) start(ctx context.Context, a *auth.Access, server, planID, identity string, tokens map[string]string, queueID string) (models.SupervisedRun, error) {
 	var run models.SupervisedRun
+	if !r.matchesScope(server) {
+		return run, ErrDenied
+	}
 	if !r.supervisedNow() || !r.enabledNow() {
 		return run, ErrDisabled
 	}
@@ -111,14 +146,20 @@ func (r *Runtime) start(ctx context.Context, a *auth.Access, server, planID, ide
 		if err != nil {
 			return err
 		}
-		for id := range tokens {
-			if cfg.VaultBindings[id] == "" {
+		if server == "" {
+			if len(tokens) != 0 {
 				return ErrInput
 			}
-		}
-		for id := range cfg.VaultBindings {
-			if tokens[id] == "" {
-				return ErrInput
+		} else {
+			for id := range tokens {
+				if cfg.VaultBindings[id] == "" {
+					return ErrInput
+				}
+			}
+			for id := range cfg.VaultBindings {
+				if tokens[id] == "" {
+					return ErrInput
+				}
 			}
 		}
 		var count int64
@@ -128,7 +169,10 @@ func (r *Runtime) start(ctx context.Context, a *auth.Access, server, planID, ide
 		if count != 0 {
 			return ErrConflict
 		}
-		hosts := []string{server}
+		hosts := make([]string, 0, len(cfg.Targets)+1)
+		if server != "" {
+			hosts = append(hosts, server)
+		}
 		for _, target := range cfg.Targets {
 			hosts = append(hosts, target.ServerID)
 		}
@@ -210,7 +254,10 @@ func (r *Runtime) start(ctx context.Context, a *auth.Access, server, planID, ide
 		}
 		return run, err
 	}
-	command := jobCommand()
+	command := r.managedProgram
+	if command == "" {
+		command = jobCommand()
+	}
 	if len(command) > 16384 || len(input) > jobsupervisor.MaxPrivateInput {
 		if err := job.Save(run, jobsupervisor.Snapshot{State: "not_started", NoDispatch: true, Detail: "private_input_limit"}); err != nil {
 			return run, err
@@ -282,7 +329,7 @@ func (r *Runtime) List(server string) ([]models.SupervisedRun, error) {
 }
 
 func (r *Runtime) Observe(ctx context.Context, run models.SupervisedRun, action string) (jobsupervisor.Snapshot, error) {
-	if run.Kind != "ansible" || (action != "inspect" && action != "cancel" && action != "release") {
+	if !r.matchesScope(run.ServerID) || run.Kind != "ansible" || (action != "inspect" && action != "cancel" && action != "release") {
 		return jobsupervisor.Snapshot{}, ErrInput
 	}
 	job := r.controller(func() bool { return r.Allowed(run) })
@@ -313,7 +360,7 @@ func (r *Runtime) Observe(ctx context.Context, run models.SupervisedRun, action 
 // Reconciliation only observes/cancels. Unknown transport results retain locks.
 func (r *Runtime) Reconcile(ctx context.Context) {
 	var rows []models.SupervisedRun
-	if r.DB.Where("kind='ansible' AND finished_at IS NULL").Order("COALESCE(last_checked_at,created_at),id").Limit(128).Find(&rows).Error != nil {
+	if r.scope(r.DB).Where("kind='ansible' AND finished_at IS NULL").Order("COALESCE(last_checked_at,created_at),id").Limit(128).Find(&rows).Error != nil {
 		return
 	}
 	// A crash between terminal persistence and local release must not strand locks.

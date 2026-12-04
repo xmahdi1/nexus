@@ -6,7 +6,7 @@ import (
 )
 
 func githubBinding(kind, id, server string) ([]byte, error) {
-	if (kind != "connection" && kind != "dispatch" && kind != "change" && kind != "webhook" && kind != "organization" && kind != "organization-change") || id == "" || server == "" || strings.ContainsRune(id+server, 0) {
+	if (kind != "connection" && kind != "dispatch" && kind != "change" && kind != "webhook" && kind != "organization" && kind != "organization-change") || id == "" || strings.ContainsRune(id+server, 0) {
 		return nil, errors.New("invalid GitHub encryption context")
 	}
 	return []byte("nexus:github-" + kind + ":v1\x00" + id + "\x00" + server), nil

@@ -1,0 +1,27 @@
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+RUN apk add --no-cache patch
+WORKDIR /build
+
+# Vault 2.2.2 with upstream JOSE v4 consumers, current telemetry and crypto dependencies.
+ADD --checksum=sha256:2c550697a748b7308289f415f43dc8f1150ec66274a19d553345821f9de20a78 \
+    https://codeload.github.com/hashicorp/vault/tar.gz/c56e7e670bd8c79104c27b6c10138226538a6db2 /tmp/vault.tar.gz
+COPY integrations/vault/dependencies.patch /tmp/dependencies.patch
+COPY integrations/vault/go.sum /tmp/vault.go.sum
+RUN tar -xzf /tmp/vault.tar.gz --strip-components=1 && \
+    patch --fuzz=0 -p1 < /tmp/dependencies.patch && \
+    cat /tmp/vault.go.sum >> go.sum && \
+    CGO_ENABLED=0 GOWORK=off go build -mod=readonly -buildvcs=false -p 4 -tags minimal -trimpath \
+    -ldflags '-X github.com/hashicorp/vault/version.GitCommit=c56e7e670bd8c79104c27b6c10138226538a6db2+nexus' \
+    -o /vault .
+
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates dumb-init \
+    'busybox>=1.37.0-r32' 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' && \
+    mkdir -p /vault/file /vault/logs /vault/nexus && chown -R 100:1000 /vault
+COPY --from=build /vault /bin/vault
+COPY --from=build /build/LICENSE /usr/share/vault/LICENSE
+LABEL org.opencontainers.image.source="https://github.com/hashicorp/vault" \
+      org.opencontainers.image.version="2.2.2" \
+      org.opencontainers.image.licenses="BUSL-1.1"
+USER 100:1000
+ENTRYPOINT ["/usr/bin/dumb-init", "--", "/bin/vault"]

@@ -47,7 +47,18 @@ func safeKVPath(value string, empty bool) bool {
 	return true
 }
 func (r KVRequest) Validate(action string) error {
-	if len(r.Token) == 0 || len(r.Token) > 8192 || strings.ContainsAny(r.Token, "\r\n\x00") || !safeKVPath(r.Mount, false) || !safeKVPath(r.Path, action == "list") {
+	if len(r.Token) == 0 || len(r.Token) > 8192 || strings.ContainsAny(r.Token, "\r\n\x00") {
+		return errors.New("invalid Vault KV request")
+	}
+	return r.validateOperation(action)
+}
+
+func ValidateManagedKV(action, path string, version *int, data json.RawMessage) error {
+	return (KVRequest{Mount: ManagedSecretMount, Path: path, Version: version, Data: data}).validateOperation(action)
+}
+
+func (r KVRequest) validateOperation(action string) error {
+	if !safeKVPath(r.Mount, false) || !safeKVPath(r.Path, action == "list") {
 		return errors.New("invalid Vault KV request")
 	}
 	switch action {
