@@ -64,6 +64,12 @@ func IssueWorkloadIdentity(id string, now, expires time.Time) (WorkloadIdentity,
 	if err != nil {
 		return result, err
 	}
+	// Use the issued CA's generated subject key ID when signing the leaf.
+	// OpenSSL's strict verifier requires a matching authority key ID.
+	issuer, err := x509.ParseCertificate(der)
+	if err != nil {
+		return result, err
+	}
 	result.Trust = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	server, err := workloadCertificateTemplate("Nexus Vault relay", now, ca.NotAfter)
 	if err != nil {
@@ -71,7 +77,7 @@ func IssueWorkloadIdentity(id string, now, expires time.Time) (WorkloadIdentity,
 	}
 	server.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1)}
 	server.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
-	result.ServerCert, result.ServerKey, err = workloadCertificatePEM(server, ca, signer)
+	result.ServerCert, result.ServerKey, err = workloadCertificatePEM(server, issuer, signer)
 	if err != nil {
 		return result, err
 	}

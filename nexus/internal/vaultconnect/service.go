@@ -281,7 +281,7 @@ func (s *Service) Rotate(ctx context.Context, id string, revision int, allowed f
 		return models.ManagedVaultConnection{}, ErrUnavailable
 	}
 	clear(identity.ClientKey)
-	if leaf.NotAfter.Before(expires) {
+	if leaf.NotAfter.Before(expires) || len(leaf.AuthorityKeyId) == 0 {
 		identity.Clear()
 		identity, err = vault.IssueWorkloadIdentity(id, now, expires)
 	} else {

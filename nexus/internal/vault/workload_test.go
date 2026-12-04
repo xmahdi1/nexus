@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"log"
 	"net"
@@ -23,6 +24,34 @@ import (
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
 	"golang.org/x/crypto/ssh"
 )
+
+func TestWorkloadRelayCertificateIdentifiesItsCA(t *testing.T) {
+	now := time.Now()
+	identity, err := IssueWorkloadIdentity(strings.Repeat("a", 32), now, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer identity.Clear()
+	pair, err := identity.ServerTLS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, _ := pem.Decode(identity.Trust)
+	if trust == nil {
+		t.Fatal("the workload CA was not issued")
+	}
+	ca, err := x509.ParseCertificate(trust.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leaf.AuthorityKeyId) == 0 || !bytes.Equal(leaf.AuthorityKeyId, ca.SubjectKeyId) {
+		t.Fatal("the workload certificate lacks the authority key ID needed by strict TLS clients")
+	}
+}
 
 func TestWorkloadRelayOverDisposableSSH(t *testing.T) {
 	address := os.Getenv("NEXUS_DISPOSABLE_SSH_ADDR")

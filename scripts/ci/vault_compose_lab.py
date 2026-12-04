@@ -29,7 +29,8 @@ while True:
                     time.sleep(3)
         except urllib.error.URLError as error:
             if isinstance(error.reason, ssl.SSLError):
-                print("fixture-vault-tls:", error.reason.reason, flush=True)
+                detail = getattr(error.reason, "verify_message", error.reason.reason)
+                print("fixture-vault-tls:", detail, flush=True)
         except (OSError, ValueError):
             pass
     time.sleep(0.5)
@@ -64,7 +65,9 @@ def main():
     compose = DOCKER + ["compose", "--project-directory", str(project)]
     with (
         tempfile.TemporaryDirectory(prefix="nexus-vault-compose-lab-", dir="/tmp") as directory,
-        tempfile.TemporaryDirectory(prefix=".nexus-compose-ssh-", dir=Path.home()) as auth_directory,
+        tempfile.TemporaryDirectory(
+            prefix=".nexus-compose-ssh-", dir=Path.home()
+        ) as auth_directory,
     ):
         scratch = Path(directory)
         client = scratch / "client"
