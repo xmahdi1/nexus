@@ -45,7 +45,15 @@ subprocess.run(
 )
 with tempfile.TemporaryDirectory(prefix="nexus-ssh-lab-") as directory:
     key = Path(directory) / "client"
+    bridge = Path(directory) / "vault-bridge"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+    subprocess.run(
+        ["go", "build", "-trimpath", "-o", str(bridge), "./cmd/nexus-vault-bridge"],
+        cwd=root / "nexus",
+        env={**os.environ, "CGO_ENABLED": "0"},
+        check=True,
+        timeout=120,
+    )
     nonce = uuid.uuid4().hex
     network_options = (
         [
@@ -75,6 +83,8 @@ with tempfile.TemporaryDirectory(prefix="nexus-ssh-lab-") as directory:
             "127.0.0.1::22",
             "--mount",
             f"type=bind,source={key}.pub,target=/fixture-authorized-key,readonly",
+            "--mount",
+            f"type=bind,source={bridge},target=/fixture-vault-bridge,readonly",
             "-e",
             "NEXUS_LAB_NONCE=" + nonce,
             *network_options,

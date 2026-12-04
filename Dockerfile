@@ -18,6 +18,8 @@ ARG BUILD_DATE=""
 RUN CGO_ENABLED=1 go build -trimpath -tags production \
     -ldflags="-X github.com/xmahdi1/nexus/internal/buildinfo.version=${VERSION} -X github.com/xmahdi1/nexus/internal/buildinfo.commit=${REVISION} -X github.com/xmahdi1/nexus/internal/buildinfo.built=${BUILD_DATE}" \
     -o nexus ./cmd/nexus
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /bridge/amd64 ./cmd/nexus-vault-bridge && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /bridge/arm64 ./cmd/nexus-vault-bridge
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata python3 \
@@ -25,6 +27,7 @@ RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata python3 
 RUN addgroup -g 1000 nexus && adduser -D -u 1000 -G nexus nexus
 WORKDIR /app
 COPY --from=backend /build/nexus .
+COPY --from=backend /bridge /opt/nexus/vault-bridge
 RUN mkdir -p /data && chown nexus:nexus /app /app/nexus /data && chmod 700 /data
 ENV NEXUS_DB_PATH=/data/nexus.db
 VOLUME ["/data"]

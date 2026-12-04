@@ -149,14 +149,34 @@ func TestWorkloadRelayOverDisposableSSH(t *testing.T) {
 	if _, err := run("for attempt in $(seq 1 50); do [ -S "+socket+" ] && exit 0; sleep 0.1; done; exit 1", nil); err != nil {
 		t.Fatal("the private forwarded socket did not appear")
 	}
-	curl := "curl --fail --silent --max-time 4 --unix-socket " + socket + " --cacert " + directory + "/server.pem "
+	bridge, err := nexusssh.OpenSession(ctx, remote)
+	if err != nil {
+		t.Fatal("could not start the disposable workload bridge")
+	}
+	defer bridge.Close()
+	if err := nexusssh.SessionRequest(ctx, bridge, func() error {
+		return bridge.Start("exec /fixture-vault-bridge " + id + " 18200")
+	}); err != nil {
+		t.Fatal("could not start the disposable workload bridge")
+	}
+	listeners, err := run(`for attempt in $(seq 1 50); do
+  if ss -H -ltn 'sport = :18200' | grep -qw '127.0.0.1:18200'; then
+    exec ss -H -ltn 'sport = :18200'
+  fi
+  sleep 0.1
+done
+exit 1`, nil)
+	if fields := strings.Fields(listeners); err != nil || len(fields) != 5 || fields[3] != "127.0.0.1:18200" {
+		t.Fatal("the bridge did not bind only to loopback")
+	}
+	curl := "curl --fail --silent --show-error --max-time 4 --cacert " + directory + "/server.pem "
 	identity := "--cert " + directory + "/client.pem --key " + directory + "/client-key.pem "
-	route := "https://127.0.0.1/v1/nexus/data/workload/config"
+	route := "https://127.0.0.1:18200/v1/nexus/data/workload/config"
 	if _, err := run(curl+route, nil); err == nil {
 		t.Fatal("the socket accepted a process without its workload credential")
 	}
 	if output, err := run(curl+identity+route, nil); err != nil || !strings.Contains(output, `"color":"blue"`) {
-		t.Fatal("the remote workload could not read its scoped secret")
+		t.Fatalf("the disposable workload could not read its scoped secret: %v, %.200s", err, output)
 	}
 	if _, err := run(curl+identity+route+"?version=1", nil); err == nil {
 		t.Fatal("the remote workload requested an unapproved historical version")
@@ -204,9 +224,29 @@ func TestWorkloadRelayRechecksAuthorizationAfterReading(t *testing.T) {
 	}
 	relay.ErrorLog = log.New(io.Discard, "", 0)
 	server := httptest.NewUnstartedServer(relay.Handler)
+	_ = server.Listener.Close()
+	pathName := filepath.Join(t.TempDir(), "vault.sock")
+	listener, err := net.Listen("unix", pathName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Listener = listener
 	server.Config, server.TLS = relay, relay.TLSConfig
 	server.StartTLS()
 	t.Cleanup(server.Close)
+	bridge, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	bridgeDone := make(chan error, 1)
+	go func() { bridgeDone <- serveWorkloadBridge(ctx, bridge, pathName) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-bridgeDone; err != nil {
+			t.Error(err)
+		}
+	})
 	newClient := func(identity tls.Certificate) *http.Client {
 		pool := x509.NewCertPool()
 		pool.AddCert(server.Certificate())
@@ -218,7 +258,7 @@ func TestWorkloadRelayRechecksAuthorizationAfterReading(t *testing.T) {
 	}
 	firstClient, secondClient := newClient(first), newClient(second)
 	get := func(client *http.Client, route string) (int, []byte, error) {
-		response, err := client.Get(server.URL + route)
+		response, err := client.Get("https://" + bridge.Addr().String() + route)
 		if err != nil {
 			return 0, nil, err
 		}
