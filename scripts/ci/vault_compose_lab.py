@@ -59,19 +59,25 @@ def main():
     app = "nexus-fixture-" + nonce
     project = Path("/opt/nexus-apps") / app
     compose = DOCKER + ["compose", "--project-directory", str(project)]
-    with tempfile.TemporaryDirectory(prefix="nexus-vault-compose-lab-", dir="/tmp") as directory:
+    with (
+        tempfile.TemporaryDirectory(prefix="nexus-vault-compose-lab-", dir="/tmp") as directory,
+        tempfile.TemporaryDirectory(prefix=".nexus-compose-ssh-", dir=Path.home()) as auth_directory,
+    ):
         scratch = Path(directory)
         client = scratch / "client"
         host = scratch / "host"
         for key in (client, host):
             run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)])
+        authorized_keys = Path(auth_directory) / "authorized_keys"
+        authorized_keys.write_bytes(client.with_suffix(".pub").read_bytes())
+        authorized_keys.chmod(0o600)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         config = scratch / "sshd_config"
         config.write_text(
             f"Port {port}\nListenAddress 127.0.0.1\nHostKey {host}\n"
-            f"PidFile {scratch / 'sshd.pid'}\nAuthorizedKeysFile {client}.pub\n"
+            f"PidFile {scratch / 'sshd.pid'}\nAuthorizedKeysFile {authorized_keys}\n"
             f"PermitRootLogin no\nAllowUsers {user}\nUsePAM yes\n"
             "PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
             "AllowTcpForwarding no\nAllowStreamLocalForwarding yes\nStreamLocalBindMask 0177\n"
