@@ -400,6 +400,7 @@ func testManagedController(t *testing.T, ctx context.Context, client *http.Clien
 		t.Fatal("restore credential could bypass the seal check", err)
 	}
 	one := 1
+	input.Token = token
 	input.Version = &one
 	input.Data = json.RawMessage(`{"marker":"after-managed-snapshot"}`)
 	if _, err := KV(ctx, client, p, "write", input, func() bool { return true }); err != nil {
