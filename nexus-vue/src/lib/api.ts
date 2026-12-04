@@ -799,12 +799,19 @@ export interface ManagedVaultConnection {
   id: string;
   serverId: string;
   workload: string;
+  kind: 'systemd' | 'compose';
+  appId?: string;
   path: string;
   state: 'preparing' | 'ready' | 'degraded' | 'revoked';
   revision: number;
   expiresAt: string;
   connected: boolean;
   cleanupPending: boolean;
+}
+export interface VaultComposeTarget {
+  project: string;
+  service: string;
+  fingerprint: string;
 }
 export interface VaultKVResult {
   keys?: string[];
@@ -1725,10 +1732,30 @@ export const api = {
     reviewRestore: (password: string, operationId: string) =>
       request<VaultRestoreStatus>('POST', '/vault/restore-review', { password, operationId }),
     connections: () => request<ManagedVaultConnection[]>('GET', '/vault/connections'),
+    composeTargets: (serverId: string, appId: string) =>
+      request<VaultComposeTarget[]>(
+        'GET',
+        `/vault/connections/compose-targets?${new URLSearchParams({ serverId, appId })}`,
+      ),
     connect: (serverId: string, unit: string, path: string, password: string) =>
       request<ManagedVaultConnection>('POST', '/vault/connections', {
         serverId,
         unit,
+        path,
+        password,
+        approved: true,
+      }),
+    connectCompose: (
+      serverId: string,
+      appId: string,
+      target: VaultComposeTarget,
+      path: string,
+      password: string,
+    ) =>
+      request<ManagedVaultConnection>('POST', '/vault/connections', {
+        serverId,
+        appId,
+        target,
         path,
         password,
         approved: true,

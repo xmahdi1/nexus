@@ -240,6 +240,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			if len(connectors) == 1 && connectors[0] != nil {
 				connections := handlers.ManagedVaultConnections(vaultSetup, connectors[0])
 				r.Get("/api/vault/connections", connections.List)
+				r.With(nexusMW.VaultRateLimit).Get("/api/vault/connections/compose-targets", connections.ComposeTargets)
 				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections", connections.Attach)
 				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections/{connectionId}/revoke", connections.Revoke)
 				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections/{connectionId}/cleanup", connections.Cleanup)

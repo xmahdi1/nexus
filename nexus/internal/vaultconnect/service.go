@@ -19,7 +19,7 @@ import (
 )
 
 var (
-	ErrInput       = errors.New("select a pinned Linux server, a systemd service and a Vault secret")
+	ErrInput       = errors.New("select a pinned Linux server, a workload and a Vault secret")
 	ErrConflict    = errors.New("the workload already has an active connection")
 	ErrUnavailable = errors.New("the workload connection is unavailable")
 )
@@ -130,12 +130,17 @@ func (s *Service) enabled() bool {
 }
 
 func (s *Service) AttachNative(ctx context.Context, serverID, unit, path string, allowed func() bool) (models.ManagedVaultConnection, error) {
-	var row models.ManagedVaultConnection
+	return s.attach(ctx, models.ManagedVaultConnection{
+		ServerID: serverID, WorkloadKind: "systemd", Workload: unit, Path: path,
+	}, allowed)
+}
+
+func (s *Service) attach(ctx context.Context, row models.ManagedVaultConnection, allowed func() bool) (models.ManagedVaultConnection, error) {
 	if !s.enabled() || allowed == nil || !allowed() {
 		return row, ErrUnavailable
 	}
 	var host models.Server
-	if s.db.WithContext(ctx).First(&host, "id=?", serverID).Error != nil || host.KnownHostKey == "" {
+	if s.db.WithContext(ctx).First(&host, "id=?", row.ServerID).Error != nil || host.KnownHostKey == "" {
 		return row, ErrInput
 	}
 	var nonce [16]byte
@@ -144,8 +149,8 @@ func (s *Service) AttachNative(ctx context.Context, serverID, unit, path string,
 	}
 	id := hex.EncodeToString(nonce[:])
 	port := 20000 + ((int(nonce[0])<<8)|int(nonce[1]))%20000
-	workload := vault.NativeWorkload{ID: id, Unit: unit, Path: path, Port: port, Revision: 1}
-	if !workload.Valid() {
+	row.ID, row.Port, row.Revision = id, port, 1
+	if !s.validWorkload(ctx, row) {
 		return row, ErrInput
 	}
 	now := time.Now().UTC()
@@ -155,14 +160,12 @@ func (s *Service) AttachNative(ctx context.Context, serverID, unit, path string,
 		return row, ErrUnavailable
 	}
 	defer identity.Clear()
-	sealed, pin, err := s.sealIdentity(id, serverID, identity)
+	sealed, pin, err := s.sealIdentity(id, row.ServerID, identity)
 	if err != nil {
 		return row, ErrUnavailable
 	}
-	row = models.ManagedVaultConnection{
-		ID: id, ServerID: serverID, WorkloadKind: "systemd", Workload: unit, Path: path, HostKey: host.KnownHostKey,
-		Port: port, ClientPin: pin[:], IdentityEnc: sealed, Revision: 1, State: "preparing", ExpiresAt: expires,
-	}
+	row.HostKey, row.ClientPin, row.IdentityEnc = host.KnownHostKey, pin[:], sealed
+	row.State, row.ExpiresAt = "preparing", expires
 	if !allowed() || ctx.Err() != nil {
 		return models.ManagedVaultConnection{}, ErrUnavailable
 	}
@@ -179,10 +182,11 @@ func (s *Service) AttachNative(ctx context.Context, serverID, unit, path string,
 			return errors.New("revoke a connection before adding another")
 		}
 		result := tx.Exec(`INSERT INTO managed_vault_connections
-			(id, server_id, workload_kind, workload, path, host_key, port, client_pin, identity_enc, revision, state, expires_at, created_at, updated_at)
-			VALUES (?,?,'systemd',?,?,?,?,?,?,1,'preparing',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
-			ON CONFLICT(server_id, workload_kind, workload) WHERE removed_at IS NULL DO NOTHING`,
-			row.ID, row.ServerID, row.Workload, row.Path, row.HostKey, row.Port, row.ClientPin, row.IdentityEnc, row.ExpiresAt)
+			(id, server_id, workload_kind, workload, path, host_key, port, client_pin, identity_enc, revision, state, expires_at, created_at, updated_at, compose_app_id, compose_target)
+			VALUES (?,?,?,?,?,?,?,?,?,1,'preparing',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,?)
+			ON CONFLICT DO NOTHING`,
+			row.ID, row.ServerID, row.WorkloadKind, row.Workload, row.Path, row.HostKey, row.Port, row.ClientPin, row.IdentityEnc, row.ExpiresAt,
+			row.ComposeAppID, row.ComposeTarget)
 		if result.Error == nil && result.RowsAffected == 0 {
 			return ErrConflict
 		}
@@ -190,12 +194,12 @@ func (s *Service) AttachNative(ctx context.Context, serverID, unit, path string,
 	}); err != nil {
 		return models.ManagedVaultConnection{}, err
 	}
-	row, err = s.applyNative(ctx, row, identity, allowed)
+	row, err = s.apply(ctx, row, identity, allowed)
 	row.IdentityEnc, row.HostKey, row.ClientPin = "", "", nil
 	return row, err
 }
 
-func (s *Service) applyNative(ctx context.Context, row models.ManagedVaultConnection, identity vault.WorkloadIdentity, allowed func() bool) (models.ManagedVaultConnection, error) {
+func (s *Service) apply(ctx context.Context, row models.ManagedVaultConnection, identity vault.WorkloadIdentity, allowed func() bool) (models.ManagedVaultConnection, error) {
 	ready := false
 	defer func() {
 		if !ready {
@@ -204,7 +208,10 @@ func (s *Service) applyNative(ctx context.Context, row models.ManagedVaultConnec
 				Update("state", "degraded").Error
 		}
 	}()
-	workload := nativeWorkload(row)
+	workload, err := s.workload(ctx, row)
+	if err != nil {
+		return row, err
+	}
 	client, err := s.connect(ctx, row)
 	if err != nil {
 		return row, ErrUnavailable
@@ -213,7 +220,7 @@ func (s *Service) applyNative(ctx context.Context, row models.ManagedVaultConnec
 	if !allowed() || !s.current(ctx, row) {
 		return row, ErrUnavailable
 	}
-	if err := vault.PrepareNativeWorkload(ctx, client, workload, identity); err != nil {
+	if err := workload.prepare(ctx, client, identity); err != nil {
 		return row, err
 	}
 	handle := s.start(row)
@@ -230,7 +237,7 @@ func (s *Service) applyNative(ctx context.Context, row models.ManagedVaultConnec
 	if !allowed() || !s.enabled() || !s.current(ctx, row) {
 		return row, ErrUnavailable
 	}
-	if err := vault.ActivateNativeWorkload(ctx, client, workload); err != nil {
+	if err := workload.activate(ctx, client); err != nil {
 		return row, err
 	}
 	updated := s.db.WithContext(ctx).Model(&models.ManagedVaultConnection{}).
@@ -242,14 +249,14 @@ func (s *Service) applyNative(ctx context.Context, row models.ManagedVaultConnec
 	return row, nil
 }
 
-func (s *Service) RotateNative(ctx context.Context, id string, revision int, allowed func() bool) (models.ManagedVaultConnection, error) {
+func (s *Service) Rotate(ctx context.Context, id string, revision int, allowed func() bool) (models.ManagedVaultConnection, error) {
 	var row models.ManagedVaultConnection
 	if !s.begin(id) {
 		return row, ErrConflict
 	}
 	defer s.finish(id)
 	if !s.enabled() || allowed == nil || !allowed() || s.db.WithContext(ctx).
-		First(&row, "id=? AND revision=? AND revoked_at IS NULL AND workload_kind='systemd'", id, revision).Error != nil {
+		First(&row, "id=? AND revision=? AND revoked_at IS NULL", id, revision).Error != nil {
 		return models.ManagedVaultConnection{}, ErrConflict
 	}
 	material, err := nexuscrypto.DecryptVaultWorkload(s.key, row.ID, row.ServerID, row.IdentityEnc)
@@ -301,7 +308,7 @@ func (s *Service) RotateNative(ctx context.Context, id string, revision int, all
 			return models.ManagedVaultConnection{}, ErrUnavailable
 		}
 	}
-	row, err = s.applyNative(ctx, row, identity, allowed)
+	row, err = s.apply(ctx, row, identity, allowed)
 	row.IdentityEnc, row.HostKey, row.ClientPin = "", "", nil
 	return row, err
 }
@@ -336,7 +343,11 @@ func (s *Service) RemoveRevoked(ctx context.Context, id string, allowed func() b
 	if !allowed() {
 		return ErrUnavailable
 	}
-	if err := vault.RemoveNativeWorkload(ctx, client, nativeWorkload(row)); err != nil {
+	workload, err := s.workload(ctx, row)
+	if err != nil {
+		return err
+	}
+	if err := workload.remove(ctx, client); err != nil {
 		return err
 	}
 	return s.db.WithContext(ctx).Model(&row).Update("removed_at", time.Now().UTC()).Error

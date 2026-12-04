@@ -270,6 +270,16 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "app not found", http.StatusNotFound)
 		return
 	}
+	var connected int64
+	if err := h.db.Model(&models.ManagedVaultConnection{}).
+		Where("server_id=? AND compose_app_id=? AND removed_at IS NULL", serverID, appID).Count(&connected).Error; err != nil {
+		writeErr(w, "Could not check the app's Vault connection.", 503)
+		return
+	}
+	if connected > 0 {
+		writeErr(w, "Revoke and clean up the app's Vault connection before removing it.", 409)
+		return
+	}
 	run, err := h.sshRun(r.Context(), serverID)
 	if err != nil {
 		writeErr(w, err.Error(), http.StatusBadGateway)

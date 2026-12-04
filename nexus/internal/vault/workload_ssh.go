@@ -27,7 +27,18 @@ func WorkloadSocket(id string) string {
 // ServeWorkload connects only to the registered host and publishes one Unix
 // socket on that host. Closing the grant context closes the dedicated SSH link.
 func ServeWorkload(ctx context.Context, cfg nexusssh.ServerConfig, fingerprint, id string, identity tls.Certificate, load WorkloadAccess, read WorkloadSecret, opened func()) error {
-	path := WorkloadSocket(id)
+	return serveWorkload(ctx, cfg, fingerprint, WorkloadSocket(id), identity, load, read, opened)
+}
+
+func ServeComposeWorkload(ctx context.Context, cfg nexusssh.ServerConfig, fingerprint, id string, identity tls.Certificate, load WorkloadAccess, read WorkloadSecret, opened func()) error {
+	var path string
+	if workloadID.MatchString(id) {
+		path = "/var/lib/nexus-vault/" + id + "/forward/vault.sock"
+	}
+	return serveWorkload(ctx, cfg, fingerprint, path, identity, load, read, opened)
+}
+
+func serveWorkload(ctx context.Context, cfg nexusssh.ServerConfig, fingerprint, path string, identity tls.Certificate, load WorkloadAccess, read WorkloadSecret, opened func()) error {
 	if path == "" {
 		return errors.New("invalid Vault workload connection")
 	}

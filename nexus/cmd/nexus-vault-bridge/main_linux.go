@@ -12,7 +12,8 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 3 {
+	probe := len(os.Args) == 4 && os.Args[1] == "check"
+	if len(os.Args) != 3 && !probe {
 		log.Fatal("usage: nexus-vault-bridge CONNECTION_ID PORT")
 	}
 	port, err := strconv.Atoi(os.Args[2])
@@ -21,6 +22,12 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if probe {
+		if err := vault.ProbeComposeWorkload(ctx, port, os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := vault.ServeWorkloadBridge(ctx, os.Args[1], port); err != nil {
 		log.Fatal(err)
 	}

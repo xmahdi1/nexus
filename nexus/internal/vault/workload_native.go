@@ -63,20 +63,28 @@ func prepareNativeWorkload(ctx context.Context, client *ssh.Client, workload Nat
 	default:
 		return errors.New("the target needs AMD64 or ARM64 Linux")
 	}
-	const limit = 16 << 20
-	file, err := os.Open(bridgeDirectory + arch)
+	bridge, err := workloadBridge(bridgeDirectory, arch)
 	if err != nil {
-		return errors.New("the installed Nexus image is missing its workload bridge")
-	}
-	defer file.Close()
-	bridge, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil || len(bridge) < 4 || len(bridge) > limit || string(bridge[:4]) != "\x7fELF" {
-		return errors.New("the installed workload bridge is invalid")
+		return err
 	}
 	return runNativeWorkload(ctx, client, nativeWorkloadRequest{
 		NativeWorkload: workload, Action: "prepare", Binary: bridge,
 		Trust: identity.Trust, ClientCert: identity.ClientCert, ClientKey: identity.ClientKey,
 	}, new(struct{}))
+}
+
+func workloadBridge(bridgeDirectory, arch string) ([]byte, error) {
+	const limit = 16 << 20
+	file, err := os.Open(bridgeDirectory + arch)
+	if err != nil {
+		return nil, errors.New("the installed Nexus image is missing its workload bridge")
+	}
+	defer file.Close()
+	bridge, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || len(bridge) < 4 || len(bridge) > limit || string(bridge[:4]) != "\x7fELF" {
+		return nil, errors.New("the installed workload bridge is invalid")
+	}
+	return bridge, nil
 }
 
 func ActivateNativeWorkload(ctx context.Context, client *ssh.Client, workload NativeWorkload) error {
@@ -92,8 +100,15 @@ func RemoveNativeWorkload(ctx context.Context, client *ssh.Client, workload Nati
 }
 
 func runNativeWorkload(ctx context.Context, client *ssh.Client, request nativeWorkloadRequest, result any) error {
-	if client == nil || !request.NativeWorkload.Valid() {
+	if !request.NativeWorkload.Valid() {
 		return errors.New("invalid native Vault workload")
+	}
+	return runWorkloadSetup(ctx, client, request, result)
+}
+
+func runWorkloadSetup(ctx context.Context, client *ssh.Client, request any, result any) error {
+	if client == nil {
+		return errors.New("a verified SSH connection is required")
 	}
 	input, err := json.Marshal(request)
 	if err != nil {
@@ -109,7 +124,7 @@ exec sudo -n "$@"`
 	if err != nil {
 		return errors.New("the native Vault connector operation is unconfirmed")
 	}
-	if len(output) > 1024 || json.Unmarshal([]byte(output), result) != nil {
+	if len(output) > 8192 || json.Unmarshal([]byte(output), result) != nil {
 		return errors.New("the native Vault connector could not verify its result")
 	}
 	return nil

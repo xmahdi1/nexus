@@ -2,9 +2,14 @@ package vault
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"os"
 	"sync"
 	"time"
 )
@@ -23,6 +28,48 @@ func ServeWorkloadBridge(ctx context.Context, id string, port int) error {
 	}
 	defer listener.Close()
 	return serveWorkloadBridge(ctx, listener, socket)
+}
+
+// ProbeComposeWorkload checks the exact TLS files and loopback address that the
+// selected container will use. Its only output is a success or failure.
+func ProbeComposeWorkload(ctx context.Context, port int, path string) error {
+	if port < 1024 || port > 65535 || !safeKVPath(path, false) {
+		return errors.New("invalid Vault connector probe")
+	}
+	const directory = "/run/nexus-vault-client"
+	trust, err := os.ReadFile(directory + "/trust.pem")
+	if err != nil {
+		return errors.New("workload trust is unavailable")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(trust) {
+		return errors.New("workload trust is invalid")
+	}
+	identity, err := tls.LoadX509KeyPair(directory+"/client.pem", directory+"/client-key.pem")
+	if err != nil {
+		return errors.New("workload identity is unavailable")
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{
+		RootCAs: roots, MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{identity},
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		fmt.Sprintf("https://127.0.0.1:%d/v1/%s/data/%s", port, ManagedSecretMount, path), nil)
+	if err != nil {
+		return errors.New("invalid Vault connector probe")
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return errors.New("workload TLS check failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return errors.New("workload Vault access check failed")
+	}
+	return nil
 }
 
 func serveWorkloadBridge(ctx context.Context, listener *net.TCPListener, socket string) error {

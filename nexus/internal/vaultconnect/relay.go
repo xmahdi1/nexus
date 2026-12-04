@@ -62,7 +62,11 @@ func (s *Service) stopAll() {
 func (s *Service) current(ctx context.Context, row models.ManagedVaultConnection) bool {
 	var count int64
 	return s.enabled() && ctx.Err() == nil && s.db.WithContext(ctx).Model(&models.ManagedVaultConnection{}).
-		Where("id=? AND revision=? AND revoked_at IS NULL AND expires_at > ? AND state IN ('preparing','ready')", row.ID, row.Revision, time.Now().UTC()).
+		Where(`id=? AND revision=? AND revoked_at IS NULL AND expires_at > ? AND state IN ('preparing','ready')
+			AND (workload_kind='systemd' OR EXISTS (
+				SELECT 1 FROM deployed_apps WHERE deployed_apps.id=managed_vault_connections.compose_app_id
+				AND deployed_apps.server_id=managed_vault_connections.server_id
+			))`, row.ID, row.Revision, time.Now().UTC()).
 		Count(&count).Error == nil && count == 1
 }
 
@@ -91,6 +95,10 @@ func (s *Service) serve(ctx context.Context, row models.ManagedVaultConnection, 
 	if !s.current(ctx, row) {
 		return
 	}
+	workload, err := s.workload(ctx, row)
+	if err != nil {
+		return
+	}
 	material, err := nexuscrypto.DecryptVaultWorkload(s.key, row.ID, row.ServerID, row.IdentityEnc)
 	if err != nil {
 		return
@@ -115,7 +123,7 @@ func (s *Service) serve(ctx context.Context, row models.ManagedVaultConnection, 
 	if err != nil {
 		return
 	}
-	err = vault.PrepareNativeWorkloadSocket(ctx, control, nativeWorkload(row))
+	err = workload.socket(ctx, control)
 	_ = control.Close()
 	if err != nil || len(row.ClientPin) != 32 {
 		return
@@ -133,7 +141,11 @@ func (s *Service) serve(ctx context.Context, row models.ManagedVaultConnection, 
 	read := func(ctx context.Context, path string) (vault.KVResult, error) {
 		return s.runtime.VaultKV(ctx, toolruntime.VaultKVRequest{Protocol: toolruntime.Protocol, Action: "read", Path: path})
 	}
-	_ = vault.ServeWorkload(ctx, target, row.HostKey, row.ID, serverTLS, load, read, func() {
+	serve := vault.ServeWorkload
+	if workload.compose != nil {
+		serve = vault.ServeComposeWorkload
+	}
+	_ = serve(ctx, target, row.HostKey, row.ID, serverTLS, load, read, func() {
 		clear(target.PrivKey)
 		close(handle.opened)
 	})

@@ -68,7 +68,7 @@ func TestOfflineRevocationInvalidatesGrantAndErasesIdentity(t *testing.T) {
 	if err := service.RemoveRevoked(ctx, id, func() bool { return true }); err == nil {
 		t.Fatal("unreachable host was reported as cleaned up")
 	}
-	if _, err := service.RotateNative(ctx, id, row.Revision, func() bool { return true }); !errors.Is(err, ErrConflict) {
+	if _, err := service.Rotate(ctx, id, row.Revision, func() bool { return true }); !errors.Is(err, ErrConflict) {
 		t.Fatalf("revoked grant can be rotated: %v", err)
 	}
 }
