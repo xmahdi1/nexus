@@ -16,7 +16,7 @@ on:
         description: Run all checks or a focused fixture suite
         type: choice
         default: all
-        options: [all, package, ssh, supervision, vault-tls]
+        options: [all, package, ssh, supervision, vault-tls, vault-workload]
   schedule:
     - cron: '19 5 * * 1'
 permissions:
@@ -112,7 +112,7 @@ jobs:
         run: python3 scripts/docs_proxy_lab.py
   supervision:
     name: Disposable systemd supervision
-    if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'supervision') }}
+    if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'supervision' || inputs.suite == 'vault-workload') }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -127,7 +127,7 @@ jobs:
         with:
           go-version: '1.27.4'
           cache-dependency-path: nexus/go.sum
-      - run: python3 scripts/supervision_lab.py --guest ${{ matrix.guest }}
+      - run: python3 scripts/supervision_lab.py --guest "${{ matrix.guest }}" --suite "${{ inputs.suite == 'vault-workload' && 'vault-workload' || 'all' }}"
   adapters:
     name: Adapter fixtures (${{ matrix.profile }})
     if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'vault-tls') }}

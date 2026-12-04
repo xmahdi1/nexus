@@ -794,6 +794,18 @@ export interface VaultRestoreStatus {
   operationId?: string;
   state: 'idle' | 'submitted' | 'unconfirmed' | 'reviewed' | 'rejected';
 }
+
+export interface ManagedVaultConnection {
+  id: string;
+  serverId: string;
+  workload: string;
+  path: string;
+  state: 'preparing' | 'ready' | 'degraded' | 'revoked';
+  revision: number;
+  expiresAt: string;
+  connected: boolean;
+  cleanupPending: boolean;
+}
 export interface VaultKVResult {
   keys?: string[];
   metadata?: { version: number };
@@ -1712,6 +1724,25 @@ export const api = {
     },
     reviewRestore: (password: string, operationId: string) =>
       request<VaultRestoreStatus>('POST', '/vault/restore-review', { password, operationId }),
+    connections: () => request<ManagedVaultConnection[]>('GET', '/vault/connections'),
+    connect: (serverId: string, unit: string, path: string, password: string) =>
+      request<ManagedVaultConnection>('POST', '/vault/connections', {
+        serverId,
+        unit,
+        path,
+        password,
+        approved: true,
+      }),
+    revoke: (id: string, password: string) =>
+      request<void>('POST', `/vault/connections/${encodeURIComponent(id)}/revoke`, { password }),
+    cleanupConnection: (id: string, password: string) =>
+      request<void>('POST', `/vault/connections/${encodeURIComponent(id)}/cleanup`, { password }),
+    rotateConnection: (id: string, revision: number, password: string) =>
+      request<ManagedVaultConnection>('POST', `/vault/connections/${encodeURIComponent(id)}/rotate`, {
+        password,
+        revision,
+        approved: true,
+      }),
     kv: (action: 'list' | 'metadata' | 'read' | 'write', input: VaultKVInput) =>
       request<VaultKVResult>('POST', `/vault/kv/${action}`, {
         path: input.path,

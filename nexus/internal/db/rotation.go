@@ -139,6 +139,13 @@ func RotateRecoverySet(source, destination string, oldKey []byte) (resultErr err
 
 func rewrapSecret(field secretField, oldKey, newKey []byte, id, extra, value string) (string, error) {
 	switch field.kind {
+	case "vault-workload":
+		data, err := nexuscrypto.DecryptVaultWorkload(oldKey, id, extra, value)
+		if err != nil {
+			return "", err
+		}
+		defer clear(data)
+		return nexuscrypto.EncryptVaultWorkload(newKey, id, extra, data)
 	case "vault-recovery":
 		data, err := nexuscrypto.DecryptVaultRecoveryKey(oldKey, id, extra, value)
 		if err != nil {

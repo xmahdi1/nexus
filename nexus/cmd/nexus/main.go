@@ -29,6 +29,7 @@ import (
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
 	"github.com/xmahdi1/nexus/internal/static"
 	"github.com/xmahdi1/nexus/internal/toolruntime"
+	"github.com/xmahdi1/nexus/internal/vaultconnect"
 )
 
 var mountFrontend = func(r http.Handler, cfg *config.Config) http.Handler { return r }
@@ -183,7 +184,12 @@ func main() {
 	}
 
 	backups.Configured(database, cfg, pool).Run(ctx)
-	router := api.NewRouterWithManagedTools(database, cfg, pool, mon, managed, runtimeClient, installation)
+	var connectors *vaultconnect.Service
+	if runtimeClient != nil && installation.VaultDir != "" {
+		connectors = vaultconnect.New(ctx, database, cfg.EncryptionKey, runtimeClient)
+		connectors.Run()
+	}
+	router := api.NewRouterWithManagedTools(database, cfg, pool, mon, managed, runtimeClient, installation, connectors)
 	if managed != nil {
 		managed.Run(ctx)
 	}

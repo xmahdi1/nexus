@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Real systemd/cgroup supervision in a disposable QEMU guest.
 
 QEMU uses software emulation in an unprivileged, cap-drop container: no host
@@ -6,20 +5,22 @@ cgroups, KVM, privileged mode, host network, Docker socket or filesystem mounts.
 Only a random loopback SSH port is published. All guest state is disposable.
 """
 
-import os
 import argparse
-from pathlib import Path
+import os
 import socket
 import subprocess
 import tempfile
 import time
 import uuid
+from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--guest", choices=["debian12", "ubuntu24"], default="debian12")
 parser.add_argument(
-    "--suite", choices=["all", "engine", "scheduler", "operations", "inventory"], default="all"
+    "--suite",
+    choices=["all", "engine", "scheduler", "operations", "inventory", "vault-workload"],
+    default="all",
 )
 args = parser.parse_args()
 docker = ["docker", "--host", "unix:///var/run/docker.sock"]
@@ -70,6 +71,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-supervision-lab-") as directory:
         for _ in range(120):
             result = subprocess.run(
                 docker + ["exec", container, "cat", "/guest/etc/ssh/ssh_host_ed25519_key.pub"],
+                check=False,
                 capture_output=True,
                 text=True,
             )
@@ -78,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-supervision-lab-") as directory:
                 break
             time.sleep(0.1)
         published = subprocess.run(
-            docker + ["port", container, "2222/tcp"], capture_output=True, text=True
+            docker + ["port", container, "2222/tcp"], check=False, capture_output=True, text=True
         )
         if published.returncode:
             subprocess.run(docker + ["logs", "--tail", "70", container], check=False)
@@ -106,11 +108,27 @@ with tempfile.TemporaryDirectory(prefix="nexus-supervision-lab-") as directory:
             NEXUS_SUPERVISION_HOST_KEY=public,
             NEXUS_SUPERVISION_NONCE=nonce,
         )
+        if args.suite in ["all", "vault-workload"]:
+            subprocess.run(
+                [
+                    "go",
+                    "build",
+                    "-trimpath",
+                    "-o",
+                    str(Path(directory) / "amd64"),
+                    "./cmd/nexus-vault-bridge",
+                ],
+                cwd=root / "nexus",
+                env=env | {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64"},
+                check=True,
+                timeout=120,
+            )
         suites = [
             ("engine", "./internal/jobsupervisor", "^TestDisposableSystemdSupervisor$", 240),
             ("scheduler", "./internal/scheduler", "^TestSupervisedVM", 180),
             ("operations", "./internal/operations", "^TestInteractiveVM", 120),
             ("inventory", "./internal/inventory", "^TestInventoryVM", 90),
+            ("vault-workload", "./internal/vault", "^TestNativeWorkloadVM$", 220),
         ]
         for name, package, pattern, timeout in suites:
             if args.suite in ["all", name]:

@@ -4,6 +4,7 @@ import AppLayout from '@/components/AppLayout.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import VaultKV from '@/components/VaultKV.vue';
+import VaultConnections from '@/components/VaultConnections.vue';
 import { api, type ToolSettingsState, type VaultRestoreStatus } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { featureFlags } from '@/lib/features';
@@ -274,6 +275,7 @@ onUnmounted(() => {
         <h2 class="font-medium">Vault is ready</h2>
         <p v-if="status.version" class="text-sm text-muted-foreground">{{ status.version }}</p>
         <VaultKV :mounts="managedMounts" managed />
+        <VaultConnections v-if="confirmed" />
         <details v-if="confirmed" class="border-t pt-3">
           <summary class="cursor-pointer text-sm font-medium">Vault backup</summary>
           <form class="mt-3 space-y-3" @submit.prevent="downloadSnapshot">

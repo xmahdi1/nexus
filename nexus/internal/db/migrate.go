@@ -60,6 +60,7 @@ var schemaMigrations = []migration{
 	{43, "inventory_gateway_addresses", migrations.InventoryGatewayAddresses},
 	{44, "inventory_proxy_upstreams", migrations.InventoryProxyUpstreams},
 	{45, "managed_vault_setup", migrations.ManagedVaultSetup},
+	{46, "managed_vault_connections", migrations.ManagedVaultConnections},
 }
 
 type schemaMigration struct {

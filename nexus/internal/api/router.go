@@ -31,6 +31,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/terminal"
 	"github.com/xmahdi1/nexus/internal/toolruntime"
 	"github.com/xmahdi1/nexus/internal/vault"
+	"github.com/xmahdi1/nexus/internal/vaultconnect"
 	"gorm.io/gorm"
 )
 
@@ -42,7 +43,7 @@ func NewRouterWithManagedAnsible(db *gorm.DB, cfg *config.Config, pool *nexusssh
 	return NewRouterWithManagedTools(db, cfg, pool, mon, managed, runtimeClient, toolruntime.Installation{})
 }
 
-func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor, managed *ansible.Runtime, runtimeClient *toolruntime.Client, installation toolruntime.Installation) http.Handler {
+func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor, managed *ansible.Runtime, runtimeClient *toolruntime.Client, installation toolruntime.Installation, connectors ...*vaultconnect.Service) http.Handler {
 	nexusMW.SetTrustProxy(cfg.TrustProxy)
 
 	r := chi.NewRouter()
@@ -236,6 +237,14 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			r.Get("/api/vault/restore", vaultSetup.RestoreStatus)
 			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/restore", vaultSetup.RestoreSnapshot)
 			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/restore-review", vaultSetup.ReviewRestore)
+			if len(connectors) == 1 && connectors[0] != nil {
+				connections := handlers.ManagedVaultConnections(vaultSetup, connectors[0])
+				r.Get("/api/vault/connections", connections.List)
+				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections", connections.Attach)
+				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections/{connectionId}/revoke", connections.Revoke)
+				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections/{connectionId}/cleanup", connections.Cleanup)
+				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections/{connectionId}/rotate", connections.Rotate)
+			}
 			for _, action := range []string{"list", "metadata", "read", "write"} {
 				r.With(nexusMW.VaultRateLimit).Post("/api/vault/kv/"+action, vaultSetup.KV(action))
 			}

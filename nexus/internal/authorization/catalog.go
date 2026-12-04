@@ -196,6 +196,12 @@ func init() {
 	register("PUT", "/api/settings/tools/{tool}", "global", "settings.manage")
 	register("GET", "/api/vault/setup", "global", "settings.manage integrations.manage")
 	register("GET", "/api/vault/restore", "global", "settings.manage integrations.manage")
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/api/vault/connections"}, {"POST", "/api/vault/connections"}, {"POST", "/api/vault/connections/{connectionId}/revoke"},
+		{"POST", "/api/vault/connections/{connectionId}/cleanup"}, {"POST", "/api/vault/connections/{connectionId}/rotate"},
+	} {
+		register(route.method, route.path, "global", "settings.manage integrations.manage secrets.use secrets.reveal")
+	}
 	for _, path := range []string{"/api/vault/setup", "/api/vault/recovery-confirm", "/api/vault/unseal", "/api/vault/snapshot", "/api/vault/restore", "/api/vault/restore-review"} {
 		register("POST", path, "global", "settings.manage integrations.manage")
 	}

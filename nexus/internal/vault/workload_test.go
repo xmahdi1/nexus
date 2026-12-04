@@ -119,7 +119,7 @@ func TestWorkloadRelayOverDisposableSSH(t *testing.T) {
 				return KVResult{}, ErrDenied
 			}
 			return KVResult{Data: json.RawMessage(`{"color":"blue"}`), Metadata: &KVMetadata{Version: 1}}, nil
-		})
+		}, nil)
 	}()
 	t.Cleanup(func() {
 		cancel()
