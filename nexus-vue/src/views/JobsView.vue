@@ -4,9 +4,11 @@ import { useRoute } from 'vue-router';
 import { can } from '@/lib/auth';
 import { featureFlags } from '@/lib/features';
 import { toolEnabled } from '@/lib/tool-preferences';
+import { canReadCron } from '@/lib/workspace-access';
 import { useWorkspaceServer } from '@/composables/useWorkspaceServer';
 import AppLayout from '@/components/AppLayout.vue';
 import Button from '@/components/ui/Button.vue';
+import CronTab from '@/components/CronTab.vue';
 import OperationsTab from '@/components/OperationsTab.vue';
 import ScheduledTasksTab from '@/components/ScheduledTasksTab.vue';
 
@@ -14,7 +16,9 @@ const route = useRoute();
 const showOperations = computed(() => featureFlags.value.operationSupervision && toolEnabled('operations'));
 const showTasks = computed(() => toolEnabled('tasks'));
 const { choices, selected, unavailable, error, load } = useWorkspaceServer(
-  (id) => can('jobs.read', id) && (showOperations.value || (showTasks.value && can('logs.read', id))),
+  (id) =>
+    can('jobs.read', id) &&
+    (showOperations.value || (showTasks.value && can('logs.read', id)) || canReadCron(id)),
 );
 const operation = computed(() => {
   const id = route.query.operation;
@@ -40,12 +44,18 @@ const operation = computed(() => {
         </select>
       </label>
       <p v-if="unavailable" role="status">Jobs are unavailable for that server.</p>
+      <p v-else-if="!choices.length && !error" class="text-sm text-muted-foreground">
+        No servers with job access.
+      </p>
       <div v-if="selected" :key="selected" class="space-y-5">
         <section v-if="showOperations" class="space-y-3 rounded-lg border p-4">
           <OperationsTab :server-id="selected" :selected-id="operation" :enabled="showOperations" />
         </section>
         <section v-if="showTasks && can('logs.read', selected)" class="space-y-3 rounded-lg border p-4">
           <ScheduledTasksTab :server-id="selected" />
+        </section>
+        <section v-if="canReadCron(selected)" class="space-y-3 rounded-lg border p-4">
+          <CronTab :server-id="selected" />
         </section>
       </div>
     </div>

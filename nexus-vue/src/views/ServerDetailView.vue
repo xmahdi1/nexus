@@ -2,6 +2,7 @@
 import { verifySession, can as socketCan } from '@/lib/auth';
 import { can } from '@/lib/auth';
 import { toolEnabled, type ToolId } from '@/lib/tool-preferences';
+import { canReadApps, canReadCron, canReadFirewall, canReadProxy } from '@/lib/workspace-access';
 const CodeFileTab = defineAsyncComponent(() => import('@/components/CodeFileTab.vue'));
 import VaultTab from '@/components/VaultTab.vue';
 import { nextTick, onMounted, onUnmounted, ref, watch, computed, defineAsyncComponent } from 'vue';
@@ -21,9 +22,7 @@ import {
   Database,
   FileCode,
   FolderOpen as FolderOpenIcon,
-  Globe,
   Loader2,
-  Package,
   Play,
   Plus,
   RefreshCw,
@@ -34,7 +33,6 @@ import {
   Terminal as TerminalIcon,
   Trash2,
   X,
-  Clock,
   Timer,
 } from '@lucide/vue';
 import { Terminal } from '@xterm/xterm';
@@ -51,11 +49,7 @@ import LogsPanel from '@/components/LogsPanel.vue';
 import TagEditor from '@/components/TagEditor.vue';
 import FilesTab from '@/components/FilesTab.vue';
 import MetricsTab from '@/components/MetricsTab.vue';
-import ProxyTab from '@/components/ProxyTab.vue';
-import AppsTab from '@/components/AppsTab.vue';
-import CronTab from '@/components/CronTab.vue';
 import AnsibleEnvironmentTab from '@/components/AnsibleEnvironmentTab.vue';
-import FirewallTab from '@/components/FirewallTab.vue';
 import DbExecModal from '@/components/DbExecModal.vue';
 
 const route = useRoute();
@@ -86,10 +80,6 @@ const tabs = [
   { key: 'compose', label: 'Code Editor', icon: FileCode },
   { key: 'metrics', label: t('server.tabs.metrics'), icon: BarChart3 },
   { key: 'files', label: 'Files', icon: FolderOpenIcon },
-  { key: 'proxy', label: 'Proxy', icon: Globe },
-  { key: 'apps', label: 'Apps', icon: Package },
-  { key: 'cron', label: 'Cron', icon: Clock },
-  { key: 'firewall', label: 'Firewall', icon: ShieldCheck },
 ] as const;
 
 const tabPermissions: Record<string, string[]> = {
@@ -100,16 +90,17 @@ const tabPermissions: Record<string, string[]> = {
   compose: ['compose.read'],
   metrics: ['metrics.read'],
   files: ['files.list'],
-  proxy: ['proxy.read', 'proxy.manage'],
-  apps: ['deployments.read', 'templates.read'],
-  cron: ['jobs.read', 'logs.read'],
-  firewall: ['firewall.read', 'network.read'],
 };
 const automationEnabled = computed(() => featureFlags.value.ansible && !featureFlags.value.managedAnsible);
 const inventoryEnabled = computed(() => featureFlags.value.inventory);
 const vaultEnabled = computed(() => featureFlags.value.vault && !featureFlags.value.managedVault);
 const backupsEnabled = computed(() => featureFlags.value.backups);
 const operationsEnabled = computed(() => featureFlags.value.operationSupervision);
+const canSeeApps = computed(() => can('servers.read', serverId) && canReadApps(serverId));
+const canSeeProxy = computed(() => can('servers.read', serverId) && canReadProxy(serverId));
+const canSeeNetwork = computed(
+  () => canSeeProxy.value || (can('servers.read', serverId) && canReadFirewall(serverId)),
+);
 const operationSelection = ref('');
 const canSeeOperations = computed(
   () =>
@@ -124,7 +115,8 @@ const canSeeJobs = computed(
     (toolEnabled('tasks') &&
       can('servers.read', serverId) &&
       can('jobs.read', serverId) &&
-      can('logs.read', serverId)),
+      can('logs.read', serverId)) ||
+    (can('servers.read', serverId) && canReadCron(serverId)),
 );
 const jobsTarget = computed(() => ({
   path: '/jobs',
@@ -141,19 +133,9 @@ const visibleTabs = computed(() =>
         : tabPermissions[tab.key]!.every((permission) => can(permission, serverId))),
   ),
 );
-const activeTab = ref<
-  | 'ansible'
-  | 'vault'
-  | 'terminal'
-  | 'containers'
-  | 'compose'
-  | 'metrics'
-  | 'files'
-  | 'proxy'
-  | 'apps'
-  | 'cron'
-  | 'firewall'
->(visibleTabs.value.find((tab) => tab.key !== 'vault' && tab.key !== 'ansible')?.key ?? 'containers');
+const activeTab = ref<'ansible' | 'vault' | 'terminal' | 'containers' | 'compose' | 'metrics' | 'files'>(
+  visibleTabs.value.find((tab) => tab.key !== 'vault' && tab.key !== 'ansible')?.key ?? 'containers',
+);
 const server = ref(store.list.find((s) => s.id === serverId));
 const tagSaving = ref(false);
 const monitoredContainerIds = ref<Set<string>>(new Set());
@@ -171,9 +153,6 @@ const expandedContainerId = ref<string | null>(null);
 const logsOpen = ref(false);
 const logsContainer = ref<Container | null>(null);
 const dbExecContainer = ref<Container | null>(null);
-
-const proxyPrefillTarget = ref('');
-const proxyPrefillDomain = ref('');
 
 const termButtons = [
   { label: '↑', seq: '\x1b[A' },
@@ -486,11 +465,9 @@ function openLogs(c: Container) {
 }
 
 function exposeContainer(c: Container) {
-  if (!visibleTabs.value.some((tab) => tab.key === 'proxy')) return;
-  const match = c.ports?.match(/\d+\.\d+\.\d+\.\d+:(\d+)->/);
-  proxyPrefillTarget.value = match ? `localhost:${match[1]}` : '';
-  proxyPrefillDomain.value = '';
-  activeTab.value = 'proxy';
+  if (!canSeeProxy.value) return;
+  const port = c.ports?.match(/\d+\.\d+\.\d+\.\d+:(\d+)->/)?.[1];
+  void router.push({ path: '/network', query: { server: serverId, port } });
 }
 
 async function fetchContainers() {
@@ -663,6 +640,18 @@ watch(activeTab, (tab) => {
               >Open backups</RouterLink
             >
             <RouterLink v-if="canSeeJobs" :to="jobsTarget" class="underline">Open jobs</RouterLink>
+            <RouterLink
+              v-if="canSeeApps"
+              :to="{ path: '/apps', query: { server: serverId } }"
+              class="underline"
+              >Open apps</RouterLink
+            >
+            <RouterLink
+              v-if="canSeeNetwork"
+              :to="{ path: '/network', query: { server: serverId } }"
+              class="underline"
+              >Open networking</RouterLink
+            >
           </div>
         </div>
       </div>
@@ -963,7 +952,7 @@ watch(activeTab, (tab) => {
                         Logs
                       </Button>
                       <Button
-                        v-if="can('proxy.manage', serverId) && visibleTabs.some((tab) => tab.key === 'proxy')"
+                        v-if="canSeeProxy"
                         size="sm"
                         variant="outline"
                         class="gap-1.5 h-7 text-xs text-blue-600"
@@ -1038,32 +1027,12 @@ watch(activeTab, (tab) => {
       <div v-if="activeTab === 'files' && visibleTabs.some((tab) => tab.key === 'files')">
         <FilesTab :server-id="serverId" />
       </div>
-      <div v-if="activeTab === 'proxy' && visibleTabs.some((tab) => tab.key === 'proxy')">
-        <ProxyTab
-          :server-id="serverId"
-          :prefill-target="proxyPrefillTarget"
-          :prefill-domain="proxyPrefillDomain"
-          @prefill-consumed="
-            proxyPrefillTarget = '';
-            proxyPrefillDomain = '';
-          "
-        />
-      </div>
-      <div v-if="activeTab === 'apps' && visibleTabs.some((tab) => tab.key === 'apps')">
-        <AppsTab :server-id="serverId" />
-      </div>
-      <div v-if="activeTab === 'cron' && visibleTabs.some((tab) => tab.key === 'cron')">
-        <CronTab :server-id="serverId" />
-      </div>
       <div v-if="activeTab === 'ansible' && visibleTabs.some((tab) => tab.key === 'ansible')">
         <AnsibleEnvironmentTab
           :server-id="serverId"
           :enabled="automationEnabled && operationsEnabled"
           @submitted="operationSelection = $event"
         />
-      </div>
-      <div v-if="activeTab === 'firewall' && visibleTabs.some((tab) => tab.key === 'firewall')">
-        <FirewallTab :server-id="serverId" />
       </div>
     </div>
 

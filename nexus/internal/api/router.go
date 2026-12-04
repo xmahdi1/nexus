@@ -74,7 +74,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 	proxyH := proxy.NewHandler(db, cfg.EncryptionKey, pool, cfg.ACME)
 	svcH := handlers.NewServicesHandler(db)
 	monH := handlers.NewMonitorHandler(db, mon, cfg.EncryptionKey)
-	tplH := templates.NewHandler(db, cfg.EncryptionKey, pool)
+	tplH := templates.NewHandler(db, cfg.EncryptionKey, pool, managedVault)
 	cronH := handlers.NewCronHandler(db, cfg.EncryptionKey, pool)
 	execH := handlers.NewExecHandler(db, cfg.EncryptionKey, pool)
 	tasksH := handlers.NewTasksHandler(db, cfg.JobSupervisionEnabled)

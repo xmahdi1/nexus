@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { toast } from 'vue-sonner';
 import { Loader2, Plus, RefreshCw, Shield, ShieldOff, Trash2, X } from '@lucide/vue';
 import type { FirewallStatus } from '@/lib/api';
@@ -33,6 +33,7 @@ function setCached(id: string, data: FirewallStatus) {
 }
 
 const props = defineProps<{ serverId: string }>();
+let active = true;
 
 const loading = ref(true);
 const toggling = ref(false);
@@ -92,6 +93,7 @@ async function toggle() {
     }))
   )
     return;
+  if (!active || !can('firewall.manage', props.serverId)) return;
   toggling.value = true;
   try {
     if (status.value.status === 'active') {
@@ -121,6 +123,7 @@ async function addRule() {
     }))
   )
     return;
+  if (!active || !can('firewall.manage', props.serverId)) return;
   adding.value = true;
   try {
     const port = formProto.value === 'any' ? formPort.value : `${formPort.value}/${formProto.value}`;
@@ -154,6 +157,7 @@ async function deleteRule(n: number) {
     }))
   )
     return;
+  if (!active || !can('firewall.manage', props.serverId)) return;
   deleting.value = n;
   try {
     await api.firewall.deleteRule(props.serverId, n);
@@ -167,6 +171,9 @@ async function deleteRule(n: number) {
 }
 
 onMounted(() => load());
+onUnmounted(() => {
+  active = false;
+});
 </script>
 
 <template>

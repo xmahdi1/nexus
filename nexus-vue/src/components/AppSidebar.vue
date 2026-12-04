@@ -8,9 +8,11 @@ import { useI18n } from 'vue-i18n';
 import {
   Bookmark,
   Clock,
+  Globe,
   LayoutDashboard,
   LogOut,
   Moon,
+  Package,
   Search,
   Server,
   Settings as SettingsIcon,
@@ -56,6 +58,15 @@ const navItems = computed(() => [
   ...(can('services.read') && toolEnabled('services')
     ? [{ to: '/services', label: 'Services', icon: Bookmark }]
     : []),
+  ...(toolEnabled('apps') &&
+  ((can('templates.read') && can('compose.read')) || (canAny('deployments.read') && canAny('servers.read')))
+    ? [{ to: '/apps', label: 'Apps', icon: Package }]
+    : []),
+  ...(canAny('servers.read') &&
+  ((toolEnabled('proxy') && canAny('proxy.read') && canAny('proxy.manage')) ||
+    (toolEnabled('firewall') && canAny('firewall.read') && canAny('network.read')))
+    ? [{ to: '/network', label: 'Networking', icon: Globe }]
+    : []),
   ...((featureFlags.value.ansible &&
     toolEnabled('ansible') &&
     (canAny('ansible.inventory.read') || canAny('ansible.projects.read'))) ||
@@ -67,7 +78,7 @@ const navItems = computed(() => [
   ...(featureFlags.value.backups && toolEnabled('backups') && canAny('backups.read')
     ? [{ to: '/backups', label: 'Backups', icon: Server }]
     : []),
-  ...(((toolEnabled('tasks') && canAny('logs.read')) ||
+  ...((((toolEnabled('tasks') || toolEnabled('cron')) && canAny('logs.read')) ||
     (featureFlags.value.operationSupervision && toolEnabled('operations'))) &&
   canAny('jobs.read') &&
   canAny('servers.read')

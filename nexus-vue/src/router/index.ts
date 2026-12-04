@@ -37,6 +37,8 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     { path: '/services', component: () => import('@/views/ServicesView.vue'), meta: { requiresAuth: true } },
+    { path: '/apps', component: () => import('@/views/AppsView.vue'), meta: { requiresAuth: true } },
+    { path: '/network', component: () => import('@/views/NetworkingView.vue'), meta: { requiresAuth: true } },
     { path: '/backups', component: () => import('@/views/BackupsView.vue'), meta: { requiresAuth: true } },
     { path: '/jobs', component: () => import('@/views/JobsView.vue'), meta: { requiresAuth: true } },
     { path: '/vault', component: () => import('@/views/ManagedVaultView.vue'), meta: { requiresAuth: true } },

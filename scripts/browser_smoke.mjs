@@ -1149,7 +1149,8 @@ try {
       },
     });
   });
-  await ownerPage.getByRole('button', { name: 'Apps', exact: true }).click();
+  await ownerPage.getByRole('link', { name: 'Open apps', exact: true }).click();
+  await ownerPage.waitForURL(url + '/apps?server=dev');
   await ownerPage.getByText('GitHub Actions Runner', { exact: true }).click();
   const runnerPanel = ownerPage.getByRole('region', { name: 'GitHub runner setup', exact: true });
   await runnerPanel
@@ -1181,7 +1182,6 @@ try {
   await runnerPanel.getByText('artifacts cleaned', { exact: true }).waitFor();
   await runnerPanel.getByRole('button', { name: 'Close', exact: true }).click();
   await ownerPage.reload();
-  await ownerPage.getByRole('button', { name: 'Apps', exact: true }).click();
   await ownerPage.getByRole('button', { name: 'Manage GitHub runners', exact: true }).click();
   await runnerPanel.getByText(/nexus-build · cancelled/).waitFor();
   assert.equal(runnerStarts, 1);
@@ -1439,12 +1439,13 @@ try {
       return route.fulfill({ status: 200, json: { ok: true } });
     });
   }
-  await viewerPage.getByRole('button', { name: 'Firewall', exact: true }).click();
+  await viewerPage.getByRole('link', { name: 'Open networking', exact: true }).click();
+  await viewerPage.waitForURL(url + '/network?server=dev');
   await viewerPage.getByText('UFW Firewall', { exact: true }).waitFor();
   assert.equal(await viewerPage.getByRole('button', { name: 'Disable', exact: true }).count(), 0);
   assert.equal(await viewerPage.getByRole('button', { name: 'Add Rule', exact: true }).count(), 0);
   await ownerPage.goto(url + '/servers/dev');
-  await ownerPage.getByRole('button', { name: 'Firewall', exact: true }).click();
+  await ownerPage.getByRole('link', { name: 'Open networking', exact: true }).click();
   await ownerPage.getByRole('button', { name: 'Disable', exact: true }).click();
   await ownerPage.getByText('Disable firewall?', { exact: true }).waitFor();
   await ownerPage.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -1466,7 +1467,7 @@ try {
           image: 'fixture:local',
           state: 'running',
           status: 'running',
-          ports: '',
+          ports: '0.0.0.0:8181->80/tcp',
         },
       ],
     }),
@@ -1495,6 +1496,7 @@ try {
       json: { ok: false, error: 'Fixture command failed', output: '' },
     });
   });
+  await ownerPage.goto(url + '/servers/dev');
   await ownerPage.getByRole('button', { name: 'Containers', exact: true }).click();
   await ownerPage.getByText('fixture-container', { exact: true }).waitFor();
   await ownerPage.getByText('fixture-container', { exact: true }).click();
@@ -1504,6 +1506,13 @@ try {
     await ownerPage.getByRole('button', { name: 'Cancel', exact: true }).click();
   }
   assert.equal(disruptiveMutations, 0);
+  await ownerPage.getByRole('button', { name: 'Expose', exact: true }).click();
+  await ownerPage.waitForURL(url + '/network?server=dev');
+  assert.equal(
+    await ownerPage.getByPlaceholder('localhost:3000', { exact: true }).inputValue(),
+    'localhost:8181',
+  );
+  await ownerPage.goto(url + '/servers/dev');
   await ownerPage.getByRole('button', { name: 'Code Editor', exact: true }).click();
   await ownerPage.getByRole('button', { name: 'Open', exact: true }).click();
   const yamlEditor = ownerPage.getByRole('region', { name: 'Code Editor', exact: true });
@@ -1649,7 +1658,7 @@ try {
       },
     });
   });
-  await ownerPage.getByRole('button', { name: 'Proxy', exact: true }).click();
+  await ownerPage.getByRole('link', { name: 'Open networking', exact: true }).click();
   await ownerPage.getByRole('button', { name: 'Renew', exact: true }).click();
   await ownerPage.getByRole('checkbox').check();
   await ownerPage
@@ -1746,7 +1755,9 @@ try {
       },
     });
   });
-  await ownerPage.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await ownerPage.goto(url + '/servers/dev');
+  await ownerPage.getByRole('link', { name: 'Open jobs', exact: true }).click();
+  await ownerPage.waitForURL(url + '/jobs?server=dev');
   await ownerPage.getByRole('button', { name: 'Run history for Supervised fixture', exact: true }).click();
   await ownerPage.getByRole('button', { name: 'Inspect remote state', exact: true }).click();
   await ownerPage
@@ -1771,6 +1782,7 @@ try {
   assert.equal(runReplays, 0);
   await ownerPage.getByText('Paused', { exact: true }).waitFor();
   // Vault saves public settings; tokens are one-request inputs and never retained.
+  await ownerPage.goto(url + '/servers/dev');
   await ownerPage.getByRole('button', { name: 'Vault', exact: true }).click();
   await ownerPage.getByRole('heading', { name: 'HashiCorp Vault', exact: true }).waitFor();
   await ownerPage.getByLabel('TLS certificate DNS name', { exact: true }).fill('vault.fixture');
@@ -2247,7 +2259,6 @@ try {
   assert.equal(interactiveInspections, 1);
   assert.equal(interactiveCancels, 1);
   await ownerPage.reload();
-  await ownerPage.getByRole('button', { name: 'Operations', exact: true }).click();
   await operationsPanel.getByRole('cell', { name: 'cancelled', exact: true }).waitFor();
   assert.equal(interactiveStarts, 1);
   assert.equal(

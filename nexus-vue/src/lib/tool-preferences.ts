@@ -19,7 +19,7 @@ export const toolCatalog = [
   {
     id: 'vault',
     label: 'HashiCorp Vault',
-    description: 'Vault management and Marketplace recipe',
+    description: 'Manage secrets and application access',
   },
   {
     id: 'inventory',

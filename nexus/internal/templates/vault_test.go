@@ -2,11 +2,51 @@ package templates
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/xmahdi1/nexus/internal/models"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
+
+func TestManagedVaultUsesSettingsInsteadOfTheMarketplaceRecipe(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/catalog.db"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.CustomTemplate{}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(db, nil, nil, true)
+	rec := httptest.NewRecorder()
+	handler.List(rec, httptest.NewRequest(http.MethodGet, "/api/templates", nil))
+	var catalog []AppTemplate
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalog) != nil {
+		t.Fatalf("catalog status %d", rec.Code)
+	}
+	vaultwarden := false
+	for _, tpl := range catalog {
+		if isVaultRecipe(tpl) {
+			t.Fatal("duplicate Vault setup is advertised")
+		}
+		vaultwarden = vaultwarden || tpl.ID == "vaultwarden"
+	}
+	if !vaultwarden {
+		t.Fatal("unrelated Vaultwarden recipe was removed")
+	}
+
+	rec = httptest.NewRecorder()
+	handler.Deploy(rec, httptest.NewRequest(http.MethodPost, "/api/servers/target/apps/deploy",
+		strings.NewReader(`{"templateId":"vault"}`)))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Settings") {
+		t.Fatal("managed install did not direct Vault setup to Settings")
+	}
+}
 
 func TestVaultVariablesCannotChangeListenerExposure(t *testing.T) {
 	for _, port := range []string{"0.0.0.0:8200", "8200\n    privileged: true", "08200", "443", "65536"} {
