@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/xmahdi1/nexus/internal/audit"
@@ -26,11 +27,12 @@ import (
 )
 
 type ManagedVaultHandler struct {
-	DB           *gorm.DB
-	Sessions     *auth.Service
-	Runtime      *toolruntime.Client
-	Installation string
-	Key          []byte
+	DB            *gorm.DB
+	Sessions      *auth.Service
+	Runtime       *toolruntime.Client
+	Installation  string
+	Key           []byte
+	restoreUpload sync.Mutex
 }
 
 func (h *ManagedVaultHandler) Snapshot(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +64,7 @@ func (h *ManagedVaultHandler) Snapshot(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "Vault access changed.", "forbidden", 403)
 		return
 	}
-	if err != nil || len(archive) < 3 || len(archive) > vault.MaxSnapshotBytes || archive[0] != 0x1f || archive[1] != 0x8b || archive[2] != 8 {
+	if err != nil || !vault.ValidSnapshot(archive) {
 		writeErr(w, "Vault could not export a snapshot. Check that it is unsealed and the snapshot is under 16 MiB.", "vault_snapshot_unavailable", 502)
 		return
 	}
@@ -339,6 +341,8 @@ func (h *ManagedVaultHandler) KV(action string) http.HandlerFunc {
 			writeErr(w, "The Vault secret was not found.", "vault_not_found", 404)
 		case errors.Is(err, vault.ErrConflict):
 			writeErr(w, "Refresh the secret version before writing again.", "vault_conflict", 409)
+		case errors.Is(err, toolruntime.ErrVaultRestorePending):
+			writeErr(w, "Review the Vault restore before writing secrets.", "vault_restore_pending", 409)
 		case errors.Is(err, vault.ErrDenied):
 			writeErr(w, "Vault denied this operation.", "vault_denied", 403)
 		case err != nil:

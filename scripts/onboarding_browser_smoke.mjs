@@ -161,6 +161,19 @@ try {
     await page.getByLabel('Secret key or directory', { exact: true }).fill('fixture/owner');
     await page.getByRole('button', { name: 'Read version metadata', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('input[type="number"]')?.value === '1');
+    await page.getByText('Restore Vault', { exact: true }).click();
+    await page.getByLabel('Vault snapshot file', { exact: true }).setInputFiles(await snapshot.path());
+    await page.getByLabel('I saved the current snapshot', { exact: true }).check();
+    await page.getByLabel('Restore password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
+    const [restoreResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) => response.url() === url + '/api/vault/restore' && response.request().method() === 'POST',
+      ),
+      page.getByRole('button', { name: 'Restore snapshot', exact: true }).click(),
+    ]);
+    assert.equal(restoreResponse.status(), 200, 'Vault restore was not submitted');
+    assert.equal((await restoreResponse.json()).state, 'submitted');
+    await page.getByText('Vault accepted the snapshot.', { exact: false }).waitFor();
     console.log('Managed Vault setup, recovery download and owner unseal passed.');
     await page.goto(url + '/settings');
     await page.getByRole('link', { name: 'Getting started', exact: true }).click();

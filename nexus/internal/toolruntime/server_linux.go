@@ -26,6 +26,8 @@ type vaultBootstrapBackend interface {
 	CompleteVaultSetup(context.Context, VaultCompleteRequest) error
 	VaultKV(context.Context, VaultKVRequest) (vault.KVResult, error)
 	SnapshotVault(context.Context) ([]byte, error)
+	RestoreVault(context.Context, string, string, []byte) (VaultRestoreStatus, error)
+	VaultRestoreStatus(context.Context, string) (VaultRestoreStatus, error)
 }
 
 type Server struct {
@@ -33,9 +35,10 @@ type Server struct {
 	Backend Backend
 	Jobs    JobBackend
 	// ToolsImage comes only from the read-only installation configuration.
-	ToolsImage  string
-	collections *collectionCache
-	vault       vaultBootstrapBackend
+	ToolsImage    string
+	collections   *collectionCache
+	vault         vaultBootstrapBackend
+	restoreUpload sync.Mutex
 }
 
 // Serve accepts only kernel-authenticated Unix peers with the configured API
@@ -70,7 +73,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if (r.URL.Path != "/v1/component" && r.URL.Path != "/v1/ansible/job" && r.URL.Path != collectionRoute &&
 		r.URL.Path != vaultBootstrapRoute && r.URL.Path != vaultUnsealRoute && r.URL.Path != vaultCompleteRoute &&
-		r.URL.Path != vaultKVRoute && r.URL.Path != vaultSnapshotRoute) || r.URL.RawQuery != "" {
+		r.URL.Path != vaultKVRoute && r.URL.Path != vaultSnapshotRoute && r.URL.Path != vaultRestoreRoute &&
+		r.URL.Path != vaultRestoreStatusRoute && r.URL.Path != vaultRestoreVerifyRoute) || r.URL.RawQuery != "" {
 		fail(404, "not_found")
 		return
 	}
@@ -80,6 +84,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == collectionRoute {
 		s.handleCollection(w, r)
+		return
+	}
+	if r.URL.Path == vaultRestoreRoute {
+		s.handleVaultRestore(w, r)
 		return
 	}
 	if r.Header.Get("Content-Type") != "application/json" {
@@ -110,6 +118,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleVaultSnapshot(w, r)
 		return
 	}
+	if r.URL.Path == vaultRestoreStatusRoute || r.URL.Path == vaultRestoreVerifyRoute {
+		s.handleVaultRestoreStatus(w, r)
+		return
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	var request Request
 	if err != nil || decode(data, &request) != nil || !request.valid() {
@@ -124,6 +136,58 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeResponse(w, response{Protocol: Protocol, OperationID: request.OperationID, Status: &status})
+}
+
+func (s *Server) handleVaultRestore(w http.ResponseWriter, r *http.Request) {
+	if s.vault == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	id := r.Header.Get(vaultRestoreOperationHeader)
+	previous := r.Header.Get(vaultPreviousRestoreHeader)
+	if r.Header.Get("Content-Type") != "application/octet-stream" || !ValidVaultRestoreOperation(id, previous) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !s.restoreUpload.TryLock() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	defer s.restoreUpload.Unlock()
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, vault.MaxSnapshotBytes))
+	defer clear(data)
+	if err != nil || !vault.ValidSnapshot(data) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(vaultSetupResponseTimeout))
+	status, err := s.vault.RestoreVault(r.Context(), id, previous, data)
+	writeVaultRestoreStatus(w, status, err)
+}
+
+func (s *Server) handleVaultRestoreStatus(w http.ResponseWriter, r *http.Request) {
+	if s.vault == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 160))
+	var request vaultRestoreRequest
+	verify := r.URL.Path == vaultRestoreVerifyRoute
+	if err != nil || decodeRecord(data, &request) != nil || request.Protocol != Protocol ||
+		(verify && !operationID.MatchString(request.OperationID)) || (!verify && request.OperationID != "") {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	status, err := s.vault.VaultRestoreStatus(r.Context(), request.OperationID)
+	writeVaultRestoreStatus(w, status, err)
+}
+
+func writeVaultRestoreStatus(w http.ResponseWriter, status VaultRestoreStatus, err error) {
+	if err != nil || !status.valid() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(vaultRestoreResult{Protocol: Protocol, Status: status})
 }
 
 func (s *Server) handleVaultSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +235,8 @@ func (s *Server) handleVaultKV(w http.ResponseWriter, r *http.Request) {
 		response.Error = "not_found"
 	case errors.Is(err, vault.ErrConflict):
 		response.Error = "conflict"
+	case errors.Is(err, ErrVaultRestorePending):
+		response.Error = "restore_pending"
 	case errors.Is(err, vault.ErrDenied):
 		response.Error = "denied"
 	default:

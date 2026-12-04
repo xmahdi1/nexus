@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -26,7 +28,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/vault"
 )
 
-func TestManagedVaultSnapshotRequiresOwnerProof(t *testing.T) {
+func TestManagedVaultSnapshotAndRestoreRequireOwnerProof(t *testing.T) {
 	database, _, cookie, owner := rbacFixture(t, "admin", "global", "")
 	if err := features.Initialize(database); err != nil {
 		t.Fatal(err)
@@ -51,7 +53,23 @@ func TestManagedVaultSnapshotRequiresOwnerProof(t *testing.T) {
 	defer client.Close()
 	archive := []byte{31, 139, 8, 0}
 	var calls atomic.Int32
+	var restores atomic.Int32
+	operation := strings.Repeat("d", 32)
 	helper := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/vault/restore" {
+			data, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(data, archive) || r.Header.Get("X-Nexus-Vault-Restore") != operation ||
+				r.Header.Get("Content-Type") != "application/octet-stream" || r.Header.Get("X-Nexus-Vault-Previous-Restore") != "" {
+				t.Error("restore helper received incorrect operation or archive")
+				w.WriteHeader(400)
+				return
+			}
+			restores.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "status": toolruntime.VaultRestoreStatus{
+				OperationID: operation, State: "submitted",
+			}})
+			return
+		}
 		var input map[string]any
 		if r.URL.Path != "/v1/vault/snapshot" || json.NewDecoder(r.Body).Decode(&input) != nil || len(input) != 1 || input["protocol"] != float64(toolruntime.Protocol) {
 			t.Error("snapshot helper received data beyond its protocol version")
@@ -86,13 +104,39 @@ func TestManagedVaultSnapshotRequiresOwnerProof(t *testing.T) {
 	if err := database.Create(&setup).Error; err != nil {
 		t.Fatal(err)
 	}
-	if result := request(`{"password":"RBAC fixture password","operationId":"foreign"}`); result.Code != 400 {
-		t.Fatalf("arbitrary target returned %d", result.Code)
-	}
 	result := request(proof)
 	if result.Code != 200 || !bytes.Equal(result.Body.Bytes(), archive) || result.Header().Get("Cache-Control") != "no-store" ||
 		result.Header().Get("Content-Disposition") != `attachment; filename="nexus-vault.snap"` || calls.Load() != 1 {
 		t.Fatal("snapshot was not served privately and exactly once")
+	}
+	for _, approved := range []bool{false, true} {
+		var body bytes.Buffer
+		upload := multipart.NewWriter(&body)
+		approval := fmt.Sprintf(`{"password":"RBAC fixture password","operationId":%q,"backupSaved":%t}`, operation, approved)
+		if err := upload.WriteField("approval", approval); err != nil {
+			t.Fatal(err)
+		}
+		file, err := upload.CreateFormFile("snapshot", "vault-fixture.snap")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write(archive); err != nil {
+			t.Fatal(err)
+		}
+		if err := upload.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r := secureTestRequest(http.MethodPost, "/api/vault/restore", &body)
+		r.AddCookie(cookie)
+		r.Header.Set("Content-Type", upload.FormDataContentType())
+		result := httptest.NewRecorder()
+		router.ServeHTTP(result, r)
+		if !approved && (result.Code != 400 || restores.Load() != 0) {
+			t.Fatalf("restore was attempted without backup approval, HTTP %d", result.Code)
+		}
+		if approved && (result.Code != 200 || restores.Load() != 1 || !strings.Contains(result.Body.String(), `"state":"submitted"`)) {
+			t.Fatalf("approved restore did not reach the fixed helper operation, HTTP %d", result.Code)
+		}
 	}
 }
 

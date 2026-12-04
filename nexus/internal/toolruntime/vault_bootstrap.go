@@ -12,14 +12,18 @@ const vaultCompleteRoute = "/v1/vault/complete"
 const maxVaultEnvelope = 12336
 const vaultSetupResponseTimeout = 35 * time.Second
 
-func (c *Client) postVaultSetup(ctx context.Context, route string, data []byte, limit int64) ([]byte, error) {
+func (c *Client) vaultOperatorClient() *Client {
 	transport := c.transport.Clone()
-	defer transport.CloseIdleConnections()
 	transport.ResponseHeaderTimeout = vaultSetupResponseTimeout
 	client := *c.http
 	client.Transport = transport
 	client.Timeout = vaultSetupResponseTimeout + 2*time.Second
-	setup := Client{http: &client, transport: transport}
+	return &Client{http: &client, transport: transport}
+}
+
+func (c *Client) postVaultSetup(ctx context.Context, route string, data []byte, limit int64) ([]byte, error) {
+	setup := c.vaultOperatorClient()
+	defer setup.Close()
 	return setup.post(ctx, route, data, limit)
 }
 

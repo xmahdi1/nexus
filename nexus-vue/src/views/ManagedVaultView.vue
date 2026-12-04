@@ -4,7 +4,7 @@ import AppLayout from '@/components/AppLayout.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import VaultKV from '@/components/VaultKV.vue';
-import { api, type ToolSettingsState } from '@/lib/api';
+import { api, type ToolSettingsState, type VaultRestoreStatus } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { featureFlags } from '@/lib/features';
 
@@ -15,12 +15,19 @@ const operation = ref('');
 const password = ref('');
 const firstShare = ref('');
 const secondShare = ref('');
+const restore = ref<VaultRestoreStatus>();
+const restoreFile = ref<File>();
+const restorePassword = ref('');
+const backupSaved = ref(false);
 const pending = ref(false);
 const message = ref('');
 const error = ref('');
 const allowed = computed(() => can('settings.manage') && can('integrations.manage'));
 const status = computed(() => state.value?.managed?.vault);
 const enabled = computed(() => featureFlags.value.managedVault && featureFlags.value.vault);
+const restoreNeedsReview = computed(
+  () => restore.value?.state === 'submitted' || restore.value?.state === 'unconfirmed',
+);
 const managedMounts = ['nexus'];
 let generation = 0;
 let alive = true;
@@ -32,6 +39,10 @@ function clearPrivate() {
   password.value = '';
   firstShare.value = '';
   secondShare.value = '';
+  restoreFile.value = undefined;
+  restorePassword.value = '';
+  backupSaved.value = false;
+  restore.value = undefined;
 }
 
 function current(ticket: number) {
@@ -62,6 +73,10 @@ async function load(initial = false) {
       if (current(ticket)) {
         confirmed.value = setup.confirmed;
         ownerLoaded.value = true;
+      }
+      if (setup.confirmed && enabled.value && current(ticket)) {
+        const status = await api.vaultSetup.restoreStatus();
+        if (current(ticket)) restore.value = status;
       }
     }
   } catch (cause) {
@@ -127,6 +142,54 @@ async function downloadSnapshot() {
   } catch (cause) {
     if (current(ticket))
       error.value = cause instanceof Error ? cause.message : 'Vault snapshot is unavailable.';
+  } finally {
+    if (current(ticket)) pending.value = false;
+  }
+}
+
+function selectSnapshot(event: Event) {
+  const field = event.target as HTMLInputElement;
+  const file = field.files?.[0];
+  restoreFile.value = undefined;
+  if (!file) return;
+  if (file.size === 0 || file.size > 16 * 1024 * 1024) {
+    field.value = '';
+    error.value = 'Choose a Vault snapshot up to 16 MiB.';
+    return;
+  }
+  restoreFile.value = file;
+  error.value = '';
+}
+
+async function submitRestore(review = false) {
+  if (pending.value || !enabled.value || !allowed.value || !restore.value || !restorePassword.value) return;
+  const previous = restore.value.operationId ?? '';
+  const archive = restoreFile.value;
+  if (
+    review
+      ? !restoreNeedsReview.value || !previous
+      : !archive || !backupSaved.value || restoreNeedsReview.value
+  )
+    return;
+  const ticket = ++generation;
+  const proof = restorePassword.value;
+  restorePassword.value = '';
+  restoreFile.value = undefined;
+  backupSaved.value = false;
+  pending.value = true;
+  error.value = '';
+  message.value = '';
+  try {
+    const result =
+      review || !archive
+        ? await api.vaultSetup.reviewRestore(proof, previous)
+        : await api.vaultSetup.restore(proof, crypto.randomUUID().replaceAll('-', ''), previous, archive);
+    if (current(ticket) && enabled.value) restore.value = result;
+  } catch (cause) {
+    if (current(ticket)) {
+      restore.value = undefined;
+      error.value = cause instanceof Error ? cause.message : 'Refresh Vault to check the restore.';
+    }
   } finally {
     if (current(ticket)) pending.value = false;
   }
@@ -224,6 +287,63 @@ onUnmounted(() => {
             <Button type="submit" variant="outline" :disabled="pending || !password"
               >Download snapshot</Button
             >
+          </form>
+        </details>
+        <details v-if="restore" class="border-t pt-3">
+          <summary class="cursor-pointer text-sm font-medium">Restore Vault</summary>
+          <form v-if="restoreNeedsReview" class="mt-3 space-y-3" @submit.prevent="submitRestore(true)">
+            <p class="text-sm" role="status">
+              {{
+                restore.state === 'submitted'
+                  ? 'Vault accepted the snapshot. Check your restored secrets before resuming writes.'
+                  : 'The restore outcome is unconfirmed. Check your secrets before continuing.'
+              }}
+            </p>
+            <label class="block text-sm">
+              Restore password
+              <Input
+                v-model="restorePassword"
+                type="password"
+                autocomplete="current-password"
+                :disabled="pending"
+              />
+            </label>
+            <Button type="submit" variant="outline" :disabled="pending || !restorePassword"
+              >I checked the secrets</Button
+            >
+          </form>
+          <form v-else class="mt-3 space-y-3" @submit.prevent="submitRestore()">
+            <p v-if="restore.state === 'rejected'" role="alert" class="text-sm text-destructive">
+              Vault rejected that snapshot. Choose one from this installation.
+            </p>
+            <p class="text-sm text-muted-foreground">
+              Restoring replaces current Vault data. Save a fresh snapshot first.
+            </p>
+            <label :key="restore.state + (restore.operationId ?? '')" class="block text-sm">
+              Vault snapshot file
+              <Input
+                type="file"
+                accept=".snap,application/octet-stream"
+                :disabled="pending"
+                @change="selectSnapshot"
+              />
+            </label>
+            <label class="flex items-center gap-2 text-sm">
+              <input v-model="backupSaved" type="checkbox" :disabled="pending" />
+              I saved the current snapshot
+            </label>
+            <label class="block text-sm">
+              Restore password
+              <Input
+                v-model="restorePassword"
+                type="password"
+                autocomplete="current-password"
+                :disabled="pending"
+              />
+            </label>
+            <Button type="submit" :disabled="pending || !restoreFile || !backupSaved || !restorePassword">
+              Restore snapshot
+            </Button>
           </form>
         </details>
       </section>

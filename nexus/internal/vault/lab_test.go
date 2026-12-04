@@ -388,4 +388,38 @@ func testManagedController(t *testing.T, ctx context.Context, client *http.Clien
 	if err != nil || len(snapshot) < 100 {
 		t.Fatal("managed snapshot export failed after root token revocation", err)
 	}
+	restoreToken, err := managedCertificateToken(ctx, client, p, "snapshot-restore", restorePolicyName)
+	if err != nil {
+		t.Fatal("snapshot restore credential could not be issued", err)
+	}
+	defer RevokeVaultToken(ctx, client, p, restoreToken)
+	if _, err := adminRPC(ctx, client, p, restoreToken, http.MethodGet, snapshotPath, nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("restore credential could export storage", err)
+	}
+	if _, err := adminRPC(ctx, client, p, restoreToken, http.MethodPost, snapshotPath+"-force", nil, true, func() bool { return true }); !errors.Is(err, ErrDenied) {
+		t.Fatal("restore credential could bypass the seal check", err)
+	}
+	one := 1
+	input.Version = &one
+	input.Data = json.RawMessage(`{"marker":"after-managed-snapshot"}`)
+	if _, err := KV(ctx, client, p, "write", input, func() bool { return true }); err != nil {
+		t.Fatal("could not change the fixture after exporting its snapshot", err)
+	}
+	if err := RestoreManagedSnapshot(ctx, client, p, snapshot); err != nil {
+		t.Fatal("Vault did not accept the managed snapshot", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		fresh, err := ManagedControllerToken(ctx, client, p)
+		if err == nil {
+			current, err := KV(ctx, client, p, "read", KVRequest{Token: fresh, Mount: ManagedSecretMount, Path: input.Path}, nil)
+			_ = RevokeVaultToken(ctx, client, p, fresh)
+			if err == nil && bytes.Contains(current.Data, []byte("controller-only-fixture")) {
+				t.Log("Scoped snapshot restore recovered the original secret after retiring the root token.")
+				return
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatal("the accepted snapshot did not restore the expected fixture secret")
 }

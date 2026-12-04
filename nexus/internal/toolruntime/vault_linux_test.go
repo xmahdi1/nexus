@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,6 +24,54 @@ import (
 )
 
 var vaultInstallation = flag.String("runtime-vault-installation", "", "Check the managed Vault lifecycle of a disposable deploy_lab.py installation")
+
+func TestVaultRestoreReceiptRejectsReplayAndStalePredecessor(t *testing.T) {
+	path, installation := t.TempDir(), nonce(t)
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := openReceiptStore(path, installation, uint32(os.Geteuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.close()
+	service := strings.Repeat("a", 64)
+	runtime := &DockerRuntime{ctx: t.Context(), store: store, mu: make(chan struct{}, 1), cfg: Installation{ID: installation}}
+	runtime.tools.VaultService.ID = service
+	if err := store.write(vaultBootstrapFile, vaultBootstrapRecord{
+		Installation: installation, Container: service, Operation: nonce(t), Configured: true, Envelope: make([]byte, 80),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	archive := []byte{31, 139, 8, 0}
+	sum := sha256.Sum256(archive)
+	record := vaultRestoreRecord{
+		VaultRestoreStatus: VaultRestoreStatus{OperationID: nonce(t), State: "unconfirmed"},
+		Installation:       installation, Container: service, Digest: hex.EncodeToString(sum[:]),
+	}
+	if err := store.write(vaultRestoreFile, record); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := runtime.RestoreVault(t.Context(), record.OperationID, "", archive); err != nil || status != record.VaultRestoreStatus {
+		t.Fatalf("uncertain retry did not return the existing receipt: %v", err)
+	}
+	if _, err := runtime.RestoreVault(t.Context(), record.OperationID, "", append(archive, 1)); !errors.Is(err, ErrInput) {
+		t.Fatalf("the operation accepted a different snapshot: %v", err)
+	}
+	if _, err := runtime.RestoreVault(t.Context(), nonce(t), record.OperationID, archive); !errors.Is(err, ErrUncertain) {
+		t.Fatalf("a new operation bypassed unresolved state: %v", err)
+	}
+	record.State = "reviewed"
+	if err := store.write(vaultRestoreFile, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.RestoreVault(t.Context(), nonce(t), "", archive); !errors.Is(err, ErrUncertain) {
+		t.Fatalf("an old request overwrote a newer restore: %v", err)
+	}
+	if ids, err := store.jobs(); err != nil || len(ids) != 0 {
+		t.Fatal("the restore receipt interfered with job admission", err)
+	}
+}
 
 func TestVaultSetupWaitsBeyondTheOrdinaryHelperDeadline(t *testing.T) {
 	listener, path := socket(t)
@@ -67,6 +117,12 @@ func (*rejectingVault) VaultKV(context.Context, VaultKVRequest) (vault.KVResult,
 }
 func (*rejectingVault) SnapshotVault(context.Context) ([]byte, error) {
 	return nil, ErrUnavailable
+}
+func (*rejectingVault) RestoreVault(context.Context, string, string, []byte) (VaultRestoreStatus, error) {
+	return VaultRestoreStatus{}, ErrUnavailable
+}
+func (*rejectingVault) VaultRestoreStatus(context.Context, string) (VaultRestoreStatus, error) {
+	return VaultRestoreStatus{}, ErrUnavailable
 }
 
 func (v *rejectingVault) UnsealVault(_ context.Context, request VaultUnsealRequest) error {

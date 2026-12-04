@@ -111,7 +111,7 @@ func privateFileOwnedBy(info os.FileInfo, uid uint32) bool {
 }
 
 func recordName(name string) bool {
-	return name == "installation.json" || name == "tools.json" || name == vaultBootstrapFile ||
+	return name == "installation.json" || name == "tools.json" || name == vaultBootstrapFile || name == vaultRestoreFile ||
 		(strings.HasPrefix(name, "job-") && strings.HasSuffix(name, ".json") && operationID.MatchString(strings.TrimSuffix(strings.TrimPrefix(name, "job-"), ".json")))
 }
 

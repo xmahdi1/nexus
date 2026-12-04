@@ -789,6 +789,11 @@ export interface VaultKVInput {
   version?: number;
   dataJson?: string;
 }
+
+export interface VaultRestoreStatus {
+  operationId?: string;
+  state: 'idle' | 'submitted' | 'unconfirmed' | 'reviewed' | 'rejected';
+}
 export interface VaultKVResult {
   keys?: string[];
   metadata?: { version: number };
@@ -1090,13 +1095,14 @@ export interface InteractiveRun extends SupervisedRun {
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   const archive = body instanceof Blob ? body : undefined;
+  const form = body instanceof FormData ? body : undefined;
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
       signal: AbortSignal.timeout(60_000),
       credentials: 'include',
-      headers: body ? { 'Content-Type': archive ? 'application/gzip' : 'application/json' } : {},
-      body: archive ?? (body ? JSON.stringify(body) : undefined),
+      headers: body && !form ? { 'Content-Type': archive ? 'application/gzip' : 'application/json' } : {},
+      body: form ?? archive ?? (body ? JSON.stringify(body) : undefined),
     });
   } catch (error) {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method))
@@ -1697,6 +1703,15 @@ export const api = {
     unseal: (password: string, first: string, second: string) =>
       request<void>('POST', '/vault/unseal', { password, first, second }),
     snapshot: (password: string) => downloadFile('/vault/snapshot', 'POST', { password }),
+    restoreStatus: () => request<VaultRestoreStatus>('GET', '/vault/restore'),
+    restore: (password: string, operationId: string, previous: string, snapshot: File) => {
+      const upload = new FormData();
+      upload.append('approval', JSON.stringify({ password, operationId, previous, backupSaved: true }));
+      upload.append('snapshot', snapshot);
+      return request<VaultRestoreStatus>('POST', '/vault/restore', upload);
+    },
+    reviewRestore: (password: string, operationId: string) =>
+      request<VaultRestoreStatus>('POST', '/vault/restore-review', { password, operationId }),
     kv: (action: 'list' | 'metadata' | 'read' | 'write', input: VaultKVInput) =>
       request<VaultKVResult>('POST', `/vault/kv/${action}`, {
         path: input.path,

@@ -233,6 +233,9 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/recovery-confirm", vaultSetup.ConfirmRecovery)
 			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/unseal", vaultSetup.Unseal)
 			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/snapshot", vaultSetup.Snapshot)
+			r.Get("/api/vault/restore", vaultSetup.RestoreStatus)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/restore", vaultSetup.RestoreSnapshot)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/restore-review", vaultSetup.ReviewRestore)
 			for _, action := range []string{"list", "metadata", "read", "write"} {
 				r.With(nexusMW.VaultRateLimit).Post("/api/vault/kv/"+action, vaultSetup.KV(action))
 			}

@@ -66,7 +66,7 @@ func (r *DockerRuntime) CompleteVaultSetup(ctx context.Context, request VaultCom
 		if err := vault.RevokeVaultToken(setupContext, client, profile, token); err != nil {
 			return err
 		}
-		err = vault.VerifySnapshotCredential(setupContext, client, profile)
+		err = vault.VerifySnapshotCredentials(setupContext, client, profile)
 	}
 	if err != nil {
 		identity := client.Transport.(*http.Transport).TLSClientConfig.Certificates[0]
@@ -197,6 +197,15 @@ func (r *DockerRuntime) VaultKV(ctx context.Context, request VaultKVRequest) (va
 	defer r.unlock()
 	if record, err := r.recoveryRecord(); err != nil || !record.Configured {
 		return empty, ErrUnavailable
+	}
+	if request.Action == "write" {
+		restore, err := r.vaultRestoreRecord()
+		if err != nil {
+			return empty, err
+		}
+		if restore.State == "submitted" || restore.State == "unconfirmed" {
+			return empty, ErrVaultRestorePending
+		}
 	}
 	client, profile, err := r.activeVaultClient(ctx)
 	if err != nil {

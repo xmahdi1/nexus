@@ -45,6 +45,8 @@ func (c *Client) VaultKV(ctx context.Context, request VaultKVRequest) (vault.KVR
 	switch response.Error {
 	case "conflict":
 		return empty, vault.ErrConflict
+	case "restore_pending":
+		return empty, ErrVaultRestorePending
 	case "not_found":
 		return empty, vault.ErrNotFound
 	case "denied":

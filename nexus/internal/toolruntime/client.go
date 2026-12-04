@@ -70,6 +70,10 @@ func (c *Client) post(ctx context.Context, path string, data []byte, limit int64
 		return nil, ErrInput
 	}
 	request.Header.Set("Content-Type", "application/json")
+	return c.receive(request, limit)
+}
+
+func (c *Client) receive(request *http.Request, limit int64) ([]byte, error) {
 	request.GetBody = nil // A stale connection must never trigger a mutation replay.
 	result, err := c.http.Do(request)
 	if err != nil {

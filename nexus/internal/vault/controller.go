@@ -14,6 +14,7 @@ import (
 const controllerAuth = "nexus-controller"
 const controllerPolicyName = "nexus-controller"
 const snapshotPolicyName = "nexus-snapshot"
+const restorePolicyName = "nexus-snapshot-restore"
 const ManagedSecretMount = "nexus"
 
 const revokeSelfPolicy = `path "auth/token/revoke-self" {
@@ -23,6 +24,11 @@ const revokeSelfPolicy = `path "auth/token/revoke-self" {
 
 const snapshotPolicy = revokeSelfPolicy + `path "sys/storage/raft/snapshot" {
   capabilities = ["read", "sudo"]
+}
+`
+
+const restorePolicy = revokeSelfPolicy + `path "sys/storage/raft/snapshot" {
+  capabilities = ["update", "sudo"]
 }
 `
 
@@ -48,7 +54,7 @@ func validBootstrapToken(token string) bool {
 }
 
 // ConfigureManagedController provisions the KV mount and separate certificate
-// roles for secret operations and snapshot export using the initial token.
+// roles for secret operations and snapshots using the initial token.
 func ConfigureManagedController(ctx context.Context, c *http.Client, p Profile, identity tls.Certificate, root string) error {
 	if c == nil || p.Validate() != nil || p.Namespace != "" || !validBootstrapToken(root) || len(identity.Certificate) != 1 {
 		return ErrInvalidAdmin
@@ -90,6 +96,7 @@ func ConfigureManagedController(ctx context.Context, c *http.Client, p Profile, 
 	for _, role := range []struct{ name, policyName, policy string }{
 		{"controller", controllerPolicyName, controllerPolicy},
 		{"snapshot", snapshotPolicyName, snapshotPolicy},
+		{"snapshot-restore", restorePolicyName, restorePolicy},
 	} {
 		if _, err := adminRPC(ctx, &client, p, root, http.MethodPut, "/v1/sys/policies/acl/"+role.policyName,
 			map[string]any{"policy": role.policy}, true, current); err != nil {
@@ -114,7 +121,7 @@ func ConfigureManagedController(ctx context.Context, c *http.Client, p Profile, 
 	if err := RevokeVaultToken(ctx, &client, p, token); err != nil {
 		return err
 	}
-	return VerifySnapshotCredential(ctx, &client, p)
+	return VerifySnapshotCredentials(ctx, &client, p)
 }
 
 // ManagedControllerToken authenticates with the installed client certificate
