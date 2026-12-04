@@ -7,6 +7,7 @@ import (
 
 const vaultBootstrapRoute = "/v1/vault/bootstrap"
 const vaultUnsealRoute = "/v1/vault/unseal"
+const vaultCompleteRoute = "/v1/vault/complete"
 const maxVaultEnvelope = 12336
 
 type VaultBootstrapRequest struct {
@@ -33,6 +34,41 @@ var vaultUnsealFields = map[string]bool{"protocol": true, "first": true, "second
 type vaultUnsealResponse struct {
 	Protocol int  `json:"protocol"`
 	Unsealed bool `json:"unsealed"`
+}
+
+type VaultCompleteRequest struct {
+	VaultUnsealRequest
+	OperationID string `json:"operationId"`
+	RootToken   string `json:"rootToken"`
+}
+
+func (request VaultCompleteRequest) valid() bool {
+	return request.VaultUnsealRequest.valid() && operationID.MatchString(request.OperationID) &&
+		len(request.RootToken) > 0 && len(request.RootToken) <= 8192
+}
+
+var vaultCompleteFields = map[string]bool{
+	"protocol": true, "first": true, "second": true, "operationId": true, "rootToken": true, "configured": true,
+}
+
+type vaultCompleteResponse struct {
+	Protocol   int  `json:"protocol"`
+	Configured bool `json:"configured"`
+}
+
+func (c *Client) CompleteVaultSetup(ctx context.Context, request VaultCompleteRequest) error {
+	if !request.valid() {
+		return ErrInput
+	}
+	data, _ := json.Marshal(request)
+	defer clear(data)
+	body, err := c.post(ctx, vaultCompleteRoute, data, 200)
+	var response vaultCompleteResponse
+	if err != nil || decodeFields(body, &response, vaultCompleteFields) != nil ||
+		response.Protocol != Protocol || !response.Configured {
+		return ErrUncertain
+	}
+	return nil
 }
 
 func (c *Client) UnsealVault(ctx context.Context, first, second string) error {

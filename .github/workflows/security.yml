@@ -24,11 +24,13 @@ jobs:
           - image: tools-helper
             dockerfile: Dockerfile.tools
             target: helper
+          - image: vault
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build tracked source without deployment files
+        if: ${{ matrix.image != 'vault' }}
         env:
           BUILD_TARGET: ${{ matrix.target }}
         run: |
@@ -38,6 +40,12 @@ jobs:
             target=(--target "$BUILD_TARGET")
           fi
           docker build "${target[@]}" -f "$RUNNER_TEMP/nexus-source/${{ matrix.dockerfile }}" -t nexus:security "$RUNNER_TEMP/nexus-source"
+      - name: Pull the installed Vault image by digest
+        if: ${{ matrix.image == 'vault' }}
+        run: |
+          image=$(python3 -c 'from scripts.deploy import VAULT_RUNTIME_IMAGE; print(VAULT_RUNTIME_IMAGE)')
+          docker pull "$image"
+          docker tag "$image" nexus:security
       - name: Record all container vulnerability severities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

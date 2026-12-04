@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppLayout from '@/components/AppLayout.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
+import VaultKV from '@/components/VaultKV.vue';
 import { api, type ToolSettingsState } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { featureFlags } from '@/lib/features';
@@ -20,6 +21,7 @@ const error = ref('');
 const allowed = computed(() => can('settings.manage') && can('integrations.manage'));
 const status = computed(() => state.value?.managed?.vault);
 const enabled = computed(() => featureFlags.value.managedVault && featureFlags.value.vault);
+const managedMounts = ['nexus'];
 let generation = 0;
 let alive = true;
 let polls = 0;
@@ -184,10 +186,12 @@ onUnmounted(() => {
       <section v-else-if="status?.state === 'ready'" class="bg-card border rounded-xl p-5 space-y-2">
         <h2 class="font-medium">Vault is ready</h2>
         <p v-if="status.version" class="text-sm text-muted-foreground">{{ status.version }}</p>
+        <VaultKV :mounts="managedMounts" managed />
       </section>
       <form
         v-else-if="
-          ownerLoaded && (status?.reason === 'uninitialized' || status?.reason === 'sealed' || operation)
+          ownerLoaded &&
+          (['uninitialized', 'sealed', 'controller_pending'].includes(status?.reason ?? '') || operation)
         "
         class="bg-card border rounded-xl p-5 space-y-4"
         @submit.prevent="submit"

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xmahdi1/nexus/internal/vault"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,6 +23,8 @@ type Backend interface {
 type vaultBootstrapBackend interface {
 	BootstrapVault(context.Context, VaultBootstrapRequest) ([]byte, error)
 	UnsealVault(context.Context, VaultUnsealRequest) error
+	CompleteVaultSetup(context.Context, VaultCompleteRequest) error
+	VaultKV(context.Context, VaultKVRequest) (vault.KVResult, error)
 }
 
 type Server struct {
@@ -65,7 +68,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"protocol":1,"operationId":"","error":"` + reason + `"}`))
 	}
 	if (r.URL.Path != "/v1/component" && r.URL.Path != "/v1/ansible/job" && r.URL.Path != collectionRoute &&
-		r.URL.Path != vaultBootstrapRoute && r.URL.Path != vaultUnsealRoute) || r.URL.RawQuery != "" {
+		r.URL.Path != vaultBootstrapRoute && r.URL.Path != vaultUnsealRoute && r.URL.Path != vaultCompleteRoute &&
+		r.URL.Path != vaultKVRoute) || r.URL.RawQuery != "" {
 		fail(404, "not_found")
 		return
 	}
@@ -93,6 +97,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleVaultUnseal(w, r)
 		return
 	}
+	if r.URL.Path == vaultCompleteRoute {
+		s.handleVaultComplete(w, r)
+		return
+	}
+	if r.URL.Path == vaultKVRoute {
+		s.handleVaultKV(w, r)
+		return
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	var request Request
 	if err != nil || decode(data, &request) != nil || !request.valid() {
@@ -107,6 +119,57 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeResponse(w, response{Protocol: Protocol, OperationID: request.OperationID, Status: &status})
+}
+
+func (s *Server) handleVaultKV(w http.ResponseWriter, r *http.Request) {
+	if s.vault == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxVaultKVRequest))
+	defer clear(data)
+	var request VaultKVRequest
+	if err != nil || decodeRecord(data, &request) != nil || !request.valid() {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	result, err := s.vault.VaultKV(r.Context(), request)
+	defer clear(result.Data)
+	response := vaultKVResponse{Protocol: Protocol}
+	switch {
+	case err == nil:
+		response.Result = &result
+	case errors.Is(err, ErrInput):
+		response.Error = "invalid"
+	case errors.Is(err, vault.ErrNotFound):
+		response.Error = "not_found"
+	case errors.Is(err, vault.ErrConflict):
+		response.Error = "conflict"
+	case errors.Is(err, vault.ErrDenied):
+		response.Error = "denied"
+	default:
+		response.Error = "uncertain"
+	}
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func (s *Server) handleVaultComplete(w http.ResponseWriter, r *http.Request) {
+	if s.vault == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 10240))
+	defer clear(data)
+	var request VaultCompleteRequest
+	if err != nil || decodeFields(data, &request, vaultCompleteFields) != nil || !request.valid() {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if s.vault.CompleteVaultSetup(r.Context(), request) != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(vaultCompleteResponse{Protocol: Protocol, Configured: true})
 }
 
 func (s *Server) handleVaultBootstrap(w http.ResponseWriter, r *http.Request) {

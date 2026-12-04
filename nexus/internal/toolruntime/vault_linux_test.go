@@ -27,6 +27,12 @@ type rejectingVault struct{ unsealCalls int }
 func (*rejectingVault) BootstrapVault(context.Context, VaultBootstrapRequest) ([]byte, error) {
 	return nil, ErrUnavailable
 }
+func (*rejectingVault) CompleteVaultSetup(context.Context, VaultCompleteRequest) error {
+	return ErrUnavailable
+}
+func (*rejectingVault) VaultKV(context.Context, VaultKVRequest) (vault.KVResult, error) {
+	return vault.KVResult{}, ErrUnavailable
+}
 
 func (v *rejectingVault) UnsealVault(_ context.Context, request VaultUnsealRequest) error {
 	v.unsealCalls++
@@ -177,8 +183,11 @@ func TestInstalledVaultStartsAndStopsOwnedService(t *testing.T) {
 		t.Fatal("the fixture did not receive private Vault recovery material", err)
 	}
 	wait("degraded", "sealed")
-	if err := client.UnsealVault(ctx, kit.Shares[0], kit.Shares[1]); err != nil {
-		t.Fatal("the fixture recovery custodian could not unseal Vault", err)
+	if err := client.CompleteVaultSetup(ctx, VaultCompleteRequest{
+		VaultUnsealRequest: VaultUnsealRequest{Protocol: Protocol, First: kit.Shares[0], Second: kit.Shares[1]},
+		OperationID:        request.OperationID, RootToken: kit.RootToken,
+	}); err != nil {
+		t.Fatal("the fixture recovery custodian could not finish Vault setup", err)
 	}
 	wait("ready", "")
 	mutate("disable", 2)

@@ -243,6 +243,10 @@ func (r *DockerRuntime) reconcileVault(ctx context.Context, action string, statu
 	case observed.Health.Sealed:
 		return degraded("sealed")
 	case observed.Health.Status == http.StatusOK && !observed.Health.Standby && versionText.MatchString(observed.Health.Version):
+		if record, err := r.recoveryRecord(); err != nil || !record.Configured {
+			status.State, status.Reason = "preparing", "controller_pending"
+			return status
+		}
 		status.State, status.Version = "ready", observed.Health.Version
 	default:
 		return degraded("health_check")

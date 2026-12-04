@@ -19,6 +19,75 @@ type vaultBootstrapRecord struct {
 	Operation    string `json:"operation"`
 	PublicKey    []byte `json:"publicKey"`
 	Envelope     []byte `json:"envelope"`
+	Configured   bool   `json:"configured,omitempty"`
+}
+
+func (r *DockerRuntime) CompleteVaultSetup(ctx context.Context, request VaultCompleteRequest) error {
+	if !request.valid() {
+		return ErrInput
+	}
+	if err := r.lock(ctx); err != nil {
+		return err
+	}
+	defer r.unlock()
+	record, err := r.recoveryRecord()
+	if err != nil || record.Operation != request.OperationID {
+		return ErrUnavailable
+	}
+	if record.Configured {
+		return nil
+	}
+	client, profile, err := r.activeVaultClient(ctx)
+	if err != nil {
+		return err
+	}
+	defer client.CloseIdleConnections()
+	setupContext, cancel := context.WithTimeout(r.ctx, 25*time.Second)
+	defer cancel()
+	if err := vault.UnsealManaged(setupContext, client, profile, [2]string{request.First, request.Second}); err != nil {
+		return err
+	}
+	active := false
+	for i := 0; i < 16 && setupContext.Err() == nil; i++ {
+		status, err := vault.Inspect(setupContext, client, profile, "")
+		if err == nil && status.Health.Status == http.StatusOK && !status.Health.Sealed && !status.Health.Standby {
+			active = true
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if !active {
+		return ErrUnavailable
+	}
+	// A safe retry can find the verified certificate role after a lost
+	// acknowledgement. Only the initial setup needs the root token.
+	token, err := vault.ManagedControllerToken(setupContext, client, profile)
+	if err == nil {
+		if err := vault.RevokeVaultToken(setupContext, client, profile, token); err != nil {
+			return err
+		}
+	} else {
+		identity := client.Transport.(*http.Transport).TLSClientConfig.Certificates[0]
+		if err := vault.ConfigureManagedController(setupContext, client, profile, identity, request.RootToken); err != nil {
+			return err
+		}
+	}
+	if err := vault.RevokeVaultToken(setupContext, client, profile, request.RootToken); err != nil && !errors.Is(err, vault.ErrDenied) {
+		return err
+	}
+	record.Configured = true
+	return r.store.write(vaultBootstrapFile, record)
+}
+
+func (r *DockerRuntime) recoveryRecord() (vaultBootstrapRecord, error) {
+	var record vaultBootstrapRecord
+	data, err := r.store.read(vaultBootstrapFile)
+	if err != nil || decodeRecord(data, &record) != nil || record.Installation != r.cfg.ID ||
+		record.Container != r.tools.VaultService.ID || !operationID.MatchString(record.Operation) ||
+		len(record.Envelope) <= 48 || len(record.Envelope) > maxVaultEnvelope {
+		return vaultBootstrapRecord{}, ErrUnavailable
+	}
+	return record, nil
 }
 
 func (r *DockerRuntime) BootstrapVault(ctx context.Context, request VaultBootstrapRequest) ([]byte, error) {
@@ -88,6 +157,9 @@ func (r *DockerRuntime) UnsealVault(ctx context.Context, request VaultUnsealRequ
 		return err
 	}
 	defer r.unlock()
+	if record, err := r.recoveryRecord(); err != nil || !record.Configured {
+		return ErrUnavailable
+	}
 	client, profile, err := r.activeVaultClient(ctx)
 	if err != nil {
 		return err
@@ -110,4 +182,37 @@ func (r *DockerRuntime) activeVaultClient(ctx context.Context) (*http.Client, va
 		return nil, vault.Profile{}, ErrUnavailable
 	}
 	return r.vaultClient(network, state)
+}
+
+func (r *DockerRuntime) VaultKV(ctx context.Context, request VaultKVRequest) (vault.KVResult, error) {
+	var empty vault.KVResult
+	if !request.valid() {
+		return empty, ErrInput
+	}
+	if err := r.lock(ctx); err != nil {
+		return empty, err
+	}
+	defer r.unlock()
+	if record, err := r.recoveryRecord(); err != nil || !record.Configured {
+		return empty, ErrUnavailable
+	}
+	client, profile, err := r.activeVaultClient(ctx)
+	if err != nil {
+		return empty, err
+	}
+	defer client.CloseIdleConnections()
+	token, err := vault.ManagedControllerToken(ctx, client, profile)
+	if err != nil {
+		return empty, err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(r.ctx, 2*time.Second)
+		defer cancel()
+		_ = vault.RevokeVaultToken(cleanup, client, profile, token)
+	}()
+	input := vault.KVRequest{
+		Token: token, Mount: vault.ManagedSecretMount, Path: request.Path,
+		Version: request.Version, Data: request.Data,
+	}
+	return vault.KV(ctx, client, profile, request.Action, input, func() bool { return ctx.Err() == nil })
 }

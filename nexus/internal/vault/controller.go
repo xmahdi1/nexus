@@ -30,6 +30,9 @@ path "nexus/data/*" {
 path "nexus/metadata/*" {
   capabilities = ["read", "list"]
 }
+path "nexus/metadata" {
+  capabilities = ["read", "list"]
+}
 `
 
 func validBootstrapToken(token string) bool {

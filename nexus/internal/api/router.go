@@ -232,6 +232,9 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/setup", vaultSetup.Bootstrap)
 			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/recovery-confirm", vaultSetup.ConfirmRecovery)
 			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/unseal", vaultSetup.Unseal)
+			for _, action := range []string{"list", "metadata", "read", "write"} {
+				r.With(nexusMW.VaultRateLimit).Post("/api/vault/kv/"+action, vaultSetup.KV(action))
+			}
 		}
 		for _, action := range remoteaction.Catalog() {
 			if action.ID == "github-runner" || (managed != nil && strings.HasPrefix(action.ID, "ansible-environment-")) {

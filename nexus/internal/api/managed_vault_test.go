@@ -46,7 +46,8 @@ func TestManagedVaultOwnerRecovery(t *testing.T) {
 		kit.Shares = append(kit.Shares, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{byte(i)}, 32)))
 	}
 	var revision atomic.Uint64
-	var bootstrapCalls, unsealCalls atomic.Int32
+	var bootstrapCalls, completeCalls, unsealCalls atomic.Int32
+	var kvCalls atomic.Int32
 	helper := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/component":
@@ -96,6 +97,19 @@ func TestManagedVaultOwnerRecovery(t *testing.T) {
 			}
 			bootstrapCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "operationId": request.OperationID, "envelope": envelope})
+		case "/v1/vault/complete":
+			var request toolruntime.VaultCompleteRequest
+			var setup models.ManagedVaultSetup
+			if json.NewDecoder(r.Body).Decode(&request) != nil ||
+				database.First(&setup, "id=?", installation).Error != nil ||
+				setup.OperationID != request.OperationID || setup.KeyEnc == "" ||
+				request.RootToken != kit.RootToken || request.First != kit.Shares[0] || request.Second != kit.Shares[1] {
+				t.Error("Vault setup completion lost its private bootstrap material")
+				w.WriteHeader(400)
+				return
+			}
+			completeCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "configured": true})
 		case "/v1/vault/unseal":
 			var request toolruntime.VaultUnsealRequest
 			if json.NewDecoder(r.Body).Decode(&request) != nil || request.First != kit.Shares[0] || request.Second != kit.Shares[1] {
@@ -105,6 +119,18 @@ func TestManagedVaultOwnerRecovery(t *testing.T) {
 			}
 			unsealCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "unsealed": true})
+		case "/v1/vault/kv":
+			var request toolruntime.VaultKVRequest
+			if json.NewDecoder(r.Body).Decode(&request) != nil || request.Action != "write" ||
+				request.Path != "fixture/key" || request.Version == nil || *request.Version != 0 {
+				t.Error("invalid managed Vault secret operation")
+				w.WriteHeader(400)
+				return
+			}
+			kvCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "result": vault.KVResult{
+				Metadata: &vault.KVMetadata{Version: 1},
+			}})
 		default:
 			w.WriteHeader(404)
 		}
@@ -139,8 +165,9 @@ func TestManagedVaultOwnerRecovery(t *testing.T) {
 		OperationID string
 		Recovery    vault.RecoveryKit
 	}
-	if err := json.Unmarshal([]byte(request("POST", "/api/vault/setup", proof, 200)), &result); err != nil ||
-		result.OperationID == "" || result.Recovery.RootToken != kit.RootToken {
+	recovery := request("POST", "/api/vault/setup", proof, 200)
+	if err := json.Unmarshal([]byte(recovery), &result); err != nil ||
+		result.OperationID == "" || len(result.Recovery.Shares) != 3 || strings.Contains(recovery, kit.RootToken) {
 		t.Fatal("owner did not receive the fixture recovery material")
 	}
 	request("POST", "/api/vault/recovery-confirm", fmt.Sprintf(`{"password":"RBAC fixture password","operationId":%q}`, result.OperationID), 204)
@@ -153,7 +180,13 @@ func TestManagedVaultOwnerRecovery(t *testing.T) {
 		t.Fatal("status disclosed recovery material or lost custody confirmation")
 	}
 	request("POST", "/api/vault/unseal", fmt.Sprintf(`{"password":"RBAC fixture password","first":%q,"second":%q}`, kit.Shares[0], kit.Shares[1]), 204)
-	if bootstrapCalls.Load() != 2 || unsealCalls.Load() != 1 {
+	request("POST", "/api/vault/kv/read", `{"path":"fixture/key"}`, 403)
+	request("POST", "/api/vault/kv/write", `{"path":"fixture/key","mount":"foreign","version":0,"dataJson":"{}"}`, 400)
+	request("POST", "/api/vault/kv/write", `{"path":"fixture/key","version":0,"dataJson":"{}"}`, 200)
+	if bootstrapCalls.Load() != 2 || completeCalls.Load() != 1 || unsealCalls.Load() != 1 {
 		t.Fatal("Vault recovery replayed or dispatched an unauthorized operation")
+	}
+	if kvCalls.Load() != 1 {
+		t.Fatal("an unauthorized secret operation reached the helper")
 	}
 }

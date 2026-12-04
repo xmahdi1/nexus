@@ -1687,15 +1687,19 @@ export const api = {
   vaultSetup: {
     status: () => request<{ confirmed: boolean }>('GET', '/vault/setup'),
     bootstrap: (password: string) =>
-      request<{ operationId: string; recovery: { keys_base64: string[]; root_token: string } }>(
-        'POST',
-        '/vault/setup',
-        { password },
-      ),
+      request<{ operationId: string; recovery: { keys_base64: string[] } }>('POST', '/vault/setup', {
+        password,
+      }),
     confirm: (password: string, operationId: string) =>
       request<void>('POST', '/vault/recovery-confirm', { password, operationId }),
     unseal: (password: string, first: string, second: string) =>
       request<void>('POST', '/vault/unseal', { password, first, second }),
+    kv: (action: 'list' | 'metadata' | 'read' | 'write', input: VaultKVInput) =>
+      request<VaultKVResult>('POST', `/vault/kv/${action}`, {
+        path: input.path,
+        version: input.version,
+        dataJson: input.dataJson,
+      }),
   },
   toolSettings: {
     read: async () => {

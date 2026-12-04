@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -168,7 +170,10 @@ func (h *ManagedVaultHandler) Bootstrap(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	audit.MarkResource(r.Context(), "managed_vault_recovery", setup.ID)
-	writeJSON(w, map[string]any{"operationId": setup.OperationID, "recovery": kit}, 200)
+	writeJSON(w, map[string]any{
+		"operationId": setup.OperationID,
+		"recovery":    map[string]any{"keys_base64": kit.Shares},
+	}, 200)
 }
 
 func (h *ManagedVaultHandler) ConfirmRecovery(w http.ResponseWriter, r *http.Request) {
@@ -186,8 +191,19 @@ func (h *ManagedVaultHandler) ConfirmRecovery(w http.ResponseWriter, r *http.Req
 		w.WriteHeader(204)
 		return
 	}
-	if _, err := h.recovery(r, setup, "recover"); err != nil || !h.owner(access) || !h.enabled() {
+	kit, err := h.recovery(r, setup, "recover")
+	if err != nil || !h.owner(access) || !h.enabled() {
 		writeErr(w, "Vault recovery material could not be confirmed.", "vault_setup_unconfirmed", 503)
+		return
+	}
+	err = h.Runtime.CompleteVaultSetup(r.Context(), toolruntime.VaultCompleteRequest{
+		OperationID: setup.OperationID, RootToken: kit.RootToken,
+		VaultUnsealRequest: toolruntime.VaultUnsealRequest{
+			Protocol: toolruntime.Protocol, First: kit.Shares[0], Second: kit.Shares[1],
+		},
+	})
+	if err != nil || !h.owner(access) || !h.enabled() {
+		writeErr(w, "Vault setup could not be confirmed. Refresh and retry.", "vault_setup_unconfirmed", 503)
 		return
 	}
 	updated := h.DB.WithContext(r.Context()).Model(&models.ManagedVaultSetup{}).
@@ -221,4 +237,78 @@ func (h *ManagedVaultHandler) Unseal(w http.ResponseWriter, r *http.Request) {
 	}
 	audit.MarkResource(r.Context(), "managed_vault", h.Installation)
 	w.WriteHeader(204)
+}
+
+func (h *ManagedVaultHandler) KV(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		access, _ := auth.FromContext(r.Context())
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		stopWatching := auth.WatchAccess(r, cancel)
+		defer stopWatching()
+		allowed := func() bool {
+			return access != nil && access.CheckAuthorization != nil && access.AuthorizedNow() &&
+				access.CheckAuthorization() && h.enabled() && ctx.Err() == nil
+		}
+		if !allowed() {
+			writeErr(w, "Vault access is unavailable.", "forbidden", 403)
+			return
+		}
+		var input struct {
+			Path     string `json:"path"`
+			Version  *int   `json:"version,omitempty"`
+			DataJSON string `json:"dataJson,omitempty"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 150000))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+			writeErr(w, "Invalid Vault secret request.", "bad_request", 400)
+			return
+		}
+		data := json.RawMessage(input.DataJSON)
+		defer clear(data)
+		if err := vault.ValidateManagedKV(action, input.Path, input.Version, data); err != nil {
+			writeErr(w, err.Error(), "bad_request", 400)
+			return
+		}
+		digest := sha256.Sum256([]byte(h.Installation + "/" + input.Path))
+		audit.MarkResource(r.Context(), "managed_vault_kv", hex.EncodeToString(digest[:]))
+		if !allowed() {
+			writeErr(w, "Vault access changed.", "forbidden", 403)
+			return
+		}
+		result, err := h.Runtime.VaultKV(ctx, toolruntime.VaultKVRequest{
+			Protocol: toolruntime.Protocol, Action: action, Path: input.Path, Version: input.Version, Data: data,
+		})
+		defer clear(result.Data)
+		afterWrite := func() {
+			audit.MarkRemoteUnknown(r.Context())
+			writeErr(w, "The write is unconfirmed. Read its version before trying again.", "remote_unknown", 502)
+		}
+		if !allowed() {
+			if action == "write" {
+				afterWrite()
+			} else {
+				writeErr(w, "Vault access changed.", "forbidden", 403)
+			}
+			return
+		}
+		switch {
+		case errors.Is(err, vault.ErrNotFound):
+			writeErr(w, "The Vault secret was not found.", "vault_not_found", 404)
+		case errors.Is(err, vault.ErrConflict):
+			writeErr(w, "Refresh the secret version before writing again.", "vault_conflict", 409)
+		case errors.Is(err, vault.ErrDenied):
+			writeErr(w, "Vault denied this operation.", "vault_denied", 403)
+		case err != nil:
+			if action == "write" {
+				afterWrite()
+			} else {
+				writeErr(w, "Vault is unavailable.", "vault_unavailable", 502)
+			}
+		default:
+			writeJSON(w, vaultKVResponse(result, action), 200)
+		}
+	}
 }

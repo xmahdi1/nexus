@@ -198,6 +198,11 @@ func init() {
 	for _, path := range []string{"/api/vault/setup", "/api/vault/recovery-confirm", "/api/vault/unseal"} {
 		register("POST", path, "global", "settings.manage integrations.manage")
 	}
+	for _, action := range []string{"list", "metadata"} {
+		register("POST", "/api/vault/kv/"+action, "global", "integrations.manage secrets.use secrets.metadata.read")
+	}
+	register("POST", "/api/vault/kv/read", "global", "integrations.manage secrets.use secrets.reveal")
+	register("POST", "/api/vault/kv/write", "global", "integrations.manage secrets.use secrets.create")
 	self("GET", "/api/version")
 	for _, action := range remoteaction.Catalog() {
 		register("POST", "/api/servers/{id}/operations/"+action.Route, "server", strings.Join(action.Permissions, " "))
