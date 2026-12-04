@@ -20,7 +20,8 @@ RUN CGO_ENABLED=1 go build -trimpath -tags production \
     -o nexus ./cmd/nexus
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata python3
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata python3 \
+    'busybox>=1.37.0-r32' 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 RUN addgroup -g 1000 nexus && adduser -D -u 1000 -G nexus nexus
 WORKDIR /app
 COPY --from=backend /build/nexus .

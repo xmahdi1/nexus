@@ -35,8 +35,18 @@ try {
   await page.getByRole('heading', { name: 'Your administrator account', exact: true }).waitFor();
   await capture('welcome');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByRole('link', { name: 'Open security settings', exact: true }).click();
-  await page.waitForURL('**/settings#security');
+  await Promise.all([
+    page.waitForFunction(() => location.pathname === '/settings' && location.hash === '#security'),
+    page.getByRole('link', { name: 'Open security settings', exact: true }).click(),
+  ]);
+  await page.waitForFunction(() => {
+    const section = document.getElementById('security');
+    const workspace = section?.closest('main');
+    if (!section || !workspace) return false;
+    const top = section.getBoundingClientRect().top;
+    const bounds = workspace.getBoundingClientRect();
+    return top >= bounds.top && top < bounds.bottom;
+  });
   await page.getByRole('link', { name: 'Getting started', exact: true }).click();
   await page.getByRole('button', { name: 'Step 3 Choose tools' }).click();
   const inventory = page.getByLabel('Enable Server inventory', { exact: true });
