@@ -314,6 +314,7 @@ def first_run(installation, env):
                     timeout=90,
                 )
                 if "NEXUS_LAB_COLLECTION" in fixture_env:
+                    check_runtime_restart(installation, env)
                     check_collection(installation, lock)
             finally:
                 server.shutdown()
@@ -332,6 +333,25 @@ def first_run(installation, env):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+
+
+def check_runtime_restart(installation, env):
+    compose = ["docker", "compose", "-f", str(installation / "compose.yaml")]
+    subprocess.run(compose + ["restart", "tools-runtime"], env=env, check=True, timeout=30)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        result = subprocess.run(
+            compose + ["exec", "-T", "nexus", "/app/nexus", "runtime-health"],
+            env=env,
+            capture_output=True,
+            check=False,
+            timeout=7,
+        )
+        if result.returncode == 0:
+            print("The managed helper restarted with the Vault setup receipt intact.")
+            return
+        time.sleep(0.25)
+    raise RuntimeError("The managed helper did not restart after Vault setup.")
 
 
 def check_collection(installation, lock):

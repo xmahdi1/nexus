@@ -1406,8 +1406,12 @@ try {
   await infraDocs.getByLabel('Owner', { exact: true }).fill('Operations team');
   await infraDocs.getByLabel('Environment', { exact: true }).fill('lab');
   await infraDocs.getByRole('button', { name: 'Save notes', exact: true }).click();
+  const updatedReport = infraDocs
+    .locator('pre')
+    .filter({ hasText: 'Restart only during the maintenance window.' });
+  await updatedReport.waitFor({ state: 'attached' });
   await infraDocs.getByText('View report text', { exact: true }).click();
-  await infraDocs.getByText('Restart only during the maintenance window.', { exact: false }).waitFor();
+  await updatedReport.waitFor();
   const downloadPromise = ownerPage.waitForEvent('download');
   await infraDocs.getByRole('button', { name: 'Download Markdown', exact: true }).click();
   assert.equal((await downloadPromise).suggestedFilename(), 'nexus-inventory.md');

@@ -111,7 +111,7 @@ func privateFileOwnedBy(info os.FileInfo, uid uint32) bool {
 }
 
 func recordName(name string) bool {
-	return name == "installation.json" || name == "tools.json" || name == "vault-bootstrap.json" ||
+	return name == "installation.json" || name == "tools.json" || name == vaultBootstrapFile ||
 		(strings.HasPrefix(name, "job-") && strings.HasSuffix(name, ".json") && operationID.MatchString(strings.TrimSuffix(strings.TrimPrefix(name, "job-"), ".json")))
 }
 
@@ -213,7 +213,12 @@ func (s *receiptStore) jobs() ([]string, error) {
 			if err != nil || !s.privateFile(info) || info.Size() > maxReceipt || s.root.Remove(name) != nil || s.dir.Sync() != nil {
 				return nil, ErrUnavailable
 			}
-		} else if name != "lock" && name != "installation.json" && name != "tools.json" {
+		} else if recordName(name) {
+			info, err := s.root.Lstat(name)
+			if err != nil || !s.privateFile(info) || info.Size() > maxReceipt {
+				return nil, ErrUnavailable
+			}
+		} else if name != "lock" {
 			// Only private, typed atomic-write leftovers are reclaimable.
 			// Keep any other entry for inspection instead of adopting it.
 			return nil, ErrUnavailable

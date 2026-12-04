@@ -28,6 +28,9 @@ func TestReceiptsSurviveRestartAndRejectAnotherWriterOrInstallation(t *testing.T
 	if err := store.write("job-"+id+".json", map[string]string{"invocation": "preserved"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.write(vaultBootstrapFile, vaultBootstrapRecord{Installation: installation, Operation: nonce(t)}); err != nil {
+		t.Fatal(err)
+	}
 	store.close()
 	if other, err := openReceiptStore(path, nonce(t), uint32(os.Geteuid())); err == nil {
 		other.close()
@@ -42,7 +45,7 @@ func TestReceiptsSurviveRestartAndRejectAnotherWriterOrInstallation(t *testing.T
 	if err != nil || string(data) != `{"invocation":"preserved"}` {
 		t.Fatal("durable identity was lost", err)
 	}
-	for _, name := range []string{"lock", "installation.json", "job-" + id + ".json"} {
+	for _, name := range []string{"lock", "installation.json", vaultBootstrapFile, "job-" + id + ".json"} {
 		info, err := os.Lstat(filepath.Join(path, name))
 		if err != nil || !store.privateFile(info) {
 			t.Fatal("state file is not private", name, err)
