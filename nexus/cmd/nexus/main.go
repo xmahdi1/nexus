@@ -59,7 +59,11 @@ func main() {
 	}
 
 	if len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
-		if err := json.NewEncoder(os.Stdout).Encode(buildinfo.Current()); err != nil {
+		info := struct {
+			buildinfo.Info
+			DatabaseSchema int `json:"databaseSchema"`
+		}{buildinfo.Current(), db.SchemaVersion()}
+		if err := json.NewEncoder(os.Stdout).Encode(info); err != nil {
 			log.Fatal(err)
 		}
 		return

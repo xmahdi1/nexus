@@ -275,7 +275,10 @@ def first_run(installation, env):
                                 self.send_header(k, v)
                         self.send_header("Content-Length", str(len(data)))
                         self.end_headers()
-                        self.wfile.write(data)
+                        try:
+                            self.wfile.write(data)
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
                     finally:
                         connection.close()
 
