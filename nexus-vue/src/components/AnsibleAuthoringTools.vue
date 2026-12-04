@@ -45,18 +45,25 @@ const sourceChoices = computed(() =>
   ),
 );
 const source = computed(() => props.serverId || sourceHost.value);
+const sharedSource = computed(
+  () =>
+    !props.serverId && ['github.projects.read', 'github.actions.read', 'secrets.use'].every((p) => can(p)),
+);
 const importable = computed(
   () =>
     editable.value &&
-    (props.serverId ? can('github.projects.read', props.serverId) : sourceChoices.value.length > 0) &&
+    (props.serverId
+      ? can('github.projects.read', props.serverId)
+      : sharedSource.value || sourceChoices.value.length > 0) &&
     can('secrets.use', props.serverId) &&
     can('secrets.create', props.serverId),
 );
 const canReadSource = computed(
   () =>
     importable.value &&
-    !!source.value &&
-    (!!props.serverId || sourceChoices.value.some(({ id }) => id === source.value)),
+    (source.value
+      ? !!props.serverId || sourceChoices.value.some(({ id }) => id === source.value)
+      : sharedSource.value),
 );
 const checks = computed(() => checkAnsibleBundle(props.bundle));
 function clear() {
@@ -275,15 +282,12 @@ async function importRevision() {
     <details v-if="importable" class="border rounded p-3 space-y-3">
       <summary>Import files from GitHub</summary>
       <p class="text-sm">
-        Use a repository App connection with Contents read and the github-projects-reader role. Enter an exact
-        commit SHA and one path per line. Regular files only; no symlinks, submodules, hidden paths or
-        ansible.cfg. Limits: 32 files, 16 KiB per file, 32 KiB combined. The repository tree must fit the
-        bounded GitHub response.
+        Use a GitHub App with Contents read. Enter a commit SHA and one file path per line.
       </p>
-      <label v-if="!serverId" class="block text-sm">
-        Source server
+      <label v-if="!serverId && sourceChoices.length" class="block text-sm">
+        Connection scope
         <select v-model="sourceHost" :disabled="busy" class="block w-full border rounded bg-background p-2">
-          <option value="">Choose a source server</option>
+          <option value="">{{ sharedSource ? 'Shared connections' : 'Choose a server scope' }}</option>
           <option v-for="server in sourceChoices" :key="server.id" :value="server.id">
             {{ server.name }}
           </option>

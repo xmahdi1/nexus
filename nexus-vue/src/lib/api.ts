@@ -1249,6 +1249,10 @@ function responseError(res: Response, data: any): Error {
   return Object.assign(new Error(message), data, { message, operationId, status: res.status });
 }
 
+function githubBase(server: string) {
+  return server ? `/servers/${encodeURIComponent(server)}/github` : '/automation/github';
+}
+
 function ansibleBase(server: string) {
   return server ? `/servers/${encodeURIComponent(server)}/ansible` : '/automation/ansible';
 }
@@ -1263,8 +1267,7 @@ function inventoryDocumentPath(serverId: string, resourceId?: string): string {
 
 export const api = {
   githubOrganizations: {
-    list: (sid: string) =>
-      request<GitHubOrganization[]>('GET', `/servers/${encodeURIComponent(sid)}/github/organizations`),
+    list: (sid: string) => request<GitHubOrganization[]>('GET', `${githubBase(sid)}/organizations`),
     create: (
       sid: string,
       input: {
@@ -1274,112 +1277,93 @@ export const api = {
         installationId: number;
         privateKey: string;
       },
-    ) =>
-      request<GitHubOrganization>('POST', `/servers/${encodeURIComponent(sid)}/github/organizations`, input),
+    ) => request<GitHubOrganization>('POST', `${githubBase(sid)}/organizations`, input),
     disable: (sid: string, id: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/github/organizations/${encodeURIComponent(id)}/disable`,
-      ),
+      request<void>('POST', `${githubBase(sid)}/organizations/${encodeURIComponent(id)}/disable`),
     history: (sid: string) =>
-      request<GitHubOrganizationChange[]>(
-        'GET',
-        `/servers/${encodeURIComponent(sid)}/github/organization-changes`,
-      ),
+      request<GitHubOrganizationChange[]>('GET', `${githubBase(sid)}/organization-changes`),
     runners: (sid: string, id: string, page = 1) =>
       request<{ total_count: number; runners: GitHubProviderRunner[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/organizations/${encodeURIComponent(id)}/runners?page=${page}`,
+        `${githubBase(sid)}/organizations/${encodeURIComponent(id)}/runners?page=${page}`,
       ),
     remove: (sid: string, id: string, requestId: string, runnerId: number, name: string) =>
       request<GitHubOrganizationResult>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/organizations/${encodeURIComponent(id)}/runners/remove`,
+        `${githubBase(sid)}/organizations/${encodeURIComponent(id)}/runners/remove`,
         { requestId, runnerId, name },
       ),
     registration: (sid: string, id: string, requestId: string) =>
       request<GitHubOrganizationResult>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/organizations/${encodeURIComponent(id)}/registration-token`,
+        `${githubBase(sid)}/organizations/${encodeURIComponent(id)}/registration-token`,
         { requestId },
       ),
   },
   githubActions: {
     webhook: (sid: string, id: string) =>
-      request<GitHubWebhookInfo>(
-        'GET',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/webhook`,
-      ),
+      request<GitHubWebhookInfo>('GET', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/webhook`),
     rotateWebhook: (sid: string, id: string) =>
       request<{ webhook: GitHubWebhookInfo; secret: string }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/webhook`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/webhook`,
       ),
     disableWebhook: (sid: string, id: string) =>
-      request<void>(
-        'DELETE',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/webhook`,
-      ),
+      request<void>('DELETE', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/webhook`),
     webhookEvents: (sid: string, id: string) =>
       request<GitHubRunObservation[]>(
         'GET',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/events`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/events`,
       ),
-    changes: (sid: string) =>
-      request<GitHubChange[]>('GET', `/servers/${encodeURIComponent(sid)}/github/changes`),
+    changes: (sid: string) => request<GitHubChange[]>('GET', `${githubBase(sid)}/changes`),
     providerRunners: (sid: string, id: string, page = 1) =>
       request<{ total_count: number; runners: GitHubProviderRunner[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/provider-runners?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/provider-runners?page=${page}`,
       ),
     removeProviderRunner: (sid: string, id: string, requestId: string, runnerId: number, name: string) =>
       request<{ change: GitHubChange; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/provider-runners/remove`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/provider-runners/remove`,
         { requestId, runnerId, name },
       ),
     workflowFile: (sid: string, id: string, branch: string, path: string) =>
       request<GitHubWorkflowFile>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/workflow-file`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflow-file`,
         { branch, path },
       ),
     publishWorkflow: (sid: string, id: string, input: GitHubWorkflowEdit) =>
       request<{ change: GitHubChange; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/workflow-change`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflow-change`,
         input,
       ),
     run: (sid: string, id: string, run: number) =>
-      request<GitHubRun>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}`,
-      ),
+      request<GitHubRun>('POST', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}`),
     artifacts: (sid: string, id: string, run: number, page = 1) =>
       request<{ total_count: number; artifacts: GitHubArtifact[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/artifacts?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/artifacts?page=${page}`,
       ),
     jobLog: (sid: string, id: string, run: number, job: number) =>
       request<{ content: string; redacted: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/jobs/${job}/logs`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/jobs/${job}/logs`,
       ),
     artifactDownload: (sid: string, id: string, run: number, artifact: number) =>
       downloadFile(
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/artifacts/${artifact}/download`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/artifacts/${artifact}/download`,
         'POST',
       ),
-    cancellations: (sid: string) =>
-      request<GitHubCancellation[]>('GET', `/servers/${encodeURIComponent(sid)}/github/cancellations`),
+    cancellations: (sid: string) => request<GitHubCancellation[]>('GET', `${githubBase(sid)}/cancellations`),
     cancelRun: (sid: string, id: string, run: number, requestId: string, runAttempt: number) =>
       request<{ cancellation: GitHubCancellation; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/cancel`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/cancel`,
         { requestId, runAttempt },
       ),
-    connections: (sid: string) =>
-      request<GitHubConnection[]>('GET', `/servers/${encodeURIComponent(sid)}/github/connections`),
+    connections: (sid: string) => request<GitHubConnection[]>('GET', `${githubBase(sid)}/connections`),
     create: (
       sid: string,
       input: {
@@ -1390,29 +1374,25 @@ export const api = {
         installationId: number;
         privateKey: string;
       },
-    ) => request<GitHubConnection>('POST', `/servers/${encodeURIComponent(sid)}/github/connections`, input),
+    ) => request<GitHubConnection>('POST', `${githubBase(sid)}/connections`, input),
     disable: (sid: string, id: string) =>
-      request<void>(
-        'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/disable`,
-      ),
+      request<void>('POST', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/disable`),
     workflows: (sid: string, id: string, page: number) =>
       request<{ total_count: number; workflows: GitHubWorkflow[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/workflows?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflows?page=${page}`,
       ),
     runs: (sid: string, id: string, page: number) =>
       request<{ total_count: number; workflow_runs: GitHubRun[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs?page=${page}`,
       ),
     jobs: (sid: string, id: string, run: number, page: number) =>
       request<{ total_count: number; jobs: GitHubJob[] }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/runs/${run}/jobs?page=${page}`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs/${run}/jobs?page=${page}`,
       ),
-    history: (sid: string) =>
-      request<GitHubSubmission[]>('GET', `/servers/${encodeURIComponent(sid)}/github/dispatches`),
+    history: (sid: string) => request<GitHubSubmission[]>('GET', `${githubBase(sid)}/dispatches`),
     dispatch: (
       sid: string,
       id: string,
@@ -1420,7 +1400,7 @@ export const api = {
     ) =>
       request<{ submission: GitHubSubmission; automaticRetryAllowed: false }>(
         'POST',
-        `/servers/${encodeURIComponent(sid)}/github/connections/${encodeURIComponent(id)}/dispatch`,
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/dispatch`,
         input,
       ),
   },

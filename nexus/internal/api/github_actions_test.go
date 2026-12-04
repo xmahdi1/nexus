@@ -24,6 +24,10 @@ func TestGitHubConnectionsRequireExplicitScopesAndNeverRevealCredentials(t *test
 		}
 	}
 	grant("github-actions-reader")
+	shared := "/api/automation/github/connections"
+	if r := policyRequest(router, cookie, "GET", shared, ""); r.Code != 403 {
+		t.Fatal("server permissions reached the shared GitHub route", r.Code)
+	}
 	row := githubactions.Connection{ID: strings.Repeat("a", 32), ServerID: "dev", Owner: "fixture", Name: "repository", RepositoryID: 123, ClientID: "Iv1.fixture", InstallationID: 42, ConfigEnc: "private-fixture-ciphertext", CreatedBy: actor, CreatedAt: time.Now().UTC()}
 	if err := database.Create(&row).Error; err != nil {
 		t.Fatal(err)
@@ -34,6 +38,15 @@ func TestGitHubConnectionsRequireExplicitScopesAndNeverRevealCredentials(t *test
 	}
 	if r := policyRequest(router, cookie, "GET", "/api/servers/prod/github/connections", ""); r.Code != 404 {
 		t.Fatal("scope bypass", r.Code)
+	}
+	if err := database.Create(&authorization.Grant{
+		ID: "github-http-shared-reader", PrincipalID: actor, PrincipalKind: "user", RoleID: "github-actions-reader",
+		ScopeType: "global", CreatedBy: actor, CreatedAt: time.Now().UTC(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if r := policyRequest(router, cookie, "GET", shared, ""); r.Code != 200 || strings.TrimSpace(r.Body.String()) != "[]" {
+		t.Fatal("shared GitHub route exposed server-scoped metadata", r.Code)
 	}
 	if r := policyRequest(router, cookie, "POST", base+"/connections/"+row.ID+"/dispatch", `{"requestId":"`+strings.Repeat("b", 32)+`","workflowId":7,"ref":"main","inputs":{}}`); r.Code != 403 {
 		t.Fatal("implicit workflow dispatch", r.Code)

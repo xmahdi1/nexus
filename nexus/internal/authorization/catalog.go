@@ -80,6 +80,11 @@ func registerAnsible(method, path, permissions string) {
 	sharedPermissions := strings.ReplaceAll(permissions, " github.projects.read", "")
 	register(method, "/api/automation/ansible"+strings.TrimPrefix(path, "/api/servers/{id}/ansible"), "global", sharedPermissions)
 }
+func registerGitHub(method, path, permissions string) {
+	register(method, path, "server", permissions)
+	shared := "/api/automation/github" + strings.TrimPrefix(path, "/api/servers/{id}/github")
+	register(method, shared, "global", strings.TrimPrefix(permissions, "servers.read "))
+}
 func self(method, path string) {
 	Policies = append(Policies, Policy{Method: method, Path: path, Self: true})
 }
@@ -110,7 +115,7 @@ func init() {
 		{"POST", "/api/servers/{id}/github/organizations/{organizationId}/registration-token", "servers.read github.organizations.runners.register secrets.use secrets.reveal"},
 		{"GET", "/api/servers/{id}/github/organization-changes", "servers.read github.organizations.read"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerGitHub(route.method, route.path, route.permissions)
 	}
 	for _, route := range []struct{ method, path, permissions string }{
 		{"GET", "/api/servers/{id}/github/connections/{connectionId}/webhook", "servers.read github.webhooks.manage"},
@@ -137,7 +142,7 @@ func init() {
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/artifacts/{artifactId}/download", "servers.read github.actions.artifacts.read secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/jobs/{jobId}/logs", "servers.read github.actions.logs.read secrets.use"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerGitHub(route.method, route.path, route.permissions)
 	}
 
 	for _, route := range []struct{ method, path, permissions string }{

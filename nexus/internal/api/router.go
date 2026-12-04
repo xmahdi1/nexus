@@ -128,6 +128,8 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/jobs/{jobId}/logs", "job-log"},
 		} {
 			r.Method(route.method, route.path, nexusMW.AnsibleRateLimit(githubH.Serve(route.action)))
+			shared := "/api/automation/github" + strings.TrimPrefix(route.path, "/api/servers/{id}/github")
+			r.Method(route.method, shared, nexusMW.AnsibleRateLimit(githubH.Serve(route.action)))
 		}
 		ansibleRuntime := managed
 		ansiblePath := func(path string) string { return path }

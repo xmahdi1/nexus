@@ -113,6 +113,43 @@ func TestConnectionEncryptionAndDispatchNeverReplay(t *testing.T) {
 	}
 }
 
+func TestSharedGitHubConnectionsRequireGlobalPermission(t *testing.T) {
+	service, access, input, _ := serviceFixture(t)
+	ctx := t.Context()
+	if _, err := service.Create(ctx, access, "", input); !errors.Is(err, ErrDenied) {
+		t.Fatal("a server-scoped grant authorized a shared connection", err)
+	}
+	if err := service.DB.Create(&authorization.Grant{
+		ID: "shared-github", PrincipalID: access.User.ID, PrincipalKind: "user", RoleID: "github-connections",
+		ScopeType: "global", CreatedBy: access.User.ID, CreatedAt: time.Now().UTC(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	shared, err := service.Create(ctx, access, "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := service.Create(ctx, access, "build", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for scope, want := range map[string]string{"": shared.ID, "build": scoped.ID} {
+		rows, err := service.List(access, scope)
+		if err != nil || len(rows) != 1 || rows[0].ID != want {
+			t.Fatalf("scope %q exposed a different connection: %v", scope, err)
+		}
+		if _, _, err := service.connection(scope, want); err != nil {
+			t.Fatalf("credential bound to scope %q did not open: %v", scope, err)
+		}
+	}
+	if _, _, err := service.connection("", scoped.ID); !errors.Is(err, ErrDenied) {
+		t.Fatal("shared scope opened a server connection", err)
+	}
+	if _, err := nexuscrypto.DecryptGitHubPayload(service.Key, "connection", shared.ID, "build", shared.ConfigEnc); err == nil {
+		t.Fatal("shared GitHub credential opened with a server binding")
+	}
+}
+
 func TestHistoryRetiresOnlyUnclaimedPreparedRequestsWithoutReplay(t *testing.T) {
 	s, a, input, writes := serviceFixture(t)
 	connection, err := s.Create(context.Background(), a, "build", input)

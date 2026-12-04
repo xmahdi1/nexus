@@ -47,7 +47,7 @@ func (s *Service) ImportRevision(ctx context.Context, a *auth.Access, server, pr
 	sourceServer := server
 	if server == "" {
 		sourceServer = input.SourceServerID
-		if !idPattern.MatchString(sourceServer) {
+		if sourceServer != "" && !idPattern.MatchString(sourceServer) {
 			return Revision{}, ErrInput
 		}
 	} else if input.SourceServerID != "" && input.SourceServerID != server {
@@ -56,7 +56,7 @@ func (s *Service) ImportRevision(ctx context.Context, a *auth.Access, server, pr
 	if err := s.require(a, sourceServer, true, "github.projects.read", "secrets.use"); err != nil {
 		return Revision{}, err
 	}
-	if server == "" {
+	if server == "" && sourceServer != "" {
 		if err := s.require(a, sourceServer, false, "servers.read"); err != nil {
 			return Revision{}, err
 		}

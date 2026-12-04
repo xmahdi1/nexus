@@ -174,7 +174,7 @@ func (s *Service) createRevision(a *auth.Access, server, project string, bundle 
 			if err := inside.require(a, source.ServerID, true, "github.projects.read", "secrets.use"); err != nil {
 				return err
 			}
-			if server == "" {
+			if server == "" && source.ServerID != "" {
 				if err := inside.require(a, source.ServerID, false, "servers.read"); err != nil {
 					return err
 				}
