@@ -8,6 +8,7 @@ export function useWorkspaceServer(permitted: (id: string) => boolean, permitLoc
   const router = useRouter();
   const servers = ref<Server[]>([]);
   const loaded = ref(false);
+  const switching = ref(false);
   const error = ref('');
   const requested = computed(() => (typeof route.query.server === 'string' ? route.query.server : ''));
   const choices = computed(() =>
@@ -16,17 +17,35 @@ export function useWorkspaceServer(permitted: (id: string) => boolean, permitLoc
   const local = computed(() => permitLocal?.() ?? false);
   const selected = computed({
     get() {
+      if (switching.value) return '';
       if (!requested.value) return local.value ? 'nexus' : (choices.value[0]?.id ?? '');
       if (requested.value === 'nexus' && local.value) return 'nexus';
       return choices.value.some((server) => server.id === requested.value) ? requested.value : '';
     },
     set(server: string) {
-      void router.replace({ query: { server: server || undefined } });
+      void selectServer(server);
     },
   });
-  const unavailable = computed(() => loaded.value && !!requested.value && !selected.value);
+  const unavailable = computed(
+    () => !switching.value && loaded.value && !!requested.value && !selected.value,
+  );
   let generation = 0;
+  let navigation = 0;
   let alive = true;
+
+  async function selectServer(server: string) {
+    const version = ++navigation;
+    switching.value = true;
+    error.value = '';
+    try {
+      await router.replace({ query: { server: server || undefined } });
+    } catch (cause) {
+      if (alive && version === navigation)
+        error.value = cause instanceof Error ? cause.message : 'Could not change the selected server.';
+    } finally {
+      if (alive && version === navigation) switching.value = false;
+    }
+  }
 
   async function load() {
     const version = ++generation;

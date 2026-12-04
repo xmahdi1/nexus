@@ -4,10 +4,11 @@ import { test } from 'node:test';
 import { computed, effectScope, reactive, ref } from 'vue';
 import ts from 'typescript';
 
-test('workspace links retain the requested server and clear it immediately when access changes', async () => {
+test('workspace selection waits for navigation and honors revoked access', async () => {
   const permissions = ref(new Set(['one', 'two']));
   const route = reactive({ query: { server: 'one', operation: 'old-operation' } });
   let release;
+  let finishNavigation;
   let dispose;
   globalThis.__workspaceServer = {
     computed,
@@ -16,7 +17,12 @@ test('workspace links retain the requested server and clear it immediately when 
     onUnmounted: (callback) => (dispose = callback),
     router: {
       replace(next) {
-        Object.assign(route, next);
+        return new Promise((resolve) => {
+          finishNavigation = () => {
+            Object.assign(route, next);
+            resolve();
+          };
+        });
       },
     },
     api: {
@@ -48,12 +54,16 @@ test('workspace links retain the requested server and clear it immediately when 
     release([{ id: 'one' }, { id: 'two' }, { id: 'hidden' }]);
     await request;
     assert.equal(workspace.selected.value, 'one');
-    permissions.value.delete('one');
-    assert.equal(workspace.selected.value, '', 'do not switch a revoked deep link to another host');
-    assert.equal(workspace.unavailable.value, true);
     workspace.selected.value = 'two';
+    assert.equal(workspace.selected.value, '', 'close the old workspace while navigation checks access');
+    assert.equal(workspace.unavailable.value, false);
+    finishNavigation();
+    await Promise.resolve();
     assert.deepEqual(route.query, { server: 'two' }, 'the previous operation must stay scoped to its host');
     assert.equal(workspace.selected.value, 'two');
+    permissions.value = new Set(['one']);
+    assert.equal(workspace.selected.value, '', 'do not switch a revoked deep link to another host');
+    assert.equal(workspace.unavailable.value, true);
     const late = workspace.load();
     dispose();
     release([]);
