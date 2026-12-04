@@ -35,18 +35,20 @@ class DeploymentTests(unittest.TestCase):
     def test_managed_install_mounts_docker_only_in_the_helper(self):
         helper = "sha256:" + "a" * 64
         worker = "sha256:" + "b" * 64
+        vault = "sha256:" + "c" * 64
         with tempfile.TemporaryDirectory() as directory:
             config_root = Path(directory) / "runtime"
             with patch.object(deploy.os, "getuid", return_value=1000):
                 execute = MagicMock()
                 mounts = deploy.managed_tools_mounts(
-                    execute, config_root, "/var/run/docker.sock", helper, worker, 1000, 1000
+                    execute, config_root, "/var/run/docker.sock", helper, worker, vault, 1000, 1000
                 )
             args = execute.call_args.args[0]
             config = json.loads(execute.call_args.kwargs["stdin"])
             self.assertNotIn("/var/run/docker.sock", " ".join(args))
             self.assertNotIn(config["installationId"], " ".join(args))
             self.assertEqual(config["toolsImage"], worker)
+            self.assertEqual(config["vaultImage"], vault)
             self.assertEqual(config["collectionsDir"], str(config_root / "collections"))
             compose = yaml.safe_load("services:\n  nexus:\n    volumes:\n" + mounts)
             services = compose["services"]

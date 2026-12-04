@@ -21,9 +21,6 @@ RELEASE_IMAGE = "ghcr.io/xmahdi1/nexus"
 RELEASE_IDENTITY = "https://github.com/xmahdi1/nexus/.github/workflows/release.yml@refs/heads/main"
 RELEASE_ISSUER = "https://token.actions.githubusercontent.com"
 DEFAULT_RELEASE = "0.1.0-rc.1"
-VAULT_RUNTIME_IMAGE = (
-    "hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6"
-)
 DIGEST = r"sha256:[a-f0-9]{64}"
 RELEASE_TAG = (
     r"(?:latest|edge|sha-[a-f0-9]{40}|"
@@ -82,13 +79,13 @@ def private_write(path, data, mode=0o600):
         os.fsync(output.fileno())
 
 
-def managed_tools_mounts(command, root, socket, helper, worker, uid, gid):
+def managed_tools_mounts(command, root, socket, helper, worker, vault, uid, gid):
     """Provision private installation files in the local Docker UID namespace."""
     if not re.fullmatch(r"/[A-Za-z0-9._/-]+", socket):
         raise RuntimeError(
             "The managed runtime requires a local Docker socket at a plain absolute path."
         )
-    if not re.fullmatch(DIGEST, helper) or not re.fullmatch(DIGEST, worker):
+    if not all(re.fullmatch(DIGEST, image) for image in (helper, worker, vault)):
         raise RuntimeError("Could not identify the managed runtime images.")
     if uid <= 0 or gid <= 0 or any(character in str(root) for character in ",\r\n"):
         raise RuntimeError(
@@ -104,7 +101,7 @@ def managed_tools_mounts(command, root, socket, helper, worker, uid, gid):
         "apiUid": uid,
         "apiGid": gid,
         "toolsImage": worker,
-        "vaultImage": VAULT_RUNTIME_IMAGE,
+        "vaultImage": vault,
         "collectionsDir": str(root / "collections"),
         "vaultDir": str(root / "vault"),
     }
@@ -328,7 +325,7 @@ def main():
     ):
         raise RuntimeError("The old process must remain stopped during migration and cutover.")
     os.umask(0o077)
-    helper = worker = None
+    managed_images = {}
     if options.release:
         image = pull_release(command, options.release)
     elif options.image:
@@ -341,32 +338,30 @@ def main():
             source = Path(workspace) / "source"
             command([sys.executable, str(ROOT / "scripts/ci/export_source.py"), str(source)])
             command(["docker", "build", "-t", tag, str(source)])
-            for target in ("helper", "runtime"):
-                component = tag + "-" + target
+            for name, recipe, target in (
+                ("helper", "Dockerfile.tools", ["--target", "helper"]),
+                ("worker", "Dockerfile.tools", ["--target", "runtime"]),
+                ("vault", "Dockerfile.vault", []),
+            ):
+                component = tag + "-" + name
                 command(
                     [
                         "docker",
                         "build",
-                        "--target",
-                        target,
+                        *target,
                         "-f",
-                        str(source / "Dockerfile.tools"),
+                        str(source / recipe),
                         "-t",
                         component,
                         str(source),
                     ]
                 )
-                component_id = command(
+                managed_images[name] = command(
                     ["docker", "image", "inspect", "--format", "{{.Id}}", component], capture=True
                 ).stdout.strip()
-                if target == "helper":
-                    helper = component_id
-                else:
-                    worker = component_id
         image = command(
             ["docker", "image", "inspect", "--format", "{{.Id}}", tag], capture=True
         ).stdout.strip()
-        command(["docker", "pull", VAULT_RUNTIME_IMAGE], capture=True, timeout=240)
     if not re.fullmatch(DIGEST, image) and not (
         options.release and re.fullmatch(rf"{re.escape(RELEASE_IMAGE)}@{DIGEST}", image)
     ):
@@ -472,13 +467,14 @@ services:
       - ./data:/data
       - ./.env:/app/.env
 '''
-    if helper is not None:
+    if managed_images:
         compose += managed_tools_mounts(
             command,
             destination / "runtime",
             endpoint.removeprefix("unix://"),
-            helper,
-            worker,
+            managed_images["helper"],
+            managed_images["worker"],
+            managed_images["vault"],
             runtime_uid,
             runtime_gid,
         )
@@ -506,7 +502,7 @@ services:
                 if response.status == 200:
                     app_ready = True
                     if (
-                        helper is None
+                        not managed_images
                         or command(
                             base + ["exec", "-T", "nexus", "/app/nexus", "runtime-health"],
                             capture=True,
@@ -519,7 +515,7 @@ services:
             pass
         time.sleep(0.5)
     else:
-        if app_ready and helper is not None:
+        if app_ready and managed_images:
             raise RuntimeError("Nexus started, but the managed tools helper did not respond.")
         raise RuntimeError(
             "Nexus did not become ready. Inspect this installation before retrying; the old database was not modified."

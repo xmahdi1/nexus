@@ -68,6 +68,7 @@ jobs:
           docker build -t nexus:ci-current "$RUNNER_TEMP/nexus-source"
           docker build --target helper -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-helper "$RUNNER_TEMP/nexus-source"
           docker build -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools "$RUNNER_TEMP/nexus-source"
+          docker build -f "$RUNNER_TEMP/nexus-source/Dockerfile.vault" -t nexus:ci-vault "$RUNNER_TEMP/nexus-source"
           docker build --target ssh-fixture -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-ssh "$RUNNER_TEMP/nexus-source"
       - name: Guided installation, cold schema8 fixture and image recovery
         env:
