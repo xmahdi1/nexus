@@ -234,6 +234,51 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(argparse.ArgumentTypeError):
             deploy.release_reference("other.example/nexus:latest")
 
+    def test_release_tools_are_pulled_by_signed_native_binding(self):
+        image = deploy.release_reference("sha256:" + "a" * 64)
+        bindings = dict(
+            zip(deploy.COMPONENTS, ["sha256:" + char * 64 for char in "bcd"], strict=True)
+        )
+        image_ids = dict(
+            zip(deploy.COMPONENTS, ["sha256:" + char * 64 for char in "ef1"], strict=True)
+        )
+        outputs = [
+            json.dumps({deploy.COMPANION_LABEL: json.dumps(bindings)}),
+            "linux/arm64",
+        ]
+        for component in deploy.COMPONENTS:
+            outputs.extend(["", "linux/arm64 " + image_ids[component]])
+        execute = MagicMock(side_effect=[MagicMock(stdout=output) for output in outputs])
+        self.assertEqual(deploy.release_companions(execute, image), image_ids)
+        pulls = [
+            call.args[0]
+            for call in execute.call_args_list
+            if call.args[0][:2] == ["docker", "pull"]
+        ]
+        self.assertEqual(
+            pulls,
+            [
+                ["docker", "pull", "--platform", "linux/arm64", deploy.RELEASE_IMAGE + "@" + digest]
+                for digest in bindings.values()
+            ],
+        )
+
+    def test_release_tools_refuse_external_or_partial_bindings(self):
+        image = deploy.release_reference("sha256:" + "a" * 64)
+        execute = MagicMock(
+            return_value=MagicMock(
+                stdout=json.dumps(
+                    {deploy.COMPANION_LABEL: json.dumps({"helper": "other.example/nexus:latest"})}
+                )
+            )
+        )
+        with self.assertRaisesRegex(RuntimeError, "invalid managed tool"):
+            deploy.release_companions(execute, image)
+        execute.assert_called_once()
+        execute = MagicMock(return_value=MagicMock(stdout="{}"))
+        self.assertEqual(deploy.release_companions(execute, image), {})
+        execute.assert_called_once()
+
     def migration(self, fails=False, source=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

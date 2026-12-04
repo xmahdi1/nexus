@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RELEASE_IMAGE = "ghcr.io/xmahdi1/nexus"
 RELEASE_IDENTITY = "https://github.com/xmahdi1/nexus/.github/workflows/release.yml@refs/heads/main"
 RELEASE_ISSUER = "https://token.actions.githubusercontent.com"
+COMPANION_LABEL = "io.nexus.release.companions"
+COMPONENTS = ("helper", "worker", "vault")
 DEFAULT_RELEASE = "0.1.0-rc.1"
 DIGEST = r"sha256:[a-f0-9]{64}"
 RELEASE_TAG = (
@@ -69,6 +71,50 @@ def pull_release(command, reference):
     )
     command(["docker", "pull", pinned], capture=True)
     return pinned
+
+
+def release_companions(command, verified_image):
+    """Resolve the native companion manifests named by the signed Nexus image."""
+    if not re.fullmatch(rf"{re.escape(RELEASE_IMAGE)}@{DIGEST}", verified_image):
+        raise RuntimeError("Managed tools require a verified Nexus image digest.")
+    inspect = ["docker", "image", "inspect", "--format"]
+    output = command([*inspect, "{{json .Config.Labels}}", verified_image], capture=True).stdout
+    labels = json.loads(output) or {}
+    configured = labels.get(COMPANION_LABEL, "")
+    if configured == "":
+        return {}
+    if not isinstance(configured, str) or len(configured) > 512:
+        raise RuntimeError("The Nexus image has invalid managed tool instructions.")
+    components = json.loads(configured)
+    if (
+        not isinstance(components, dict)
+        or set(components) != set(COMPONENTS)
+        or any(
+            not isinstance(value, str) or not re.fullmatch(DIGEST, value)
+            for value in components.values()
+        )
+        or len(set(components.values())) != len(COMPONENTS)
+    ):
+        raise RuntimeError("The Nexus image has invalid managed tool instructions.")
+    platform = command(
+        [*inspect, "{{.Os}}/{{.Architecture}}", verified_image], capture=True
+    ).stdout.strip()
+    if platform not in ("linux/amd64", "linux/arm64"):
+        raise RuntimeError("Managed tools require Linux on AMD64 or ARM64.")
+    images = {}
+    for kind in COMPONENTS:
+        companion = f"{RELEASE_IMAGE}@{components[kind]}"
+        command(["docker", "pull", "--platform", platform, companion], capture=True)
+        value = command(
+            [*inspect, "{{.Os}}/{{.Architecture}} {{.Id}}", companion], capture=True
+        ).stdout.strip()
+        architecture, _, image_id = value.partition(" ")
+        if architecture != platform or not re.fullmatch(DIGEST, image_id):
+            raise RuntimeError(f"The {kind} image does not match the Nexus platform.")
+        images[kind] = image_id
+    if len(set(images.values())) != len(COMPONENTS):
+        raise RuntimeError("The release supplied duplicate managed tool images.")
+    return images
 
 
 def private_write(path, data, mode=0o600):
@@ -328,6 +374,7 @@ def main():
     managed_images = {}
     if options.release:
         image = pull_release(command, options.release)
+        managed_images = release_companions(command, image)
     elif options.image:
         image = command(
             ["docker", "image", "inspect", "--format", "{{.Id}}", options.image], capture=True

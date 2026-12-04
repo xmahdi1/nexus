@@ -56,17 +56,14 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def guided(image, installation, env, dialogue, source=False):
+def guided(image, installation, env, dialogue, source=False, release_fixture=None):
     primary, child = pty.openpty()
     image_args = ["--build"] if source else ["--image", image]
+    script = [str(ROOT / "scripts/deploy.py"), *image_args, "--directory"]
+    if release_fixture:
+        script = [str(ROOT / "scripts/ci/deploy_release_fixture.py"), release_fixture]
     process = subprocess.Popen(
-        [
-            sys.executable,
-            str(ROOT / "scripts/deploy.py"),
-            *image_args,
-            "--directory",
-            str(installation),
-        ],
+        [sys.executable, *script, str(installation)],
         env=env,
         stdin=child,
         stdout=child,
@@ -485,10 +482,14 @@ def reclaim_runtime(directory, image, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
-    parser.add_argument(
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument(
         "--source",
         action="store_true",
         help="Exercise a fresh source install with the managed tool companion",
+    )
+    variants.add_argument(
+        "--release-fixture", help="Owned loopback registry with tested OCI archives"
     )
     args = parser.parse_args()
     image = args.image
@@ -523,6 +524,7 @@ def main():
                     (b"Confirm password", b"Disposable fixture password"),
                 ],
                 source=args.source,
+                release_fixture=args.release_fixture,
             )
             with closing(sqlite3.connect(original / "data" / "nexus.db")) as db, db:
                 mode, owner = db.execute(
@@ -544,7 +546,7 @@ def main():
                     raise RuntimeError(
                         "Fresh setup did not leave optional tools disabled in Settings."
                     )
-                if args.source:
+                if args.source or args.release_fixture:
                     # The disposable owner still needs the same explicit global
                     # project grant as an operator of the shared workspace.
                     db.execute(

@@ -15,7 +15,7 @@ import release
 COMMIT = "a" * 40
 
 
-def make_oci_archive(path, arch, version="0.1.0"):
+def make_oci_archive(path, arch, version="0.1.0", component=None, companions=None):
     def add(name, data):
         item = tarfile.TarInfo(name)
         item.size = len(data)
@@ -28,18 +28,27 @@ def make_oci_archive(path, arch, version="0.1.0"):
         return {"mediaType": media_type, "size": len(data), "digest": digest}
 
     with tarfile.open(path, "w") as tar:
+        labels = {
+            release.PREFIX + "version": version,
+            release.PREFIX + "revision": COMMIT,
+        }
+        if component:
+            labels.update(
+                {
+                    "io.nexus.release.component": component,
+                    "io.nexus.release.version": version,
+                    "io.nexus.release.revision": COMMIT,
+                }
+            )
+        if companions:
+            labels[release.COMPANION_LABEL] = json.dumps(companions)
         config = blob(
             "application/vnd.oci.image.config.v1+json",
             {
                 "os": "linux",
                 "architecture": arch,
                 "rootfs": {"type": "layers", "diff_ids": []},
-                "config": {
-                    "Labels": {
-                        release.PREFIX + "version": version,
-                        release.PREFIX + "revision": COMMIT,
-                    },
-                },
+                "config": {"Labels": labels},
             },
         )
         descriptor = blob(
@@ -72,6 +81,47 @@ class ReleaseTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 release.check_immutable_tag("local/test:1.0.0", release.digest(b"new bytes"))
+
+    def test_native_index_rejects_a_mismatched_companion(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for arch in release.ARCHITECTURES:
+                evidence = root / f"evidence-{arch}"
+                evidence.mkdir()
+                companions = {}
+                for component in release.COMPONENTS:
+                    archive = root / f"{component}-{arch}.tar"
+                    make_oci_archive(archive, arch, component=component)
+                    image, _ = release.native_image(archive, arch, "0.1.0", COMMIT, component)
+                    release.write_json(
+                        evidence / f"{component}.json",
+                        {
+                            "version": "0.1.0",
+                            "commit": COMMIT,
+                            "component": component,
+                            "image": image,
+                        },
+                    )
+                    companions[component] = image["digest"]
+                app = root / f"app-{arch}.tar"
+                make_oci_archive(app, arch, companions=companions)
+                descriptor, labels = release.native_image(app, arch, "0.1.0", COMMIT)
+                release.write_json(
+                    evidence / "platform.json",
+                    {
+                        "version": "0.1.0",
+                        "commit": COMMIT,
+                        "image": descriptor,
+                        "companions": release.bound_companions(labels),
+                    },
+                )
+            self.assertEqual(len(release.release_index(root, "0.1.0", COMMIT)["manifests"]), 2)
+            evidence = root / "evidence-arm64" / "vault.json"
+            changed = json.loads(evidence.read_bytes())
+            changed["image"]["digest"] = "sha256:" + "a" * 64
+            release.write_json(evidence, changed)
+            with self.assertRaisesRegex(ValueError, "different managed tools"):
+                release.release_index(root, "0.1.0", COMMIT)
 
     def test_prereleases_leave_stable_aliases_alone(self):
         self.assertEqual(release.channel_tags("0.1.0-rc.1"), ())
