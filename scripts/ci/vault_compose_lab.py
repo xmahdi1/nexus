@@ -80,7 +80,9 @@ def main():
             f"PidFile {scratch / 'sshd.pid'}\nAuthorizedKeysFile {authorized_keys}\n"
             f"PermitRootLogin no\nAllowUsers {user}\nUsePAM yes\n"
             "PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
-            "AllowTcpForwarding no\nAllowStreamLocalForwarding yes\nStreamLocalBindMask 0177\n"
+            # OpenSSH uses the remote forwarding permission set for Unix sockets too.
+            "AllowTcpForwarding remote\nPermitListen 127.0.0.1:1\nGatewayPorts no\n"
+            "AllowStreamLocalForwarding remote\nStreamLocalBindMask 0177\n"
         )
         (scratch / "nonce").write_text(nonce)
         arch = {"x86_64": "amd64", "aarch64": "arm64"}[os.uname().machine]
