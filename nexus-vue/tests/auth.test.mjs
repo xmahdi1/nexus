@@ -81,3 +81,12 @@ test('a pending permission response cannot restore access after logout', async (
     globalThis.__authApi.auth.permissions = original;
   }
 });
+
+test('simultaneous navigation and terminal checks share a valid session result', async () => {
+  valid = true;
+  const before = checks;
+  const results = await Promise.all([auth.verifySession(), auth.verifySession()]);
+  assert.deepEqual(results, [true, true]);
+  assert.equal(checks - before, 1);
+  await auth.signOut();
+});
