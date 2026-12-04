@@ -10,7 +10,7 @@ const views = ref<SavedExplorerView[]>([]);
 const name = ref('');
 const selection = ref('');
 const error = ref('');
-const busy = ref(false);
+const busy = ref<'loading' | 'saving' | 'removing' | ''>('');
 const loaded = ref(false);
 const selected = computed(() => views.value.find((view) => view.id === selection.value));
 let active = true;
@@ -22,22 +22,22 @@ function available(view: SavedExplorerView): view is Exclude<SavedExplorerView, 
   );
 }
 
-async function run(action: () => Promise<void>) {
+async function run(operation: Exclude<typeof busy.value, ''>, action: () => Promise<void>) {
   if (busy.value) return;
-  busy.value = true;
+  busy.value = operation;
   error.value = '';
   try {
     await action();
   } catch (cause) {
     if (active) error.value = cause instanceof Error ? cause.message : 'Saved views unavailable.';
   } finally {
-    if (active) busy.value = false;
+    if (active) busy.value = '';
   }
 }
 
 function load(event: Event) {
   if (!(event.currentTarget as HTMLDetailsElement).open) return;
-  void run(async () => {
+  void run('loading', async () => {
     const results = await api.inventory.explorerViews();
     if (!active) return;
     views.value = results;
@@ -47,7 +47,7 @@ function load(event: Event) {
 }
 
 function save() {
-  void run(async () => {
+  void run('saving', async () => {
     const view = await api.inventory.saveExplorerView(name.value.trim(), props.settings);
     if (!active) return;
     views.value = [...views.value, view];
@@ -63,7 +63,7 @@ function openView() {
 function remove() {
   const id = selection.value;
   if (!id) return;
-  void run(async () => {
+  void run('removing', async () => {
     await api.inventory.deleteExplorerView(id);
     if (!active) return;
     views.value = views.value.filter((view) => view.id !== id);
@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
         <select
           v-model="selection"
           aria-label="Saved view"
-          :disabled="busy"
+          :disabled="!!busy"
           class="block border rounded-md bg-background p-2 max-w-64"
         >
           <option value="">Choose a view</option>
@@ -95,22 +95,22 @@ onBeforeUnmount(() => {
           </option>
         </select>
       </label>
-      <Button variant="outline" :disabled="busy || !selected || !available(selected)" @click="openView"
+      <Button variant="outline" :disabled="!!busy || !selected || !available(selected)" @click="openView"
         >Open view</Button
       >
-      <Button variant="outline" :disabled="busy || !selected" @click="remove">Remove view</Button>
+      <Button variant="outline" :disabled="!!busy || !selected" @click="remove">Remove view</Button>
     </div>
     <form class="flex flex-wrap items-end gap-2" @submit.prevent="save">
       <label class="text-sm space-y-1">
         View name
         <input
           v-model="name"
-          :disabled="busy"
+          :disabled="!loaded || busy === 'saving'"
           maxlength="80"
           class="block border rounded-md bg-background p-2"
         />
       </label>
-      <Button type="submit" :disabled="busy || !loaded || !name.trim()">Save current view</Button>
+      <Button type="submit" :disabled="!!busy || !loaded || !name.trim()">Save current view</Button>
     </form>
   </details>
 </template>

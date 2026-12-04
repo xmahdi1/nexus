@@ -36,7 +36,13 @@ try {
     mkdirSync(output, { recursive: true });
     await page.screenshot({ path: join(output, name + '.png') });
   }
-  await page.goto(url + '/login');
+  try {
+    await page.goto(url + '/login');
+  } catch (error) {
+    if (!String(error).includes('net::ERR_NETWORK_CHANGED')) throw error;
+    await delay(250);
+    await page.goto(url + '/login');
+  }
   await page.getByLabel('Username', { exact: true }).fill('owner');
   await page.getByLabel('Password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
