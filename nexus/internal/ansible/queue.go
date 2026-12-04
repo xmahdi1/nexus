@@ -82,7 +82,7 @@ func (r *Runtime) Enqueue(a *auth.Access, server, planID, id, after string, notB
 		if err != nil {
 			return err
 		}
-		if len(cfg.VaultBindings) != 0 {
+		if server != "" && len(cfg.VaultBindings) != 0 {
 			return ErrInput
 		}
 		if after != "" {

@@ -49,6 +49,7 @@ onMounted(load);
       key="managed"
       server-id=""
       :servers="servers"
+      :vault-enabled="featureFlags.managedVault && featureFlags.vault"
     />
     <p v-else-if="managed" class="text-sm">A shared Ansible project role is required.</p>
     <template v-else>

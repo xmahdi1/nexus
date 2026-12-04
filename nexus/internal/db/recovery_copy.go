@@ -27,6 +27,9 @@ func recoveryAuthority(tx *gorm.DB) error {
 	if err := tx.Exec("UPDATE managed_vault_connections SET state='degraded' WHERE revoked_at IS NULL").Error; err != nil {
 		return err
 	}
+	if err := tx.Exec("UPDATE ansible_vault_grants SET revoked_at=CURRENT_TIMESTAMP WHERE revoked_at IS NULL").Error; err != nil {
+		return err
+	}
 	for _, table := range []string{"auth_sessions", "auth_challenges", "account_reset_enrollments", "account_resets", "account_invitations", "ansible_inventory_tokens"} {
 		if err := tx.Exec("DELETE FROM " + table).Error; err != nil {
 			return err

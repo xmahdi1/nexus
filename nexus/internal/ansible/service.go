@@ -1,13 +1,17 @@
 package ansible
 
 import (
+	"context"
+	"strings"
+	"time"
+
 	"github.com/xmahdi1/nexus/internal/audit"
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/features"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
+	"github.com/xmahdi1/nexus/internal/vault"
 	"gorm.io/gorm"
-	"strings"
-	"time"
 )
 
 type Service struct {
@@ -18,6 +22,7 @@ type Service struct {
 	VaultEnabled   bool
 	Repositories   RepositoryReader
 	managedProgram string
+	managedVault   func(context.Context, toolruntime.VaultKVRequest) (vault.KVResult, error)
 }
 
 func (s *Service) require(a *auth.Access, server string, high bool, permissions ...string) error {

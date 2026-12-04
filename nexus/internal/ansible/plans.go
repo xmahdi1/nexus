@@ -98,17 +98,27 @@ func references(values map[string]any, options Options) ([]VaultReference, error
 	}
 	return refs, nil
 }
-func (s *Service) vaultBindings(a *auth.Access, controller string, values map[string]any, options Options) (map[string]string, error) {
+func (s *Service) vaultBindings(a *auth.Access, controller, project string, values map[string]any, options Options) (map[string]string, error) {
 	refs, err := references(values, options)
 	if err != nil {
 		return nil, err
 	}
-	if controller == "" && len(refs) != 0 {
-		// The shared workspace cannot reach a host-specific Vault profile.
-		return nil, ErrDisabled
-	}
 	bindings := map[string]string{}
 	for _, ref := range refs {
+		if controller == "" {
+			if err := s.require(a, "", true, "secrets.use"); err != nil {
+				return nil, err
+			}
+			grant, err := s.managedGrant(project, ref)
+			if err != nil {
+				return nil, err
+			}
+			bindings[ref.GrantID] = grant.binding()
+			continue
+		}
+		if ref.GrantID != "" {
+			return nil, ErrDenied
+		}
 		if !s.vaultEnabledNow() {
 			return nil, ErrDisabled
 		}
@@ -145,7 +155,7 @@ func vaultBinding(profile vault.Profile, server models.Server) (string, error) {
 	return hex.EncodeToString(hash[:]), nil
 }
 func (s *Service) checkVaultBindings(a *auth.Access, cfg frozenConfig) error {
-	actual, err := s.vaultBindings(a, cfg.Controller.ServerID, cfg.Variables, cfg.Options)
+	actual, err := s.vaultBindings(a, cfg.Controller.ServerID, cfg.ProjectID, cfg.Variables, cfg.Options)
 	if err != nil {
 		return err
 	}
@@ -221,7 +231,7 @@ func (s *Service) prepare(a *auth.Access, server, project string, input PlanRequ
 		}
 		cfg.Targets = append(cfg.Targets, frozen)
 	}
-	cfg.VaultBindings, err = s.vaultBindings(a, server, cfg.Variables, cfg.Options)
+	cfg.VaultBindings, err = s.vaultBindings(a, server, project, cfg.Variables, cfg.Options)
 	if err != nil {
 		return view, err
 	}

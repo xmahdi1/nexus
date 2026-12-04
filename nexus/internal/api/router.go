@@ -144,6 +144,11 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 		if managed != nil && runtimeClient != nil {
 			r.With(nexusMW.AnsibleRateLimit).Post("/api/automation/ansible/collections", projectsH.StageCollection(runtimeClient))
 		}
+		if managed != nil && managedVault {
+			r.Get("/api/automation/ansible/projects/{projectId}/vault-grants", projectsH.ListVaultGrants)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/automation/ansible/projects/{projectId}/vault-grants", projectsH.GrantVault)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/automation/ansible/projects/{projectId}/vault-grants/{grantId}/revoke", projectsH.RevokeVault)
+		}
 		ansibleRunsH := &handlers.AnsibleRunsHandler{Runtime: ansibleRuntime}
 		for _, route := range []struct{ method, path, action string }{
 			{"GET", "/api/servers/{id}/ansible/queue", "queue"},

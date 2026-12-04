@@ -12,6 +12,7 @@ import {
   type AnsiblePlanView,
   type AnsiblePlanOptions,
   type AnsibleVaultReference,
+  type AnsibleVaultGrant,
   type Server,
 } from '@/lib/api';
 import { can, canAny } from '@/lib/auth';
@@ -19,6 +20,7 @@ import { useConfirm } from '@/composables/useConfirm';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import AnsibleVaultReferenceFields from '@/components/AnsibleVaultReference.vue';
+import AnsibleVaultGrants from '@/components/AnsibleVaultGrants.vue';
 import AnsibleRunsPanel from '@/components/AnsibleRunsPanel.vue';
 import AnsibleOrchestrationPanel from '@/components/AnsibleOrchestrationPanel.vue';
 import AnsibleAuthoringTools from '@/components/AnsibleAuthoringTools.vue';
@@ -67,6 +69,10 @@ const strings = ref<Record<string, string>>({}),
   vaultValues = ref<Record<string, AnsibleVaultReference>>({});
 const useVaultPassword = ref(false),
   vaultPassword = ref<AnsibleVaultReference>(newRef());
+const grants = ref<AnsibleVaultGrant[]>([]);
+const manageGrants = ref(false);
+const grantError = ref('');
+let grantLookup = 0;
 let generation = 0,
   alive = true;
 const readable = computed(() => can('ansible.projects.read', props.serverId));
@@ -76,6 +82,9 @@ const preparable = computed(() => readable.value && can('ansible.playbooks.execu
 const approvable = computed(() => revealable.value && can('ansible.playbooks.approve', props.serverId));
 const revision = computed(() => revisions.value.find((row) => row.id === revisionId.value));
 const project = computed(() => projects.value.find((row) => row.id === projectId.value));
+const sharedVault = computed(
+  () => !props.serverId && !!props.vaultEnabled && readable.value && can('secrets.use'),
+);
 const vaultServers = computed(() =>
   (props.servers ?? []).filter((server) =>
     ['integrations.manage', 'servers.connect', 'secrets.use'].every((p) => can(p, server.id)),
@@ -92,6 +101,10 @@ function newRef(): AnsibleVaultReference {
 }
 function clear() {
   generation++;
+  grantLookup++;
+  grants.value = [];
+  manageGrants.value = false;
+  grantError.value = '';
   presets.value = [];
   presetId.value = '';
   activePresetId.value = '';
@@ -113,6 +126,48 @@ function clear() {
   selected.value = [];
   busy.value = false;
 }
+async function loadGrants() {
+  const ticket = ++grantLookup;
+  const project = projectId.value;
+  if (!project || !sharedVault.value) return;
+  grantError.value = '';
+  try {
+    const state = await api.ansible.vaultGrants(project);
+    if (ticket !== grantLookup || !sharedVault.value) return;
+    grants.value = state.grants;
+    manageGrants.value = state.canManage;
+    for (const [name, reference] of Object.entries(vaultValues.value)) {
+      if (reference.grantId && !state.grants.some((grant) => grant.id === reference.grantId))
+        vaultValues.value[name] = newRef();
+    }
+    if (
+      vaultPassword.value.grantId &&
+      !state.grants.some((grant) => grant.id === vaultPassword.value.grantId)
+    ) {
+      vaultPassword.value = newRef();
+    }
+  } catch (cause) {
+    if (ticket !== grantLookup) return;
+    grants.value = [];
+    manageGrants.value = false;
+    grantError.value = cause instanceof Error ? cause.message : 'Vault grants are unavailable.';
+  }
+}
+
+watch(
+  () => [projectId.value, sharedVault.value],
+  () => {
+    grants.value = [];
+    manageGrants.value = false;
+    grantError.value = '';
+    for (const [name, reference] of Object.entries(vaultValues.value)) {
+      if (reference.grantId) vaultValues.value[name] = newRef();
+    }
+    if (vaultPassword.value.grantId) vaultPassword.value = newRef();
+    void loadGrants();
+  },
+  { flush: 'sync' },
+);
 watch(
   () =>
     [
@@ -313,7 +368,7 @@ function variables() {
     if (v.kind === 'boolean') values[v.name] = booleans.value[v.name] ?? false;
     else if (v.kind === 'vault') {
       const ref = vaultValues.value[v.name];
-      if (ref?.serverId || v.required) values[v.name] = ref;
+      if (ref?.serverId || ref?.grantId || v.required) values[v.name] = ref;
     } else {
       const text = strings.value[v.name] ?? '';
       if (v.kind === 'integer' && v.required && text.trim() === '')
@@ -612,6 +667,21 @@ onMounted(load);
       </select></label
     >
     <template v-if="project">
+      <AnsibleVaultGrants
+        v-if="
+          sharedVault &&
+          manageGrants &&
+          editable &&
+          revealable &&
+          can('settings.manage') &&
+          can('integrations.manage')
+        "
+        :key="project.id"
+        :project="project.id"
+        :grants="grants"
+        @refresh="loadGrants"
+      />
+      <p v-if="grantError" role="alert" class="text-sm text-destructive">{{ grantError }}</p>
       <div class="flex gap-2 items-center">
         <label class="flex-1 text-sm"
           >Immutable revision<select
@@ -809,6 +879,7 @@ onMounted(load);
               v-if="vaultValues[variable.name]"
               v-model="vaultValues[variable.name]"
               :servers="vaultServers"
+              :grants="!serverId ? grants : undefined"
               :disabled="busy || !vaultEnabled"
           /></template>
           <label v-else class="block text-sm"
@@ -838,6 +909,7 @@ onMounted(load);
           v-if="useVaultPassword"
           v-model="vaultPassword"
           :servers="vaultServers"
+          :grants="!serverId ? grants : undefined"
           :disabled="busy || !vaultEnabled"
         />
         <p v-if="!vaultEnabled" class="text-xs text-muted-foreground">

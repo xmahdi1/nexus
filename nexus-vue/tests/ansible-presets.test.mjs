@@ -93,6 +93,7 @@ test('execution presets reset values, prepare through the saved selection, and d
     'ui/Button',
     'ui/Input',
     'AnsibleVaultReference',
+    'AnsibleVaultGrants',
     'AnsibleRunsPanel',
     'AnsibleOrchestrationPanel',
     'AnsibleAuthoringTools',

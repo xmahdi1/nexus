@@ -175,6 +175,26 @@ try {
     assert.equal((await restoreResponse.json()).state, 'submitted');
     await page.getByText('Vault accepted the snapshot.', { exact: false }).waitFor();
     console.log('Managed Vault setup, recovery download and owner unseal passed.');
+    if (features.managedAnsible) {
+      await page.goto(url + '/settings#tools');
+      await page.getByLabel('Enable Ansible', { exact: true }).check();
+      await page.getByText('Ready · 2.22.0', { exact: true }).waitFor();
+      await page.goto(url + '/automation');
+      await page.getByPlaceholder('New project name', { exact: true }).fill('Vault fixture project');
+      await page.getByRole('button', { name: 'Create project', exact: true }).click();
+      const access = page.locator('details').filter({ hasText: 'Project Vault access' });
+      await access.getByText('Project Vault access', { exact: true }).click();
+      await access.getByLabel('Secret path', { exact: true }).fill('fixture/owner');
+      await access.getByLabel('Key', { exact: true }).fill('marker');
+      await access.getByLabel('Current password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
+      await access.getByRole('button', { name: 'Grant access', exact: true }).click();
+      await access.getByText('fixture/owner · marker · v1', { exact: true }).waitFor();
+      await access.getByRole('button', { name: 'Revoke', exact: true }).click();
+      await access.getByLabel('Current password', { exact: true }).fill(process.env.NEXUS_LAB_PASSWORD);
+      await access.getByRole('button', { name: 'Confirm revocation', exact: true }).click();
+      await access.getByText('fixture/owner · marker · v1', { exact: true }).waitFor({ state: 'hidden' });
+      console.log('The owner granted and revoked one Vault field for a shared Ansible project.');
+    }
     await page.goto(url + '/settings');
     await page.getByRole('link', { name: 'Getting started', exact: true }).click();
     await page.getByRole('button', { name: 'Step 3 Choose tools' }).click();

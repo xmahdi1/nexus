@@ -62,6 +62,7 @@ var schemaMigrations = []migration{
 	{45, "managed_vault_setup", migrations.ManagedVaultSetup},
 	{46, "managed_vault_connections", migrations.ManagedVaultConnections},
 	{47, "vault_compose_bindings", migrations.VaultComposeBindings},
+	{48, "ansible_vault_grants", migrations.AnsibleVaultGrants},
 }
 
 type schemaMigration struct {

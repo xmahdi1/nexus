@@ -286,6 +286,8 @@ func (h *AnsibleProjectsHandler) Serve(action string) http.HandlerFunc {
 }
 func (h *AnsibleProjectsHandler) fail(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ansible.ErrSharedVaultUnavailable):
+		writeErr(w, "Finish setup in the shared Vault workspace.", "shared_vault_unavailable", 409)
 	case errors.Is(err, ansible.ErrDisabled):
 		writeErr(w, "Automation is disabled.", "feature_disabled", 409)
 	case errors.Is(err, ansible.ErrDenied):

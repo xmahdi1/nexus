@@ -185,6 +185,10 @@ func init() {
 	}
 
 	register("POST", "/api/automation/ansible/collections", "global", "ansible.projects.manage")
+	const ansibleVaultGrants = "/api/automation/ansible/projects/{projectId}/vault-grants"
+	register("GET", ansibleVaultGrants, "global", "ansible.projects.read secrets.use")
+	register("POST", ansibleVaultGrants, "global", "settings.manage integrations.manage ansible.projects.manage secrets.reveal")
+	register("POST", ansibleVaultGrants+"/{grantId}/revoke", "global", "settings.manage integrations.manage ansible.projects.manage secrets.reveal")
 	register("GET", "/api/automation/ansible/groups", "collection", "ansible.inventory.read servers.read")
 	register("GET", "/api/automation/ansible/inventory", "collection", "ansible.inventory.read servers.read")
 	register("GET", "/api/automation/ansible/preview", "collection", "ansible.inventory.read servers.read")

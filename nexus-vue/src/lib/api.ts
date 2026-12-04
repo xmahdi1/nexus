@@ -345,8 +345,15 @@ export interface AnsibleBundle {
   variables: AnsibleVariable[];
 }
 export interface AnsibleVaultReference {
+  grantId?: string;
   serverId: string;
   mount: string;
+  path: string;
+  field: string;
+  version: number;
+}
+export interface AnsibleVaultGrant {
+  id: string;
   path: string;
   field: string;
   version: number;
@@ -1603,6 +1610,26 @@ export const api = {
       ),
   },
   ansible: {
+    vaultGrants: (project: string) =>
+      request<{ grants: AnsibleVaultGrant[]; canManage: boolean }>(
+        'GET',
+        `/automation/ansible/projects/${encodeURIComponent(project)}/vault-grants`,
+      ),
+    grantVault: (
+      project: string,
+      input: { path: string; field: string; version: number; password: string },
+    ) =>
+      request<AnsibleVaultGrant>(
+        'POST',
+        `/automation/ansible/projects/${encodeURIComponent(project)}/vault-grants`,
+        input,
+      ),
+    revokeVault: (project: string, grant: string, password: string) =>
+      request<void>(
+        'POST',
+        `/automation/ansible/projects/${encodeURIComponent(project)}/vault-grants/${encodeURIComponent(grant)}/revoke`,
+        { password },
+      ),
     stageCollection: (archive: File) =>
       request<{ sha256: string }>('POST', '/automation/ansible/collections', archive),
     groups: () => request<Array<{ id: string; name: string }>>('GET', '/automation/ansible/groups'),

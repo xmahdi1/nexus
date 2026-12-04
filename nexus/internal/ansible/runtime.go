@@ -63,6 +63,7 @@ func NewManagedRuntime(service *Service, pool *nexusssh.Pool, supervised bool, c
 	}
 	managed := *service
 	managed.managedProgram = program
+	managed.managedVault = client.VaultKV
 	runtime := NewRuntime(&managed, pool, supervised)
 	runtime.controller = func(guard func() bool) jobController {
 		job := jobsupervisor.NewManagedAnsibleService(runtime.DB, runtime.Key, client.ExecuteAnsible)
@@ -145,14 +146,20 @@ func (r *Runtime) start(ctx context.Context, a *auth.Access, server, planID, ide
 		if err != nil {
 			return err
 		}
-		for id := range tokens {
-			if cfg.VaultBindings[id] == "" {
+		if server == "" {
+			if len(tokens) != 0 {
 				return ErrInput
 			}
-		}
-		for id := range cfg.VaultBindings {
-			if tokens[id] == "" {
-				return ErrInput
+		} else {
+			for id := range tokens {
+				if cfg.VaultBindings[id] == "" {
+					return ErrInput
+				}
+			}
+			for id := range cfg.VaultBindings {
+				if tokens[id] == "" {
+					return ErrInput
+				}
 			}
 		}
 		var count int64

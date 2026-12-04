@@ -14,6 +14,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/jobsupervisor"
 	"github.com/xmahdi1/nexus/internal/models"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
 	"github.com/xmahdi1/nexus/internal/vault"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -67,10 +68,14 @@ func freshTarget(ctx context.Context, server models.Server, key []byte) (private
 	return result, nil
 }
 
-func (runtime *Runtime) vaultValue(ctx context.Context, reference VaultReference, token, binding string) (string, error) {
+func (runtime *Runtime) vaultValue(ctx context.Context, cfg frozenConfig, reference VaultReference, tokens map[string]string) (string, error) {
 	if !runtime.vaultEnabledNow() {
 		return "", ErrDisabled
 	}
+	if cfg.Controller.ServerID == "" {
+		return runtime.managedVaultValue(ctx, cfg.ProjectID, reference, cfg.VaultBindings[reference.GrantID])
+	}
+	token, binding := tokens[reference.ServerID], cfg.VaultBindings[reference.ServerID]
 	if token == "" || runtime.Pool == nil {
 		return "", errors.New("supply a short-lived token for every referenced Vault server")
 	}
@@ -102,9 +107,31 @@ func (runtime *Runtime) vaultValue(ctx context.Context, reference VaultReference
 		return "", errors.New("approved Vault secret version unavailable")
 	}
 	defer clear(result.Data)
+	return literalVaultField(result.Data, reference.Field)
+}
+
+func (runtime *Runtime) managedVaultValue(ctx context.Context, project string, reference VaultReference, binding string) (string, error) {
+	grant, err := runtime.managedGrant(project, reference)
+	if err != nil || grant.binding() != binding {
+		return "", ErrDenied
+	}
+	result, err := runtime.managedVault(ctx, toolruntime.VaultKVRequest{
+		Protocol: toolruntime.Protocol, Action: "read", Path: grant.Path, Version: &grant.Version,
+	})
+	defer clear(result.Data)
+	if current, accessErr := runtime.managedGrant(project, reference); accessErr != nil || current.binding() != binding || ctx.Err() != nil {
+		return "", ErrDenied
+	}
+	if err != nil || result.Metadata == nil || result.Metadata.Version != grant.Version {
+		return "", errors.New("approved Vault secret version unavailable")
+	}
+	return literalVaultField(result.Data, grant.Field)
+}
+
+func literalVaultField(data json.RawMessage, field string) (string, error) {
 	var object map[string]json.RawMessage
 	var value string
-	if json.Unmarshal(result.Data, &object) != nil || json.Unmarshal(object[reference.Field], &value) != nil || !safeText(value, 4096) {
+	if json.Unmarshal(data, &object) != nil || json.Unmarshal(object[field], &value) != nil || !safeText(value, 4096) {
 		return "", errors.New("Vault reference must select a bounded literal string")
 	}
 	return value, nil
@@ -197,7 +224,7 @@ func (runtime *Runtime) privateInput(ctx context.Context, plan Plan, identity st
 			if err := check(); err != nil {
 				return nil, err
 			}
-			value, err = runtime.vaultValue(ctx, ref, tokens[ref.ServerID], cfg.VaultBindings[ref.ServerID])
+			value, err = runtime.vaultValue(ctx, cfg, ref, tokens)
 			if err != nil {
 				return nil, err
 			}
@@ -209,7 +236,7 @@ func (runtime *Runtime) privateInput(ctx context.Context, plan Plan, identity st
 		if err := check(); err != nil {
 			return nil, err
 		}
-		value, err := runtime.vaultValue(ctx, ref, tokens[ref.ServerID], cfg.VaultBindings[ref.ServerID])
+		value, err := runtime.vaultValue(ctx, cfg, ref, tokens)
 		if err != nil || value == "" || strings.Contains(value, "\n") {
 			return nil, errors.New("approved Ansible Vault password unavailable")
 		}
