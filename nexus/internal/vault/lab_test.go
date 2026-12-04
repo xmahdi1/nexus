@@ -59,6 +59,7 @@ func TestPersistentDisposableVault(t *testing.T) {
 	}
 	defer client.CloseIdleConnections()
 	threshold := 1
+	var managedIdentity tls.Certificate
 	if certFile := os.Getenv("NEXUS_VAULT_LAB_CLIENT_CERT"); certFile != "" {
 		if _, err := Inspect(t.Context(), client, p, ""); err == nil {
 			t.Fatal("the listener accepted a client without an identity")
@@ -72,6 +73,7 @@ func TestPersistentDisposableVault(t *testing.T) {
 			t.Fatal("managed fixture client unavailable", err)
 		}
 		defer client.CloseIdleConnections()
+		managedIdentity = identity
 		threshold = 2
 	}
 	// Operator initialization/restore are fixture setup, outside the read-only
@@ -318,5 +320,51 @@ path "sys/policies/acl/nexus-fixture" { capabilities = ["read"] }`})
 	if !bytes.Contains(value, []byte("before-snapshot")) || bytes.Contains(value, []byte("after-snapshot")) {
 		t.Fatal("snapshot restore did not recover original value")
 	}
+	if threshold == recoveryThreshold {
+		testManagedController(t, ctx, client, p, managedIdentity, initialized.Root)
+	}
 	t.Log("Persistent non-dev Vault: TLS, initialized/sealed/active states, non-root ACLs, revocation, restart and raft snapshot restore passed.")
+}
+
+func testManagedController(t *testing.T, ctx context.Context, client *http.Client, p Profile, identity tls.Certificate, root string) {
+	t.Helper()
+	if err := ConfigureManagedController(ctx, client, p, identity, root); err != nil {
+		t.Fatal("managed controller provisioning failed", err)
+	}
+	token, err := ManagedControllerToken(ctx, client, p)
+	if err != nil {
+		t.Fatal("managed certificate login failed", err)
+	}
+	zero := 0
+	input := KVRequest{
+		Token: token, Mount: ManagedSecretMount, Path: "fixture/controller", Version: &zero,
+		Data: json.RawMessage(`{"marker":"controller-only-fixture"}`),
+	}
+	if _, err := KV(ctx, client, p, "write", input, func() bool { return true }); err != nil {
+		t.Fatal("controller could not write within the managed mount", err)
+	}
+	if _, err := adminRPC(ctx, client, p, token, "GET", "/v1/sys/auth", nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("controller received bootstrap authority", err)
+	}
+	if _, err := KV(ctx, client, p, "read", KVRequest{Token: token, Mount: "fixture", Path: "preserved"}, nil); err == nil {
+		t.Fatal("controller could read outside the managed mount")
+	}
+	if err := RevokeVaultToken(ctx, client, p, root); err != nil {
+		t.Fatal("initial root token could not be revoked", err)
+	}
+	if _, err := adminRPC(ctx, client, p, root, "GET", "/v1/sys/auth", nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("initial root token remained active", err)
+	}
+	if err := RevokeVaultToken(ctx, client, p, token); err != nil {
+		t.Fatal("controller lease could not be revoked", err)
+	}
+	token, err = ManagedControllerToken(ctx, client, p)
+	if err != nil {
+		t.Fatal("controller depended on the initial root token", err)
+	}
+	defer RevokeVaultToken(ctx, client, p, token)
+	result, err := KV(ctx, client, p, "read", KVRequest{Token: token, Mount: ManagedSecretMount, Path: "fixture/controller"}, nil)
+	if err != nil || !bytes.Contains(result.Data, []byte("controller-only-fixture")) {
+		t.Fatal("managed read failed after root token revocation", err)
+	}
 }
