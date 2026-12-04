@@ -38,6 +38,7 @@ const router = createRouter({
     },
     { path: '/services', component: () => import('@/views/ServicesView.vue'), meta: { requiresAuth: true } },
     { path: '/backups', component: () => import('@/views/BackupsView.vue'), meta: { requiresAuth: true } },
+    { path: '/jobs', component: () => import('@/views/JobsView.vue'), meta: { requiresAuth: true } },
     { path: '/vault', component: () => import('@/views/ManagedVaultView.vue'), meta: { requiresAuth: true } },
     {
       path: '/automation',

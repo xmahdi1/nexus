@@ -54,9 +54,6 @@ import MetricsTab from '@/components/MetricsTab.vue';
 import ProxyTab from '@/components/ProxyTab.vue';
 import AppsTab from '@/components/AppsTab.vue';
 import CronTab from '@/components/CronTab.vue';
-import ScheduledTasksTab from '@/components/ScheduledTasksTab.vue';
-import BackupsWorkspace from '@/components/BackupsWorkspace.vue';
-import OperationsTab from '@/components/OperationsTab.vue';
 import AnsibleEnvironmentTab from '@/components/AnsibleEnvironmentTab.vue';
 import FirewallTab from '@/components/FirewallTab.vue';
 import DbExecModal from '@/components/DbExecModal.vue';
@@ -92,16 +89,11 @@ const tabs = [
   { key: 'proxy', label: 'Proxy', icon: Globe },
   { key: 'apps', label: 'Apps', icon: Package },
   { key: 'cron', label: 'Cron', icon: Clock },
-  { key: 'tasks', label: 'Tasks', icon: Timer },
-  { key: 'backups', label: 'Backups', icon: Timer },
-  { key: 'operations', label: 'Operations', icon: Timer },
   { key: 'firewall', label: 'Firewall', icon: ShieldCheck },
 ] as const;
 
 const tabPermissions: Record<string, string[]> = {
-  backups: ['backups.read'],
   ansible: ['ansible.environment.read'],
-  operations: ['jobs.read'],
   vault: ['integrations.manage', 'servers.read'],
   terminal: ['servers.terminal', 'servers.execute'],
   containers: ['docker.read'],
@@ -111,7 +103,6 @@ const tabPermissions: Record<string, string[]> = {
   proxy: ['proxy.read', 'proxy.manage'],
   apps: ['deployments.read', 'templates.read'],
   cron: ['jobs.read', 'logs.read'],
-  tasks: ['jobs.read', 'logs.read'],
   firewall: ['firewall.read', 'network.read'],
 };
 const automationEnabled = computed(() => featureFlags.value.ansible && !featureFlags.value.managedAnsible);
@@ -120,13 +111,30 @@ const vaultEnabled = computed(() => featureFlags.value.vault && !featureFlags.va
 const backupsEnabled = computed(() => featureFlags.value.backups);
 const operationsEnabled = computed(() => featureFlags.value.operationSupervision);
 const operationSelection = ref('');
+const canSeeOperations = computed(
+  () =>
+    operationsEnabled.value &&
+    toolEnabled('operations') &&
+    can('servers.read', serverId) &&
+    can('jobs.read', serverId),
+);
+const canSeeJobs = computed(
+  () =>
+    canSeeOperations.value ||
+    (toolEnabled('tasks') &&
+      can('servers.read', serverId) &&
+      can('jobs.read', serverId) &&
+      can('logs.read', serverId)),
+);
+const jobsTarget = computed(() => ({
+  path: '/jobs',
+  query: { server: serverId, operation: operationSelection.value || undefined },
+}));
 const visibleTabs = computed(() =>
   tabs.filter(
     (tab) =>
       toolEnabled((tab.key === 'compose' ? 'yaml' : tab.key) as ToolId) &&
       (tab.key !== 'ansible' || automationEnabled.value) &&
-      (tab.key !== 'operations' || operationsEnabled.value) &&
-      (tab.key !== 'backups' || backupsEnabled.value) &&
       (tab.key !== 'vault' || vaultEnabled.value) &&
       (tab.key === 'compose'
         ? can('compose.read', serverId) || can('files.read', serverId)
@@ -134,9 +142,7 @@ const visibleTabs = computed(() =>
   ),
 );
 const activeTab = ref<
-  | 'backups'
   | 'ansible'
-  | 'operations'
   | 'vault'
   | 'terminal'
   | 'containers'
@@ -146,7 +152,6 @@ const activeTab = ref<
   | 'proxy'
   | 'apps'
   | 'cron'
-  | 'tasks'
   | 'firewall'
 >(visibleTabs.value.find((tab) => tab.key !== 'vault' && tab.key !== 'ansible')?.key ?? 'containers');
 const server = ref(store.list.find((s) => s.id === serverId));
@@ -513,7 +518,9 @@ async function supervisedOperation(action: ServerOperation, target: { path?: str
       `${cause instanceof Error ? cause.message : 'Submission could not be verified'} Request ${id}; inspect history before retrying.`,
     );
   } finally {
-    if (visibleTabs.value.some((tab) => tab.key === 'operations')) activeTab.value = 'operations';
+    if (canSeeOperations.value && route.path.startsWith('/servers/') && route.params.id === serverId) {
+      await router.push(jobsTarget.value);
+    }
   }
 }
 
@@ -632,22 +639,38 @@ watch(activeTab, (tab) => {
               @save="saveTags"
             />
           </div>
-          <RouterLink
-            v-if="
-              inventoryEnabled &&
-              toolEnabled('inventory') &&
-              can('servers.read', serverId) &&
-              can('inventory.read', serverId)
-            "
-            :to="{ path: '/inventory', query: { server: serverId } }"
-            class="inline-block mt-2 text-sm underline"
-            >Open inventory</RouterLink
-          >
+          <div class="mt-2 flex flex-wrap gap-3 text-sm">
+            <RouterLink
+              v-if="
+                inventoryEnabled &&
+                toolEnabled('inventory') &&
+                can('servers.read', serverId) &&
+                can('inventory.read', serverId)
+              "
+              :to="{ path: '/inventory', query: { server: serverId } }"
+              class="underline"
+              >Open inventory</RouterLink
+            >
+            <RouterLink
+              v-if="
+                backupsEnabled &&
+                toolEnabled('backups') &&
+                can('servers.read', serverId) &&
+                can('backups.read', serverId)
+              "
+              :to="{ path: '/backups', query: { server: serverId } }"
+              class="underline"
+              >Open backups</RouterLink
+            >
+            <RouterLink v-if="canSeeJobs" :to="jobsTarget" class="underline">Open jobs</RouterLink>
+          </div>
         </div>
       </div>
 
-      <p v-if="operationSelection && activeTab !== 'operations'" class="text-xs break-all">
-        Last operation request: <code>{{ operationSelection }}</code>
+      <p v-if="operationSelection && canSeeOperations" class="text-xs break-all">
+        <RouterLink :to="jobsTarget" class="underline"
+          >View operation <code>{{ operationSelection }}</code></RouterLink
+        >
       </p>
       <div class="flex border-b overflow-x-auto scrollbar-none">
         <div v-if="visibleTabs.some((tab) => tab.key === 'terminal')" class="flex items-center shrink-0">
@@ -1032,23 +1055,12 @@ watch(activeTab, (tab) => {
       <div v-if="activeTab === 'cron' && visibleTabs.some((tab) => tab.key === 'cron')">
         <CronTab :server-id="serverId" />
       </div>
-      <BackupsWorkspace
-        v-if="activeTab === 'backups' && visibleTabs.some((tab) => tab.key === 'backups')"
-        :server-id="serverId"
-        :server-name="server?.name"
-      />
-      <div v-if="activeTab === 'tasks' && visibleTabs.some((tab) => tab.key === 'tasks')">
-        <ScheduledTasksTab :server-id="serverId" />
-      </div>
       <div v-if="activeTab === 'ansible' && visibleTabs.some((tab) => tab.key === 'ansible')">
         <AnsibleEnvironmentTab
           :server-id="serverId"
           :enabled="automationEnabled && operationsEnabled"
           @submitted="operationSelection = $event"
         />
-      </div>
-      <div v-if="activeTab === 'operations' && visibleTabs.some((tab) => tab.key === 'operations')">
-        <OperationsTab :server-id="serverId" :selected-id="operationSelection" :enabled="operationsEnabled" />
       </div>
       <div v-if="activeTab === 'firewall' && visibleTabs.some((tab) => tab.key === 'firewall')">
         <FirewallTab :server-id="serverId" />

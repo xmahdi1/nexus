@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import {
   Bookmark,
+  Clock,
   LayoutDashboard,
   LogOut,
   Moon,
@@ -65,6 +66,12 @@ const navItems = computed(() => [
     : []),
   ...(featureFlags.value.backups && toolEnabled('backups') && canAny('backups.read')
     ? [{ to: '/backups', label: 'Backups', icon: Server }]
+    : []),
+  ...(((toolEnabled('tasks') && canAny('logs.read')) ||
+    (featureFlags.value.operationSupervision && toolEnabled('operations'))) &&
+  canAny('jobs.read') &&
+  canAny('servers.read')
+    ? [{ to: '/jobs', label: 'Jobs', icon: Clock }]
     : []),
   ...(featureFlags.value.managedVault &&
   featureFlags.value.vault &&
