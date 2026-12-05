@@ -13,6 +13,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/automation"
+	"github.com/xmahdi1/nexus/internal/jobsupervisor"
 	"github.com/xmahdi1/nexus/internal/models"
 	"github.com/xmahdi1/nexus/internal/vault"
 	"gorm.io/gorm"
@@ -31,23 +32,28 @@ func (s *Service) sourceAllowed(a *auth.Access, cfg frozenConfig) error {
 	if cfg.ActorID != a.User.ID || cfg.SessionID != a.Session.ID {
 		return ErrDenied
 	}
-	if err := s.require(a, cfg.Controller.ServerID, true, "ansible.projects.read", "ansible.playbooks.execute", "ansible.environment.read", "servers.connect", "secrets.use"); err != nil {
+	permissions := []string{"ansible.projects.read", "ansible.playbooks.execute", "ansible.environment.read", "secrets.use"}
+	if cfg.Controller.ServerID != "" {
+		permissions = append(permissions, "servers.connect")
+	}
+	if err := s.require(a, cfg.Controller.ServerID, true, permissions...); err != nil {
 		return err
 	}
 	p, err := s.project(cfg.Controller.ServerID, cfg.ProjectID)
 	if err != nil || p.Archived {
 		return ErrDenied
 	}
-	current := append([]frozenTarget{cfg.Controller}, cfg.Targets...)
-	for i, wanted := range current {
-		if i > 0 {
-			if err := s.require(a, wanted.ServerID, true, "servers.read", "servers.connect", "secrets.use", "ansible.playbooks.execute", "ansible.inventory.read"); err != nil {
-				return err
-			}
-			var n int64
-			if s.DB.Table("server_group_members m").Joins("JOIN server_groups g ON g.id=m.group_id").Where("m.server_id=? AND m.group_id=?", wanted.ServerID, cfg.GroupID).Count(&n).Error != nil || n != 1 {
-				return ErrDenied
-			}
+	controller, _, err := s.planController(cfg.Controller.ServerID)
+	if err != nil || controller != cfg.Controller {
+		return ErrConflict
+	}
+	for _, wanted := range cfg.Targets {
+		if err := s.require(a, wanted.ServerID, true, "servers.read", "servers.connect", "secrets.use", "ansible.playbooks.execute", "ansible.inventory.read"); err != nil {
+			return err
+		}
+		var n int64
+		if s.DB.Table("server_group_members m").Joins("JOIN server_groups g ON g.id=m.group_id").Where("m.server_id=? AND m.group_id=?", wanted.ServerID, cfg.GroupID).Count(&n).Error != nil || n != 1 {
+			return ErrDenied
 		}
 		var server models.Server
 		if s.DB.First(&server, "id=?", wanted.ServerID).Error != nil {
@@ -59,6 +65,21 @@ func (s *Service) sourceAllowed(a *auth.Access, cfg frozenConfig) error {
 		}
 	}
 	return s.checkVaultBindings(a, cfg)
+}
+
+func (s *Service) planController(server string) (frozenTarget, string, error) {
+	if server == "" {
+		if s.managedProgram == "" {
+			return frozenTarget{}, "", ErrDisabled
+		}
+		return frozenTarget{Fingerprint: jobsupervisor.Digest(s.managedProgram)}, "", nil
+	}
+	var controller models.Server
+	if s.DB.First(&controller, "id=?", server).Error != nil || controller.Username != "root" {
+		return frozenTarget{}, "", ErrInput
+	}
+	frozen, err := target(controller)
+	return frozen, controller.KnownHostKey, err
 }
 func references(values map[string]any, options Options) ([]VaultReference, error) {
 	refs := []VaultReference{}
@@ -77,13 +98,27 @@ func references(values map[string]any, options Options) ([]VaultReference, error
 	}
 	return refs, nil
 }
-func (s *Service) vaultBindings(a *auth.Access, values map[string]any, options Options) (map[string]string, error) {
+func (s *Service) vaultBindings(a *auth.Access, controller, project string, values map[string]any, options Options) (map[string]string, error) {
 	refs, err := references(values, options)
 	if err != nil {
 		return nil, err
 	}
 	bindings := map[string]string{}
 	for _, ref := range refs {
+		if controller == "" {
+			if err := s.require(a, "", true, "secrets.use"); err != nil {
+				return nil, err
+			}
+			grant, err := s.managedGrant(project, ref)
+			if err != nil {
+				return nil, err
+			}
+			bindings[ref.GrantID] = grant.binding()
+			continue
+		}
+		if ref.GrantID != "" {
+			return nil, ErrDenied
+		}
 		if !s.vaultEnabledNow() {
 			return nil, ErrDisabled
 		}
@@ -120,7 +155,7 @@ func vaultBinding(profile vault.Profile, server models.Server) (string, error) {
 	return hex.EncodeToString(hash[:]), nil
 }
 func (s *Service) checkVaultBindings(a *auth.Access, cfg frozenConfig) error {
-	actual, err := s.vaultBindings(a, cfg.Variables, cfg.Options)
+	actual, err := s.vaultBindings(a, cfg.Controller.ServerID, cfg.ProjectID, cfg.Variables, cfg.Options)
 	if err != nil {
 		return err
 	}
@@ -165,17 +200,13 @@ func (s *Service) prepare(a *auth.Access, server, project string, input PlanRequ
 	if !ok {
 		return view, ErrInput
 	}
-	var controller models.Server
-	if s.DB.First(&controller, "id=?", server).Error != nil || controller.Username != "root" {
-		return view, ErrInput
-	}
-	frozenController, err := target(controller)
+	frozenController, pin, err := s.planController(server)
 	if err != nil {
 		return view, err
 	}
 	cfg := frozenConfig{PresetID: presetID, ActorID: a.User.ID, SessionID: a.Session.ID, ProjectID: project, RevisionID: revision.ID, RevisionDigest: revision.Digest, Controller: frozenController, GroupID: input.GroupID, Variables: values, Options: input.Options, Targets: []frozenTarget{}}
 	seen := map[string]bool{}
-	pins := map[string]bool{controller.KnownHostKey: true}
+	pins := map[string]bool{pin: true}
 	ids := append([]string{}, input.ServerIDs...)
 	sort.Strings(ids)
 	for _, id := range ids {
@@ -200,7 +231,7 @@ func (s *Service) prepare(a *auth.Access, server, project string, input PlanRequ
 		}
 		cfg.Targets = append(cfg.Targets, frozen)
 	}
-	cfg.VaultBindings, err = s.vaultBindings(a, cfg.Variables, cfg.Options)
+	cfg.VaultBindings, err = s.vaultBindings(a, server, project, cfg.Variables, cfg.Options)
 	if err != nil {
 		return view, err
 	}

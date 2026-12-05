@@ -7,14 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/xmahdi1/nexus/internal/audit"
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/xmahdi1/nexus/internal/audit"
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
 	"github.com/xmahdi1/nexus/internal/models"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
@@ -22,17 +23,25 @@ import (
 )
 
 type Handler struct {
-	db     *gorm.DB
-	encKey []byte
-	pool   *nexusssh.Pool
+	db           *gorm.DB
+	encKey       []byte
+	pool         *nexusssh.Pool
+	managedVault bool
 }
 
-func NewHandler(db *gorm.DB, encKey []byte, pool *nexusssh.Pool) *Handler {
-	return &Handler{db: db, encKey: encKey, pool: pool}
+func NewHandler(db *gorm.DB, encKey []byte, pool *nexusssh.Pool, managedVault bool) *Handler {
+	return &Handler{db: db, encKey: encKey, pool: pool, managedVault: managedVault}
+}
+
+func isVaultRecipe(template AppTemplate) bool {
+	return template.ID == "vault" && template.BuiltIn
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	result := Catalog()
+	if h.managedVault {
+		result = slices.DeleteFunc(result, isVaultRecipe)
+	}
 	var custom []models.CustomTemplate
 	if err := h.db.Find(&custom).Error; err != nil {
 		writeErr(w, "Template catalog unavailable.", 503)
@@ -159,6 +168,10 @@ func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "template not found: "+body.TemplateID, http.StatusNotFound)
 		return
 	}
+	if h.managedVault && isVaultRecipe(tpl) {
+		writeErr(w, "Enable the shared Vault service in Settings → Tools.", http.StatusConflict)
+		return
+	}
 	if tpl.SetupKind != "" {
 		writeErr(w, "This application requires its dedicated setup flow; credentials cannot be saved as template variables.", 400)
 		return
@@ -176,7 +189,7 @@ func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if tpl.ID == "vault" && tpl.BuiltIn {
+	if isVaultRecipe(tpl) {
 		if err := validateVaultVariables(body.Variables); err != nil {
 			writeErr(w, err.Error(), 400)
 			return
@@ -268,6 +281,16 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 	var app models.DeployedApp
 	if err := h.db.First(&app, "id = ? AND server_id = ?", appID, serverID).Error; err != nil {
 		writeErr(w, "app not found", http.StatusNotFound)
+		return
+	}
+	var connected int64
+	if err := h.db.Model(&models.ManagedVaultConnection{}).
+		Where("server_id=? AND compose_app_id=? AND removed_at IS NULL", serverID, appID).Count(&connected).Error; err != nil {
+		writeErr(w, "Could not check the app's Vault connection.", 503)
+		return
+	}
+	if connected > 0 {
+		writeErr(w, "Revoke and clean up the app's Vault connection before removing it.", 409)
 		return
 	}
 	run, err := h.sshRun(r.Context(), serverID)

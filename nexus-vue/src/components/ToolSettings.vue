@@ -10,7 +10,7 @@ const pending = ref(false),
   error = ref('');
 const canManage = computed(() => can('settings.manage'));
 const modules: { id: ManagedTool; label: string; description: string }[] = [
-  { id: 'ansible', label: 'Ansible', description: 'Inventory, controllers, projects and playbook runs' },
+  { id: 'ansible', label: 'Ansible', description: 'Inventory, projects and playbook runs' },
   { id: 'github', label: 'GitHub', description: 'Connections, workflows and runner management' },
   { id: 'backups', label: 'Backups', description: 'Guided policies, schedules and recovery' },
   { id: 'vault', label: 'Vault', description: 'Vault connections and scoped secret access' },
@@ -43,6 +43,19 @@ async function change(tool: ManagedTool, enabled: boolean) {
   }
 }
 onMounted(load);
+function runtimeMessage(tool: ManagedTool) {
+  const status = state.value?.managed?.[tool];
+  if (!status) return '';
+  if (status.state === 'ready') return status.version ? `Ready · ${status.version}` : 'Ready';
+  if (status.state === 'stopping') return tool === 'vault' ? 'Stopping' : 'Finishing active runs';
+  if (status.state === 'disabled') return 'Off';
+  if (status.reason === 'uninitialized') return 'Set up Vault';
+  if (status.reason === 'sealed') return 'Sealed';
+  if (status.state === 'preparing') return 'Preparing';
+  if (status.reason === 'operation_uncertain') return 'Change unconfirmed. Refresh to check.';
+  if (status.reason === 'health_check') return 'Health check failed';
+  return 'Runtime unavailable';
+}
 </script>
 <template>
   <section
@@ -58,21 +71,47 @@ onMounted(load);
         still apply. Disabling a tool stops new work and keeps its saved configuration and history.
       </p>
       <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
-      <Button v-if="error" variant="outline" :disabled="pending" @click="load">Refresh tool settings</Button>
+      <Button v-if="error || state?.managed" variant="outline" :disabled="pending" @click="load"
+        >Refresh tool settings</Button
+      >
       <div class="grid sm:grid-cols-2 gap-3">
-        <label v-for="tool in modules" :key="tool.id" class="flex items-start gap-3 border rounded p-3">
-          <input
-            type="checkbox"
-            :checked="state?.tools[tool.id] ?? false"
-            :disabled="pending || !state"
-            :aria-label="'Enable ' + tool.label"
-            @change="change(tool.id, ($event.target as HTMLInputElement).checked)"
-          />
-          <span
-            ><span class="block text-sm font-medium">{{ tool.label }}</span
-            ><span class="block text-xs text-muted-foreground">{{ tool.description }}</span></span
+        <div v-for="tool in modules" :key="tool.id" class="border rounded p-3">
+          <label class="flex items-start gap-3">
+            <input
+              type="checkbox"
+              :checked="state?.tools[tool.id] ?? false"
+              :disabled="pending || !state"
+              :aria-label="'Enable ' + tool.label"
+              @change="change(tool.id, ($event.target as HTMLInputElement).checked)"
+            />
+            <span
+              ><span class="block text-sm font-medium">{{ tool.label }}</span
+              ><span class="block text-xs text-muted-foreground">{{ tool.description }}</span
+              ><span v-if="runtimeMessage(tool.id)" class="block text-xs mt-1" role="status">{{
+                runtimeMessage(tool.id)
+              }}</span></span
+            >
+          </label>
+          <Button
+            v-if="
+              state?.managed?.[tool.id]?.state === 'degraded' && state.managed[tool.id]?.reason !== 'sealed'
+            "
+            size="sm"
+            variant="outline"
+            class="mt-2"
+            :disabled="pending"
+            @click="change(tool.id, state!.tools[tool.id])"
+            >Apply {{ tool.label }} setting</Button
           >
-        </label>
+          <RouterLink
+            v-if="
+              tool.id === 'vault' && state?.managed?.vault && state.tools.vault && can('integrations.manage')
+            "
+            class="inline-flex mt-2 text-sm underline"
+            to="/vault"
+            >Open Vault</RouterLink
+          >
+        </div>
       </div>
     </section>
     <div class="flex flex-wrap gap-2 justify-between items-center">

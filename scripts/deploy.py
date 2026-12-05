@@ -4,8 +4,8 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -13,11 +13,15 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import closing
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_IMAGE = "ghcr.io/xmahdi1/nexus"
 RELEASE_IDENTITY = "https://github.com/xmahdi1/nexus/.github/workflows/release.yml@refs/heads/main"
 RELEASE_ISSUER = "https://token.actions.githubusercontent.com"
+COMPANION_LABEL = "io.nexus.release.companions"
+COMPONENTS = ("helper", "worker", "vault")
 DEFAULT_RELEASE = "0.1.0-rc.1"
 DIGEST = r"sha256:[a-f0-9]{64}"
 RELEASE_TAG = (
@@ -69,12 +73,161 @@ def pull_release(command, reference):
     return pinned
 
 
+def release_companions(command, verified_image):
+    """Resolve the native companion manifests named by the signed Nexus image."""
+    if not re.fullmatch(rf"{re.escape(RELEASE_IMAGE)}@{DIGEST}", verified_image):
+        raise RuntimeError("Managed tools require a verified Nexus image digest.")
+    inspect = ["docker", "image", "inspect", "--format"]
+    output = command([*inspect, "{{json .Config.Labels}}", verified_image], capture=True).stdout
+    labels = json.loads(output) or {}
+    configured = labels.get(COMPANION_LABEL, "")
+    if configured == "":
+        return {}
+    if not isinstance(configured, str) or len(configured) > 512:
+        raise RuntimeError("The Nexus image has invalid managed tool instructions.")
+    components = json.loads(configured)
+    if (
+        not isinstance(components, dict)
+        or set(components) != set(COMPONENTS)
+        or any(
+            not isinstance(value, str) or not re.fullmatch(DIGEST, value)
+            for value in components.values()
+        )
+        or len(set(components.values())) != len(COMPONENTS)
+    ):
+        raise RuntimeError("The Nexus image has invalid managed tool instructions.")
+    platform = command(
+        [*inspect, "{{.Os}}/{{.Architecture}}", verified_image], capture=True
+    ).stdout.strip()
+    if platform not in ("linux/amd64", "linux/arm64"):
+        raise RuntimeError("Managed tools require Linux on AMD64 or ARM64.")
+    images = {}
+    for kind in COMPONENTS:
+        companion = f"{RELEASE_IMAGE}@{components[kind]}"
+        command(["docker", "pull", "--platform", platform, companion], capture=True)
+        value = command(
+            [*inspect, "{{.Os}}/{{.Architecture}} {{.Id}}", companion], capture=True
+        ).stdout.strip()
+        architecture, _, image_id = value.partition(" ")
+        if architecture != platform or not re.fullmatch(DIGEST, image_id):
+            raise RuntimeError(f"The {kind} image does not match the Nexus platform.")
+        images[kind] = image_id
+    if len(set(images.values())) != len(COMPONENTS):
+        raise RuntimeError("The release supplied duplicate managed tool images.")
+    return images
+
+
 def private_write(path, data, mode=0o600):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     with os.fdopen(fd, "wb") as output:
         output.write(data)
         output.flush()
         os.fsync(output.fileno())
+
+
+def managed_tools_mounts(command, root, socket, helper, worker, vault, uid, gid):
+    """Provision private installation files in the local Docker UID namespace."""
+    if not re.fullmatch(r"/[A-Za-z0-9._/-]+", socket):
+        raise RuntimeError(
+            "The managed runtime requires a local Docker socket at a plain absolute path."
+        )
+    if not all(re.fullmatch(DIGEST, image) for image in (helper, worker, vault)):
+        raise RuntimeError("Could not identify the managed runtime images.")
+    if uid <= 0 or gid <= 0 or any(character in str(root) for character in ",\r\n"):
+        raise RuntimeError(
+            "Choose a private installation directory and a non-root application UID and GID."
+        )
+    root.mkdir(mode=0o700)
+    if os.getuid() == 0:
+        os.chown(root, uid, gid)
+    installation = secrets.token_hex(16)
+    configuration = {
+        "format": 1,
+        "installationId": installation,
+        "apiUid": uid,
+        "apiGid": gid,
+        "toolsImage": worker,
+        "vaultImage": vault,
+        "collectionsDir": str(root / "collections"),
+        "vaultDir": str(root / "vault"),
+    }
+    script = """umask 077
+mkdir -m 700 /install/state /install/socket /install/collections
+mkdir -m 700 /install/vault /install/vault/private /install/vault/data
+set -C
+cat > /install/installation.json
+chmod 444 /install/installation.json
+chown "0:$1" /install/socket
+chmod 750 /install/socket
+chown 100:1000 /install/vault/data
+"""
+    command(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            "none",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "DAC_OVERRIDE",
+            "--cap-add",
+            "CHOWN",
+            "--security-opt",
+            "no-new-privileges",
+            "--mount",
+            f"type=bind,source={root},target=/install",
+            "--entrypoint",
+            "/bin/sh",
+            helper,
+            "-euc",
+            script,
+            "--",
+            str(gid),
+        ],
+        capture=True,
+        stdin=json.dumps(configuration),
+    )
+    return f"""      - ./runtime/installation.json:/etc/nexus-runtime/installation.json:ro
+      - ./runtime/socket:/run/nexus-runtime:ro
+  tools-runtime:
+    image: {helper}
+    restart: unless-stopped
+    networks: [vault-control]
+    labels:
+      io.nexus.installation: "{installation}"
+      io.nexus.component: vault-controller
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 1
+    volumes:
+      - type: bind
+        source: {json.dumps(socket)}
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./runtime/installation.json:/etc/nexus-runtime/installation.json:ro
+      - ./runtime/socket:/run/nexus-runtime
+      - ./runtime/state:/var/lib/nexus-runtime
+      - ./runtime/collections:/var/lib/nexus-ansible/collections/artifacts
+      - ./runtime/vault/private:/var/lib/nexus-vault
+networks:
+  vault-control:
+    name: nexus-{installation}-vault
+    internal: true
+    labels:
+      io.nexus.installation: "{installation}"
+      io.nexus.component: vault-network
+"""
 
 
 def snapshot(source, target):
@@ -87,9 +240,9 @@ def snapshot(source, target):
         if time.monotonic() > deadline:
             raise RuntimeError("Database copy timed out. Check that the old service is stopped.")
 
-    with sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True) as original:
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as original:
         original.execute("PRAGMA busy_timeout=5000")
-        with sqlite3.connect(target) as backup:
+        with closing(sqlite3.connect(target)) as backup, backup:
             original.backup(backup, pages=256, sleep=0.1, progress=progress)
             if backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise RuntimeError("Database integrity check failed.")
@@ -132,8 +285,11 @@ def main():
         raise RuntimeError("Run in an interactive Linux/macOS terminal with local Docker.")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NEXUS_", "COMPOSE_"))}
 
-    def command(args, capture=False, check=True):
-        return subprocess.run(args, env=env, check=check, capture_output=capture, text=True)
+    def command(args, capture=False, check=True, stdin=None, timeout=None):
+        kwargs = {"input": stdin} if stdin is not None else {}
+        return subprocess.run(
+            args, env=env, check=check, capture_output=capture, text=True, timeout=timeout, **kwargs
+        )
 
     if options.release and shutil.which("cosign") is None:
         raise RuntimeError("Install cosign to verify Nexus releases.")
@@ -160,6 +316,7 @@ def main():
     )
     if destination.is_symlink() or any(parent.is_symlink() for parent in destination.parents):
         raise RuntimeError("Installation directory must not use symlinks.")
+    destination = Path(os.path.normpath(destination))
     if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
         raise RuntimeError(
             "Choose a new empty directory. Existing installations are never overwritten."
@@ -214,8 +371,10 @@ def main():
     ):
         raise RuntimeError("The old process must remain stopped during migration and cutover.")
     os.umask(0o077)
+    managed_images = {}
     if options.release:
         image = pull_release(command, options.release)
+        managed_images = release_companions(command, image)
     elif options.image:
         image = command(
             ["docker", "image", "inspect", "--format", "{{.Id}}", options.image], capture=True
@@ -226,6 +385,27 @@ def main():
             source = Path(workspace) / "source"
             command([sys.executable, str(ROOT / "scripts/ci/export_source.py"), str(source)])
             command(["docker", "build", "-t", tag, str(source)])
+            for name, recipe, target in (
+                ("helper", "Dockerfile.tools", ["--target", "helper"]),
+                ("worker", "Dockerfile.tools", ["--target", "runtime"]),
+                ("vault", "Dockerfile.vault", []),
+            ):
+                component = tag + "-" + name
+                command(
+                    [
+                        "docker",
+                        "build",
+                        *target,
+                        "-f",
+                        str(source / recipe),
+                        "-t",
+                        component,
+                        str(source),
+                    ]
+                )
+                managed_images[name] = command(
+                    ["docker", "image", "inspect", "--format", "{{.Id}}", component], capture=True
+                ).stdout.strip()
         image = command(
             ["docker", "image", "inspect", "--format", "{{.Id}}", tag], capture=True
         ).stdout.strip()
@@ -334,6 +514,17 @@ services:
       - ./data:/data
       - ./.env:/app/.env
 '''
+    if managed_images:
+        compose += managed_tools_mounts(
+            command,
+            destination / "runtime",
+            endpoint.removeprefix("unix://"),
+            managed_images["helper"],
+            managed_images["worker"],
+            managed_images["vault"],
+            runtime_uid,
+            runtime_gid,
+        )
     private_write(destination / "compose.yaml", compose.encode())
     base = [
         "docker",
@@ -349,17 +540,30 @@ services:
         capture=True,
     )
     command(base + ["up", "-d"], capture=True)
+    app_ready = False
     for _ in range(120):
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
                 f"http://127.0.0.1:{port}/health/ready", timeout=2
             ) as response:
                 if response.status == 200:
-                    break
+                    app_ready = True
+                    if (
+                        not managed_images
+                        or command(
+                            base + ["exec", "-T", "nexus", "/app/nexus", "runtime-health"],
+                            capture=True,
+                            check=False,
+                        ).returncode
+                        == 0
+                    ):
+                        break
         except (OSError, TimeoutError):
             pass
         time.sleep(0.5)
     else:
+        if app_ready and managed_images:
+            raise RuntimeError("Nexus started, but the managed tools helper did not respond.")
         raise RuntimeError(
             "Nexus did not become ready. Inspect this installation before retrying; the old database was not modified."
         )

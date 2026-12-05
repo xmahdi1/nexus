@@ -6,16 +6,67 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/xmahdi1/nexus/internal/ansible"
 	"github.com/xmahdi1/nexus/internal/audit"
 	"github.com/xmahdi1/nexus/internal/auth"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
 	"gorm.io/gorm"
 )
 
-type AnsibleProjectsHandler struct{ Service *ansible.Service }
+type AnsibleProjectsHandler struct {
+	Service          *ansible.Service
+	collectionUpload sync.Mutex
+}
+
+func (h *AnsibleProjectsHandler) StageCollection(client *toolruntime.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		access, _ := auth.FromContext(r.Context())
+		if err := h.Service.CanStageCollection(access); err != nil {
+			h.fail(w, err)
+			return
+		}
+		if r.Header.Get("Content-Type") != "application/gzip" {
+			writeErr(w, "Choose an Ansible collection archive (.tar.gz).", "invalid_archive", 415)
+			return
+		}
+		if !h.collectionUpload.TryLock() {
+			writeErr(w, "Another collection archive is being uploaded.", "collection_busy", 429)
+			return
+		}
+		defer h.collectionUpload.Unlock()
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, toolruntime.MaxCollectionArchive))
+		defer clear(data)
+		if err != nil {
+			writeErr(w, "Use a complete archive of 8 MiB or less.", "invalid_archive", 400)
+			return
+		}
+		if err := h.Service.CanStageCollection(access); err != nil {
+			h.fail(w, err)
+			return
+		}
+		checksum, err := client.AddCollection(r.Context(), data)
+		switch {
+		case errors.Is(err, toolruntime.ErrInput):
+			writeErr(w, "Choose an Ansible collection archive (.tar.gz).", "invalid_archive", 400)
+		case errors.Is(err, toolruntime.ErrCollectionCapacity):
+			writeErr(w, "The collection cache is full.", "collection_cache_full", 507)
+		case err != nil:
+			writeErr(w, "The archive could not be confirmed. Uploading the same file again is safe.", "collection_unavailable", 503)
+		default:
+			audit.MarkResource(r.Context(), "ansible_collection", checksum)
+			if err := h.Service.CanStageCollection(access); err != nil {
+				h.fail(w, err)
+				return
+			}
+			writeJSON(w, map[string]string{"sha256": checksum}, 201)
+		}
+	}
+}
 
 func ansibleBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
@@ -235,6 +286,8 @@ func (h *AnsibleProjectsHandler) Serve(action string) http.HandlerFunc {
 }
 func (h *AnsibleProjectsHandler) fail(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ansible.ErrSharedVaultUnavailable):
+		writeErr(w, "Finish setup in the shared Vault workspace.", "shared_vault_unavailable", 409)
 	case errors.Is(err, ansible.ErrDisabled):
 		writeErr(w, "Automation is disabled.", "feature_disabled", 409)
 	case errors.Is(err, ansible.ErrDenied):

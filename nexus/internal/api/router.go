@@ -29,11 +29,21 @@ import (
 	"github.com/xmahdi1/nexus/internal/static"
 	"github.com/xmahdi1/nexus/internal/templates"
 	"github.com/xmahdi1/nexus/internal/terminal"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
 	"github.com/xmahdi1/nexus/internal/vault"
+	"github.com/xmahdi1/nexus/internal/vaultconnect"
 	"gorm.io/gorm"
 )
 
 func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor) http.Handler {
+	return NewRouterWithManagedAnsible(db, cfg, pool, mon, nil, nil)
+}
+
+func NewRouterWithManagedAnsible(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor, managed *ansible.Runtime, runtimeClient *toolruntime.Client) http.Handler {
+	return NewRouterWithManagedTools(db, cfg, pool, mon, managed, runtimeClient, toolruntime.Installation{})
+}
+
+func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monitor.Monitor, managed *ansible.Runtime, runtimeClient *toolruntime.Client, installation toolruntime.Installation, connectors ...*vaultconnect.Service) http.Handler {
 	nexusMW.SetTrustProxy(cfg.TrustProxy)
 
 	r := chi.NewRouter()
@@ -51,7 +61,8 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 
 	authH := handlers.NewAuthHandler(cfg, db)
 	policyH := handlers.NewAuthorizationHandler(db, cfg)
-	toolsH := &handlers.ToolSettingsHandler{DB: db, Config: cfg}
+	managedVault := runtimeClient != nil && installation.VaultDir != ""
+	toolsH := &handlers.ToolSettingsHandler{DB: db, Config: cfg, Runtime: runtimeClient, ManagedVault: managedVault}
 	accountsH := handlers.NewAccountHandler(db, cfg)
 	serversH := handlers.NewServersHandler(db, cfg.EncryptionKey, pool, mon)
 	metricsH := metrics.NewHandler(db, cfg.EncryptionKey, pool)
@@ -63,7 +74,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 	proxyH := proxy.NewHandler(db, cfg.EncryptionKey, pool, cfg.ACME)
 	svcH := handlers.NewServicesHandler(db)
 	monH := handlers.NewMonitorHandler(db, mon, cfg.EncryptionKey)
-	tplH := templates.NewHandler(db, cfg.EncryptionKey, pool)
+	tplH := templates.NewHandler(db, cfg.EncryptionKey, pool, managedVault)
 	cronH := handlers.NewCronHandler(db, cfg.EncryptionKey, pool)
 	execH := handlers.NewExecHandler(db, cfg.EncryptionKey, pool)
 	tasksH := handlers.NewTasksHandler(db, cfg.JobSupervisionEnabled)
@@ -117,9 +128,30 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/jobs/{jobId}/logs", "job-log"},
 		} {
 			r.Method(route.method, route.path, nexusMW.AnsibleRateLimit(githubH.Serve(route.action)))
+			shared := "/api/automation/github" + strings.TrimPrefix(route.path, "/api/servers/{id}/github")
+			r.Method(route.method, shared, nexusMW.AnsibleRateLimit(githubH.Serve(route.action)))
 		}
-		projectsH := &handlers.AnsibleProjectsHandler{Service: &ansible.Service{DB: db, Key: cfg.EncryptionKey, Sessions: auth.NewService(db, cfg), Enabled: cfg.AutomationEnabled, VaultEnabled: cfg.VaultEnabled, Repositories: githubService}}
-		ansibleRunsH := &handlers.AnsibleRunsHandler{Runtime: ansible.NewRuntime(projectsH.Service, pool, cfg.OperationSupervisionEnabled)}
+		ansibleRuntime := managed
+		ansiblePath := func(path string) string { return path }
+		if ansibleRuntime == nil {
+			projects := &ansible.Service{DB: db, Key: cfg.EncryptionKey, Sessions: auth.NewService(db, cfg), Enabled: cfg.AutomationEnabled, VaultEnabled: cfg.VaultEnabled, Repositories: githubService}
+			ansibleRuntime = ansible.NewRuntime(projects, pool, cfg.OperationSupervisionEnabled)
+		} else {
+			ansibleRuntime.Repositories = githubService
+			ansiblePath = func(path string) string {
+				return "/api/automation/ansible" + strings.TrimPrefix(path, "/api/servers/{id}/ansible")
+			}
+		}
+		projectsH := &handlers.AnsibleProjectsHandler{Service: ansibleRuntime.Service}
+		if managed != nil && runtimeClient != nil {
+			r.With(nexusMW.AnsibleRateLimit).Post("/api/automation/ansible/collections", projectsH.StageCollection(runtimeClient))
+		}
+		if managed != nil && managedVault {
+			r.Get("/api/automation/ansible/projects/{projectId}/vault-grants", projectsH.ListVaultGrants)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/automation/ansible/projects/{projectId}/vault-grants", projectsH.GrantVault)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/automation/ansible/projects/{projectId}/vault-grants/{grantId}/revoke", projectsH.RevokeVault)
+		}
+		ansibleRunsH := &handlers.AnsibleRunsHandler{Runtime: ansibleRuntime}
 		for _, route := range []struct{ method, path, action string }{
 			{"GET", "/api/servers/{id}/ansible/queue", "queue"},
 			{"POST", "/api/servers/{id}/ansible/plans/{planId}/queue", "enqueue"},
@@ -130,7 +162,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 			{"POST", "/api/servers/{id}/ansible/runs/{rid}/cancel", "cancel"},
 			{"DELETE", "/api/servers/{id}/ansible/runs/{rid}/artifacts", "release"},
 		} {
-			r.Method(route.method, route.path, nexusMW.AnsibleRateLimit(ansibleRunsH.Serve(route.action)))
+			r.Method(route.method, ansiblePath(route.path), nexusMW.AnsibleRateLimit(ansibleRunsH.Serve(route.action)))
 		}
 		for _, route := range []struct{ method, path, action string }{
 			{"GET", "/api/servers/{id}/ansible/schedules", "schedules"},
@@ -159,7 +191,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 			{"POST", "/api/servers/{id}/ansible/plans/{planId}/approve", "approve"},
 			{"POST", "/api/servers/{id}/ansible/plans/{planId}/cancel", "cancel"},
 		} {
-			r.Method(route.method, route.path, nexusMW.AnsibleRateLimit(projectsH.Serve(route.action)))
+			r.Method(route.method, ansiblePath(route.path), nexusMW.AnsibleRateLimit(projectsH.Serve(route.action)))
 		}
 		backupsH := &handlers.BackupsHandler{Runtime: backups.Configured(db, cfg, pool)}
 		for _, prefix := range []string{"/api/servers/{id}/backups", "/api/backups/nexus"} {
@@ -199,8 +231,34 @@ func NewRouter(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool, mon *monito
 		r.Get("/api/features", toolsH.Features)
 		r.Get("/api/settings/tools", toolsH.Read)
 		r.Put("/api/settings/tools/{tool}", toolsH.Update)
+		if managedVault {
+			vaultSetup := &handlers.ManagedVaultHandler{
+				DB: db, Sessions: auth.NewService(db, cfg), Runtime: runtimeClient,
+				Installation: installation.ID, Key: cfg.EncryptionKey,
+			}
+			r.Get("/api/vault/setup", vaultSetup.Status)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/setup", vaultSetup.Bootstrap)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/recovery-confirm", vaultSetup.ConfirmRecovery)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/unseal", vaultSetup.Unseal)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/snapshot", vaultSetup.Snapshot)
+			r.Get("/api/vault/restore", vaultSetup.RestoreStatus)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/restore", vaultSetup.RestoreSnapshot)
+			r.With(nexusMW.CredentialRateLimit).Post("/api/vault/restore-review", vaultSetup.ReviewRestore)
+			if len(connectors) == 1 && connectors[0] != nil {
+				connections := handlers.ManagedVaultConnections(vaultSetup, connectors[0])
+				r.Get("/api/vault/connections", connections.List)
+				r.With(nexusMW.VaultRateLimit).Get("/api/vault/connections/compose-targets", connections.ComposeTargets)
+				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections", connections.Attach)
+				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections/{connectionId}/revoke", connections.Revoke)
+				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections/{connectionId}/cleanup", connections.Cleanup)
+				r.With(nexusMW.CredentialRateLimit).Post("/api/vault/connections/{connectionId}/rotate", connections.Rotate)
+			}
+			for _, action := range []string{"list", "metadata", "read", "write"} {
+				r.With(nexusMW.VaultRateLimit).Post("/api/vault/kv/"+action, vaultSetup.KV(action))
+			}
+		}
 		for _, action := range remoteaction.Catalog() {
-			if action.ID == "github-runner" {
+			if action.ID == "github-runner" || (managed != nil && strings.HasPrefix(action.ID, "ansible-environment-")) {
 				continue
 			}
 			r.Post("/api/servers/{id}/operations/"+action.Route, operationsH.Start(action.ID))

@@ -74,6 +74,17 @@ var Policies = []Policy{}
 func register(method, path, scope, permissions string) {
 	Policies = append(Policies, Policy{Method: method, Path: path, Scope: scope, Permissions: strings.Fields(permissions)})
 }
+func registerAnsible(method, path, permissions string) {
+	register(method, path, "server", permissions)
+	// A shared project uses a separately authorized GitHub connection on the selected source host.
+	sharedPermissions := strings.ReplaceAll(permissions, " github.projects.read", "")
+	register(method, "/api/automation/ansible"+strings.TrimPrefix(path, "/api/servers/{id}/ansible"), "global", sharedPermissions)
+}
+func registerGitHub(method, path, permissions string) {
+	register(method, path, "server", permissions)
+	shared := "/api/automation/github" + strings.TrimPrefix(path, "/api/servers/{id}/github")
+	register(method, shared, "global", strings.TrimPrefix(permissions, "servers.read "))
+}
 func self(method, path string) {
 	Policies = append(Policies, Policy{Method: method, Path: path, Self: true})
 }
@@ -93,7 +104,7 @@ func init() {
 		{"POST", "/api/servers/{id}/ansible/templates/{templateId}/archive", "ansible.projects.manage"},
 		{"POST", "/api/servers/{id}/ansible/projects/{projectId}/revisions/import", "ansible.projects.manage github.projects.read secrets.create secrets.use"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerAnsible(route.method, route.path, route.permissions)
 	}
 	for _, route := range []struct{ method, path, permissions string }{
 		{"GET", "/api/servers/{id}/github/organizations", "servers.read github.organizations.read"},
@@ -104,7 +115,7 @@ func init() {
 		{"POST", "/api/servers/{id}/github/organizations/{organizationId}/registration-token", "servers.read github.organizations.runners.register secrets.use secrets.reveal"},
 		{"GET", "/api/servers/{id}/github/organization-changes", "servers.read github.organizations.read"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerGitHub(route.method, route.path, route.permissions)
 	}
 	for _, route := range []struct{ method, path, permissions string }{
 		{"GET", "/api/servers/{id}/github/connections/{connectionId}/webhook", "servers.read github.webhooks.manage"},
@@ -131,7 +142,7 @@ func init() {
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/artifacts/{artifactId}/download", "servers.read github.actions.artifacts.read secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/jobs/{jobId}/logs", "servers.read github.actions.logs.read secrets.use"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerGitHub(route.method, route.path, route.permissions)
 	}
 
 	for _, route := range []struct{ method, path, permissions string }{
@@ -144,7 +155,7 @@ func init() {
 		{"POST", "/api/servers/{id}/ansible/runs/{rid}/cancel", "ansible.projects.read jobs.cancel"},
 		{"DELETE", "/api/servers/{id}/ansible/runs/{rid}/artifacts", "ansible.projects.read jobs.manage logs.read secrets.use"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerAnsible(route.method, route.path, route.permissions)
 	}
 	for _, route := range []struct{ method, path, permissions string }{
 		{"GET", "/policies", "backups.read"}, {"POST", "/policies", "backups.read backups.manage secrets.create secrets.use"},
@@ -175,9 +186,14 @@ func init() {
 		{"POST", "/api/servers/{id}/ansible/plans/{planId}/approve", "ansible.projects.read ansible.playbooks.approve secrets.reveal"},
 		{"POST", "/api/servers/{id}/ansible/plans/{planId}/cancel", "ansible.projects.manage"},
 	} {
-		register(route.method, route.path, "server", route.permissions)
+		registerAnsible(route.method, route.path, route.permissions)
 	}
 
+	register("POST", "/api/automation/ansible/collections", "global", "ansible.projects.manage")
+	const ansibleVaultGrants = "/api/automation/ansible/projects/{projectId}/vault-grants"
+	register("GET", ansibleVaultGrants, "global", "ansible.projects.read secrets.use")
+	register("POST", ansibleVaultGrants, "global", "settings.manage integrations.manage ansible.projects.manage secrets.reveal")
+	register("POST", ansibleVaultGrants+"/{grantId}/revoke", "global", "settings.manage integrations.manage ansible.projects.manage secrets.reveal")
 	register("GET", "/api/automation/ansible/groups", "collection", "ansible.inventory.read servers.read")
 	register("GET", "/api/automation/ansible/inventory", "collection", "ansible.inventory.read servers.read")
 	register("GET", "/api/automation/ansible/preview", "collection", "ansible.inventory.read servers.read")
@@ -187,6 +203,23 @@ func init() {
 	self("GET", "/api/features")
 	register("GET", "/api/settings/tools", "global", "settings.manage")
 	register("PUT", "/api/settings/tools/{tool}", "global", "settings.manage")
+	register("GET", "/api/vault/setup", "global", "settings.manage integrations.manage")
+	register("GET", "/api/vault/restore", "global", "settings.manage integrations.manage")
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/api/vault/connections"}, {"POST", "/api/vault/connections"}, {"POST", "/api/vault/connections/{connectionId}/revoke"},
+		{"GET", "/api/vault/connections/compose-targets"},
+		{"POST", "/api/vault/connections/{connectionId}/cleanup"}, {"POST", "/api/vault/connections/{connectionId}/rotate"},
+	} {
+		register(route.method, route.path, "global", "settings.manage integrations.manage secrets.use secrets.reveal")
+	}
+	for _, path := range []string{"/api/vault/setup", "/api/vault/recovery-confirm", "/api/vault/unseal", "/api/vault/snapshot", "/api/vault/restore", "/api/vault/restore-review"} {
+		register("POST", path, "global", "settings.manage integrations.manage")
+	}
+	for _, action := range []string{"list", "metadata"} {
+		register("POST", "/api/vault/kv/"+action, "global", "integrations.manage secrets.use secrets.metadata.read")
+	}
+	register("POST", "/api/vault/kv/read", "global", "integrations.manage secrets.use secrets.reveal")
+	register("POST", "/api/vault/kv/write", "global", "integrations.manage secrets.use secrets.create")
 	self("GET", "/api/version")
 	for _, action := range remoteaction.Catalog() {
 		register("POST", "/api/servers/{id}/operations/"+action.Route, "server", strings.Join(action.Permissions, " "))

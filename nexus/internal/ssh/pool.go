@@ -100,7 +100,7 @@ func (p *Pool) GetContext(parent context.Context, cfg ServerConfig) (*ssh.Client
 		}
 	}
 
-	client, err := p.dial(ctx, cfg, hkFunc)
+	client, err := dial(ctx, cfg, hkFunc)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,23 @@ func (p *Pool) reap() {
 	}
 }
 
-func (p *Pool) dial(ctx context.Context, cfg ServerConfig, hkFunc HostKeyCallback) (*ssh.Client, error) {
+// DialPinned opens a dedicated transport against an already verified host key.
+// Closing it does not interrupt the host's shared terminal or job connections.
+func DialPinned(ctx context.Context, cfg ServerConfig, fingerprint string) (*ssh.Client, error) {
+	if fingerprint == "" {
+		return nil, fmt.Errorf("a saved SSH host key is required")
+	}
+	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return dial(bounded, cfg, func(_ string, observed string) error {
+		if observed != fingerprint {
+			return fmt.Errorf("the saved SSH host key changed")
+		}
+		return nil
+	})
+}
+
+func dial(ctx context.Context, cfg ServerConfig, hkFunc HostKeyCallback) (*ssh.Client, error) {
 	signer, err := ssh.ParsePrivateKey(cfg.PrivKey)
 	if err != nil {
 		return nil, fmt.Errorf("parse private key: %w", err)

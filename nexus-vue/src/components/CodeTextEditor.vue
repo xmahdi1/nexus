@@ -4,11 +4,11 @@ import { EditorState, Compartment } from '@codemirror/state';
 import {
   EditorView,
   keymap,
+  drawSelection,
   lineNumbers,
   highlightActiveLine,
   highlightActiveLineGutter,
 } from '@codemirror/view';
-import { yaml } from '@codemirror/lang-yaml';
 import {
   foldGutter,
   indentOnInput,
@@ -21,22 +21,30 @@ import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirro
 import { autocompletion, completionKeymap, startCompletion } from '@codemirror/autocomplete';
 import { linter, lintGutter } from '@codemirror/lint';
 import { tags } from '@lezer/highlight';
-import { yamlIssues, yamlKeys, yamlValues, type YamlProfile } from '@/lib/yaml-assist';
+import { codeCompletions, codeIssues, codeLanguage, type CodeFormat } from '@/lib/code-assist';
+import { languageSupport } from '@/lib/code-languages';
 const props = withDefaults(
   defineProps<{
     modelValue: string;
-    profile: YamlProfile;
+    format: CodeFormat;
+    path?: string;
     readonly?: boolean;
     label?: string;
   }>(),
-  { readonly: false, label: 'YAML file content' },
+  { readonly: false, label: 'File content', path: '' },
 );
 const emit = defineEmits<{ 'update:modelValue': [string] }>(),
   host = ref<HTMLElement>(),
-  readOnly = new Compartment();
+  readOnly = new Compartment(),
+  language = new Compartment(),
+  loading = ref(true),
+  languageError = ref('');
+let languageGeneration = 0;
 let view: EditorView | undefined;
+const completionSource = (context: Parameters<typeof codeCompletions>[0]) =>
+  props.readonly || loading.value ? null : codeCompletions(context, props.format, props.path);
 function suggest() {
-  if (view) {
+  if (view && !props.readonly && !loading.value) {
     view.focus();
     startCompletion(view);
   }
@@ -56,10 +64,13 @@ onMounted(() => {
         bracketMatching(),
         indentOnInput(),
         indentUnit.of('  '),
-        yaml(),
+        language.of([]),
+        EditorState.allowMultipleSelections.of(true),
+        EditorState.lineSeparator.of(props.modelValue.includes('\r\n') ? '\r\n' : '\n'),
+        drawSelection(),
         lintGutter(),
         readOnly.of([EditorState.readOnly.of(props.readonly), EditorView.editable.of(!props.readonly)]),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
+        keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
         syntaxHighlighting(
           HighlightStyle.define([
             {
@@ -115,48 +126,46 @@ onMounted(() => {
           autocomplete: 'off',
         }),
         linter((editor) =>
-          yamlIssues(editor.state.doc.toString()).map((issue) => ({
+          codeIssues(props.format, editor.state.doc.toString(), props.path).map((issue) => ({
             ...issue,
             from: Math.min(issue.from, editor.state.doc.length),
             to: Math.min(Math.max(issue.from, issue.to), editor.state.doc.length),
           })),
         ),
-        autocompletion({
-          override: [
-            (context) => {
-              if (props.readonly) return null;
-              const word = context.matchBefore(/[\w./@-]*/);
-              if (!word || (!context.explicit && word.from === word.to)) return null;
-              const before = context.state.sliceDoc(0, context.pos),
-                line = context.state.doc.lineAt(context.pos),
-                prefix = context.state.sliceDoc(line.from, context.pos);
-              const values = yamlValues(props.profile, prefix);
-              if (prefix.includes(':') && !values.length) return null;
-              const keys = values.length ? values : yamlKeys(props.profile, before);
-              return {
-                from: word.from,
-                options: keys.map((label) => ({
-                  label,
-                  type: values.length ? 'enum' : 'property',
-                  apply: values.length ? label : label + ': ',
-                  detail: values.length ? 'value' : props.profile + ' key',
-                })),
-                validFor: /^[\w./@-]*$/,
-              };
-            },
-          ],
-        }),
+        autocompletion(),
+        EditorState.languageData.of(() => [
+          {
+            autocomplete: completionSource,
+          },
+        ]),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) emit('update:modelValue', update.state.doc.toString());
+          if (update.docChanged) emit('update:modelValue', update.state.sliceDoc());
         }),
       ],
     }),
   });
+  void configureLanguage();
 });
+async function configureLanguage() {
+  const version = ++languageGeneration;
+  loading.value = true;
+  languageError.value = '';
+  view?.dispatch({ effects: language.reconfigure([]) });
+  try {
+    const support = await languageSupport(codeLanguage(props.format));
+    if (view && version === languageGeneration) view.dispatch({ effects: language.reconfigure(support) });
+  } catch {
+    if (view && version === languageGeneration)
+      languageError.value = 'Language support could not load. Reopen this file to retry.';
+  } finally {
+    if (view && version === languageGeneration) loading.value = false;
+  }
+}
+watch(() => props.format, configureLanguage);
 watch(
   () => props.modelValue,
   (value) => {
-    if (view && value !== view.state.doc.toString())
+    if (view && value !== view.state.sliceDoc())
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
       });
@@ -170,10 +179,14 @@ watch(
     }),
 );
 onUnmounted(() => {
+  languageGeneration++;
   view?.destroy();
   view = undefined;
 });
 </script>
 <template>
-  <div ref="host" class="overflow-hidden rounded-lg border" />
+  <div :aria-busy="loading">
+    <p v-if="languageError" role="alert" class="text-sm text-destructive">{{ languageError }}</p>
+    <div ref="host" class="overflow-hidden rounded-lg border" />
+  </div>
 </template>

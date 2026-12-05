@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, watch, onMounted, onUnmounted } from 'vue';
 import { toast } from 'vue-sonner';
 import {
   Globe,
@@ -21,9 +21,10 @@ import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 
-const props = defineProps<{ serverId: string; prefillTarget?: string; prefillDomain?: string }>();
+const props = defineProps<{ serverId: string; prefillTarget?: string }>();
 const emit = defineEmits<{ prefillConsumed: [] }>();
 const { confirm } = useConfirm();
+let active = true;
 
 const rules = ref<ProxyRule[]>([]);
 const proxyType = ref<'nginx' | 'caddy' | 'none' | ''>('');
@@ -34,8 +35,8 @@ const editingId = ref<string | null>(null);
 const saving = ref(false);
 const formError = ref('');
 const form = ref({
-  domain: props.prefillDomain ?? '',
-  target: props.prefillTarget ?? '',
+  domain: '',
+  target: '',
   proxyType: '' as 'nginx' | 'caddy',
   ssl: false,
 });
@@ -80,7 +81,7 @@ async function loadRules() {
 function openCreate() {
   editingId.value = null;
   form.value = {
-    domain: props.prefillDomain ?? '',
+    domain: '',
     target: props.prefillTarget ?? '',
     proxyType: proxyType.value as any,
     ssl: false,
@@ -118,6 +119,7 @@ async function saveRule() {
     }))
   )
     return;
+  if (!active || saving.value) return;
 
   saving.value = true;
   try {
@@ -164,7 +166,7 @@ async function deleteRule(rule: ProxyRule) {
     confirmText: 'Remove',
     destructive: true,
   });
-  if (!ok) return;
+  if (!ok || !active) return;
   try {
     await api.proxy.delete(props.serverId, rule.id);
     rules.value = rules.value.filter((r) => r.id !== rule.id);
@@ -197,7 +199,7 @@ function closeSSL() {
 }
 
 async function submitSSL() {
-  if (!sslRule.value) return;
+  if (!sslRule.value || !active) return;
   if (sslWild.value && !sslCFToken.value) {
     toast.error('Cloudflare API token required for wildcard');
     return;
@@ -211,7 +213,7 @@ async function submitSSL() {
     }))
   )
     return;
-  if (!sslRule.value) return;
+  if (!sslRule.value || !active) return;
   sslLoading.value = true;
   sslOutput.value = '';
   sslDone.value = false;
@@ -240,13 +242,23 @@ async function submitSSL() {
   }
 }
 
-onMounted(async () => {
-  await detect();
-  await loadRules();
-  if (props.prefillTarget) {
+onMounted(() => {
+  void detect();
+  void loadRules();
+});
+
+watch(
+  () => props.prefillTarget,
+  (target) => {
+    if (!target) return;
     openCreate();
     emit('prefillConsumed');
-  }
+  },
+  { immediate: true, flush: 'post' },
+);
+onUnmounted(() => {
+  active = false;
+  sslCFToken.value = '';
 });
 </script>
 

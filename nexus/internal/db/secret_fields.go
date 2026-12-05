@@ -16,6 +16,8 @@ type secretField struct {
 }
 
 var secretFields = []secretField{
+	{"managed_vault_connections", "id", "identity_enc", "server_id", "vault-workload"},
+	{"managed_vault_setup", "id", "key_enc", "operation_id", "vault-recovery"},
 	{"alert_configs", "id", "telegram_token_enc", "", "notification"},
 	{"backup_retention_jobs", "run_id", "request_enc", "binding", "backup-retention"},
 	{"backup_policies", "id", "config_enc", "server_id", "backup-policy"},
@@ -90,6 +92,14 @@ func walkSecretField(database *gorm.DB, field secretField, visit func(string, st
 }
 func validateSecret(field secretField, key []byte, id, extra, value string) error {
 	switch field.kind {
+	case "vault-workload":
+		data, err := nexuscrypto.DecryptVaultWorkload(key, id, extra, value)
+		clear(data)
+		return err
+	case "vault-recovery":
+		data, err := nexuscrypto.DecryptVaultRecoveryKey(key, id, extra, value)
+		clear(data)
+		return err
 	case "notification":
 		data, err := nexuscrypto.DecryptNotificationToken(key, id, value)
 		clear(data)

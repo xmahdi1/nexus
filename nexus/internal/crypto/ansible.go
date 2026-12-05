@@ -6,8 +6,11 @@ import (
 )
 
 func ansibleBinding(kind, id, server string) ([]byte, error) {
-	if (kind != "revision" && kind != "plan" && kind != "template" && kind != "preset" && kind != "schedule") || id == "" || server == "" || strings.ContainsRune(id+server, 0) {
+	if (kind != "revision" && kind != "plan" && kind != "template" && kind != "preset" && kind != "schedule") || id == "" || strings.ContainsRune(id+server, 0) {
 		return nil, errors.New("invalid Ansible encryption context")
+	}
+	if server == "" {
+		return []byte("nexus:central-ansible-" + kind + ":v1\x00" + id), nil
 	}
 	return []byte("nexus:ansible-" + kind + ":v1\x00" + id + "\x00" + server), nil
 }

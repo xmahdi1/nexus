@@ -111,7 +111,16 @@ func validateReference(value any) (VaultReference, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&ref) != nil || !idPattern.MatchString(ref.ServerID) || !variablePattern.MatchString(ref.Field) || ref.Version < 1 || (vault.KVRequest{Token: "reference", Mount: ref.Mount, Path: ref.Path}).Validate("read") != nil {
+	if decoder.Decode(&ref) != nil || !variablePattern.MatchString(ref.Field) || ref.Version < 1 {
+		return VaultReference{}, ErrInput
+	}
+	if ref.GrantID != "" {
+		if !idPattern.MatchString(ref.GrantID) || ref.ServerID != "" ||
+			ref.Mount != vault.ManagedSecretMount || vault.ValidateManagedKV("read", ref.Path, &ref.Version, nil) != nil {
+			return VaultReference{}, ErrInput
+		}
+	} else if !idPattern.MatchString(ref.ServerID) ||
+		(vault.KVRequest{Token: "reference", Mount: ref.Mount, Path: ref.Path}).Validate("read") != nil {
 		return VaultReference{}, ErrInput
 	}
 	return ref, nil

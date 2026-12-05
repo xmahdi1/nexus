@@ -202,12 +202,15 @@ func (s *Service) Search(ctx context.Context, actor string, options SearchOption
 			cursor.ResourcesDone = processed == len(resources)
 		}
 		var err error
-		page.Repositories, repositoryScope, err = s.searchRepositories(tx, actor, allowed(), query, &cursor, options.Limit)
+		page.Repositories, repositoryScope, err = s.searchRepositories(tx, actor, allowed(), query, &cursor, options.Limit, options.ServerID == "")
 		if err != nil {
 			return err
 		}
 		page.Scanned += repositoryScope.scanned
 		for _, repo := range page.Repositories {
+			if repo.ServerID == "" {
+				continue
+			}
 			parents[repo.ServerID] = true
 			checked[repo.ServerID] = true
 		}

@@ -81,12 +81,17 @@ func (s *Service) require(a *auth.Access, server string, high bool, permissions 
 	if !s.enabledNow() {
 		return ErrDisabled
 	}
-	if a == nil || !a.AuthorizedNow() || !authorization.New(s.DB).All(a.User.ID, server, append(permissions, "servers.read")...) {
+	if server != "" {
+		permissions = append(append([]string{}, permissions...), "servers.read")
+	}
+	if a == nil || !a.AuthorizedNow() || !authorization.New(s.DB).All(a.User.ID, server, permissions...) {
 		return ErrDenied
 	}
-	var count int64
-	if s.DB.Model(&models.Server{}).Where("id=?", server).Count(&count).Error != nil || count != 1 {
-		return ErrDenied
+	if server != "" {
+		var count int64
+		if s.DB.Model(&models.Server{}).Where("id=?", server).Count(&count).Error != nil || count != 1 {
+			return ErrDenied
+		}
 	}
 	if high {
 		protected, err := authorization.New(s.DB).Protected(server)

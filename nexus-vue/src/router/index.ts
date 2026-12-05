@@ -20,6 +20,11 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     { path: '/servers', component: () => import('@/views/ServersView.vue'), meta: { requiresAuth: true } },
+    {
+      path: '/inventory',
+      component: () => import('@/views/InventoryView.vue'),
+      meta: { requiresAuth: true },
+    },
     { path: '/explorer', component: () => import('@/views/ExplorerView.vue'), meta: { requiresAuth: true } },
     {
       path: '/search',
@@ -32,7 +37,11 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     { path: '/services', component: () => import('@/views/ServicesView.vue'), meta: { requiresAuth: true } },
+    { path: '/apps', component: () => import('@/views/AppsView.vue'), meta: { requiresAuth: true } },
+    { path: '/network', component: () => import('@/views/NetworkingView.vue'), meta: { requiresAuth: true } },
     { path: '/backups', component: () => import('@/views/BackupsView.vue'), meta: { requiresAuth: true } },
+    { path: '/jobs', component: () => import('@/views/JobsView.vue'), meta: { requiresAuth: true } },
+    { path: '/vault', component: () => import('@/views/ManagedVaultView.vue'), meta: { requiresAuth: true } },
     {
       path: '/automation',
       component: () => import('@/views/AutomationView.vue'),
@@ -49,7 +58,7 @@ router.beforeEach(async (to) => {
   if (to.meta.requiresAuth && !authenticated) return '/login';
   if (to.path === '/services' && authenticated && !can('services.read')) return '/dashboard';
   if (
-    ['/explorer', '/search'].includes(to.path) &&
+    ['/inventory', '/explorer', '/search'].includes(to.path) &&
     authenticated &&
     (!canAny('inventory.read') || !canAny('servers.read'))
   )

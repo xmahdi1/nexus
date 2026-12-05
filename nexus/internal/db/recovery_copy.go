@@ -22,6 +22,14 @@ func recoveryAuthority(tx *gorm.DB) error {
 	if err := tx.Exec("UPDATE alert_configs SET telegram_enabled=0").Error; err != nil {
 		return err
 	}
+	// A snapshot can predate an app credential revocation. Keep connection
+	// records for review, but require a new credential before opening a relay.
+	if err := tx.Exec("UPDATE managed_vault_connections SET state='degraded' WHERE revoked_at IS NULL").Error; err != nil {
+		return err
+	}
+	if err := tx.Exec("UPDATE ansible_vault_grants SET revoked_at=CURRENT_TIMESTAMP WHERE revoked_at IS NULL").Error; err != nil {
+		return err
+	}
 	for _, table := range []string{"auth_sessions", "auth_challenges", "account_reset_enrollments", "account_resets", "account_invitations", "ansible_inventory_tokens"} {
 		if err := tx.Exec("DELETE FROM " + table).Error; err != nil {
 			return err

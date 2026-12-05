@@ -7,15 +7,16 @@ on:
       - 'nexus-vue/**'
       - 'scripts/**'
       - 'Dockerfile'
+      - 'Dockerfile.tools'
       - 'docker-compose.yml'
       - '.github/workflows/integration.yml'
   workflow_dispatch:
     inputs:
       suite:
-        description: Run all checks, native packaging, or disposable systemd guests
+        description: Run all checks or a focused fixture suite
         type: choice
         default: all
-        options: [all, package, supervision]
+        options: [all, package, ssh, supervision, vault-tls, vault-workload, vault-compose]
   schedule:
     - cron: '19 5 * * 1'
 permissions:
@@ -25,7 +26,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   package-browser:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite != 'supervision' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'package' }}
     name: Package and browser (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -61,20 +62,32 @@ jobs:
           make build
           make browser
           make recovery
-      - name: Tracked-source container, cold schema8 fixture and image recovery
-        env:
-          NEXUS_BROWSER_SANDBOX: 'false'
+      - name: Build tracked application and managed-tool images
         run: |
           python scripts/ci/export_source.py "$RUNNER_TEMP/nexus-source"
           docker build -t nexus:ci-current "$RUNNER_TEMP/nexus-source"
+          docker build --target helper -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-helper "$RUNNER_TEMP/nexus-source"
+          docker build -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools "$RUNNER_TEMP/nexus-source"
+          docker build -f "$RUNNER_TEMP/nexus-source/Dockerfile.vault" -t nexus:ci-vault "$RUNNER_TEMP/nexus-source"
+          docker build --target ssh-fixture -f "$RUNNER_TEMP/nexus-source/Dockerfile.tools" -t nexus:ci-tools-ssh "$RUNNER_TEMP/nexus-source"
+      - name: Guided installation, cold schema8 fixture and image recovery
+        env:
+          NEXUS_BROWSER_SANDBOX: 'false'
+        run: |
           python scripts/ci/health_image.py --image nexus:ci-current
-          python scripts/deploy_lab.py --image nexus:ci-current
+          python scripts/deploy_lab.py --image nexus:ci-current --source
           python scripts/ci/schema8_fixture.py
           legacy_id=$(docker image inspect nexus:ci-schema8 --format '{{.Id}}')
           python scripts/secrets_image_lab.py --old-image "$legacy_id" --new-image nexus:ci-current
+      - name: Managed execution environment image
+        run: |
+          python scripts/tools_image_lab.py --image nexus:ci-tools --ssh-image nexus:ci-tools-ssh --managed-ssh
+          tools_id=$(docker image inspect nexus:ci-tools --format '{{.Id}}')
+          cd nexus
+          go test -race -v -count=1 ./internal/toolruntime -runtime-tools-image "$tools_id"
   ssh:
     name: Disposable SSH and proxy engines
-    if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' && inputs.suite != 'package' }}
+    if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'ssh') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -85,12 +98,21 @@ jobs:
         with:
           go-version: '1.27.4'
           cache-dependency-path: nexus/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.20.0'
+          cache: npm
+          cache-dependency-path: nexus-vue/package-lock.json
       - run: python3 scripts/ssh_lab.py
+      - name: Validate Code Editor proxy snippets
+        run: |
+          npm --prefix nexus-vue ci
+          node scripts/code_editor_lab.mjs
       - name: Validate documented HTTPS proxies
         run: python3 scripts/docs_proxy_lab.py
   supervision:
     name: Disposable systemd supervision
-    if: ${{ github.event_name != 'push' && inputs.suite != 'package' }}
+    if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'supervision' || inputs.suite == 'vault-workload') }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -105,15 +127,41 @@ jobs:
         with:
           go-version: '1.27.4'
           cache-dependency-path: nexus/go.sum
-      - run: python3 scripts/supervision_lab.py --guest ${{ matrix.guest }}
+      - run: python3 scripts/supervision_lab.py --guest "${{ matrix.guest }}" --suite "${{ inputs.suite == 'vault-workload' && 'vault-workload' || 'all' }}"
+  vault-compose:
+    name: Disposable Vault Compose connection (${{ matrix.runner }})
+    if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'vault-compose') }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: nexus/go.sum
+      - name: Install the loopback SSH fixture dependency
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          if [[ ! -x /usr/sbin/sshd ]]; then
+            sudo systemctl mask --runtime ssh.service ssh.socket
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends openssh-server
+          fi
+      - run: python3 scripts/ci/vault_compose_lab.py
   adapters:
     name: Adapter fixtures (${{ matrix.profile }})
-    if: ${{ github.event_name != 'push' && inputs.suite != 'supervision' && inputs.suite != 'package' }}
+    if: ${{ github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'vault-tls') }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        profile: [vault, certificates, ansible, backups, runner]
+        profile: ${{ fromJSON(inputs.suite == 'vault-tls' && '["vault"]' || '["vault","certificates","ansible","backups","runner"]') }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,4 +178,8 @@ jobs:
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r scripts/requirements-ci.txt
       - name: Run existing disposable adapter fixtures
+        if: ${{ inputs.suite != 'vault-tls' }}
         run: python scripts/ci/integration_profile.py ${{ matrix.profile }}
+      - name: Vault client identity and recovery
+        if: ${{ inputs.suite == 'vault-tls' }}
+        run: python scripts/ci/integration_profile.py vault --client-auth

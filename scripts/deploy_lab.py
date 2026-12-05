@@ -4,26 +4,50 @@ Requires an already-built current local image. No user configuration is read.
 """
 
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
-import secrets
-import ssl
-from threading import Thread
-import uuid
 import json
 import os
-from pathlib import Path
 import pty
+import secrets
 import select
 import signal
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from ansible_collections_test import artifact
+from tools_image_lab import run_worker
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class FixtureTLSProxy(ThreadingHTTPServer):
+    # Idle browser preconnects must not block acceptance of other TLS clients.
+    def process_request_thread(self, request, address):
+        try:
+            request.settimeout(10)
+            request.do_handshake()
+        except (OSError, ssl.SSLError):
+            self.shutdown_request(request)
+            return
+        super().process_request_thread(request, address)
+
+
+def tls_proxy_server(context, handler):
+    server = FixtureTLSProxy(("127.0.0.1", 0), handler)
+    server.socket = context.wrap_socket(
+        server.socket, server_side=True, do_handshake_on_connect=False
+    )
+    return server
 
 
 def free_port():
@@ -32,17 +56,14 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def guided(image, installation, env, dialogue):
+def guided(image, installation, env, dialogue, source=False, release_fixture=None):
     primary, child = pty.openpty()
+    image_args = ["--build"] if source else ["--image", image]
+    script = [str(ROOT / "scripts/deploy.py"), *image_args, "--directory"]
+    if release_fixture:
+        script = [str(ROOT / "scripts/ci/deploy_release_fixture.py"), release_fixture]
     process = subprocess.Popen(
-        [
-            sys.executable,
-            str(ROOT / "scripts/deploy.py"),
-            "--image",
-            image,
-            "--directory",
-            str(installation),
-        ],
+        [sys.executable, *script, str(installation)],
         env=env,
         stdin=child,
         stdout=child,
@@ -52,7 +73,7 @@ def guided(image, installation, env, dialogue):
     os.close(child)
     output = b""
     pending = b""
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + (720 if source else 120)
     try:
         while time.monotonic() < deadline:
             if select.select([primary], [], [], 0.2)[0]:
@@ -80,8 +101,14 @@ def guided(image, installation, env, dialogue):
         if process.poll() is None:
             process.wait(timeout=5)
         if process.returncode or dialogue or b"Nexus is ready." not in output:
+            stages = (
+                (b"Nexus started, but the managed tools helper did not respond.", "managed tools"),
+                (b"Nexus did not become ready.", "application readiness"),
+                (b"A Docker command failed.", "Docker command"),
+            )
+            stage = next((name for marker, name in stages if marker in output), "unknown")
             raise RuntimeError(
-                f"Guided setup did not complete (exit={process.returncode}, prompts_left={len(dialogue)}). No credential transcript is printed."
+                f"Guided setup did not complete ({stage}, exit={process.returncode}, prompts_left={len(dialogue)})."
             )
         if b"Disposable fixture password" in output or b"NEXUS_ENCRYPTION_KEY=" in output:
             raise RuntimeError("Guided setup printed fixture credentials.")
@@ -204,7 +231,8 @@ def first_run(installation, env):
             class Proxy(BaseHTTPRequestHandler):
                 def forward(self):
                     size = int(self.headers.get("Content-Length", "0"))
-                    if size > 4096 or self.headers.get("Transfer-Encoding"):
+                    limit = (16 << 20) + 8192 if self.path == "/api/vault/restore" else 4096
+                    if size > limit or self.headers.get("Transfer-Encoding"):
                         self.send_error(413)
                         return
                     body = self.rfile.read(size)
@@ -247,7 +275,10 @@ def first_run(installation, env):
                                 self.send_header(k, v)
                         self.send_header("Content-Length", str(len(data)))
                         self.end_headers()
-                        self.wfile.write(data)
+                        try:
+                            self.wfile.write(data)
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
                     finally:
                         connection.close()
 
@@ -258,11 +289,10 @@ def first_run(installation, env):
                 def log_message(self, *args):
                     pass
 
-            server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.minimum_version = ssl.TLSVersion.TLSv1_2
             tls.load_cert_chain(cert, key)
-            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            server = tls_proxy_server(tls, Proxy)
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -273,12 +303,20 @@ def first_run(installation, env):
                     "NEXUS_LAB_SSH_CONTAINER": name,
                     "NEXUS_LAB_SSH_ADDRESS": ssh_host,
                 }
+                if (installation / "runtime" / "collections").is_dir():
+                    lock = artifact(Path(directory))
+                    fixture_env["NEXUS_LAB_COLLECTION"] = str(
+                        Path(directory) / (lock["sha256"] + ".tar.gz")
+                    )
                 subprocess.run(
                     ["node", str(ROOT / "scripts/onboarding_browser_smoke.mjs")],
                     env=fixture_env,
                     check=True,
-                    timeout=90,
+                    timeout=150,
                 )
+                if "NEXUS_LAB_COLLECTION" in fixture_env:
+                    check_runtime_restart(installation, env)
+                    check_collection(installation, lock)
             finally:
                 server.shutdown()
                 server.server_close()
@@ -298,6 +336,73 @@ def first_run(installation, env):
         )
 
 
+def check_runtime_restart(installation, env):
+    compose = ["docker", "compose", "-f", str(installation / "compose.yaml")]
+    subprocess.run(compose + ["restart", "tools-runtime"], env=env, check=True, timeout=30)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        result = subprocess.run(
+            compose + ["exec", "-T", "nexus", "/app/nexus", "runtime-health"],
+            env=env,
+            capture_output=True,
+            check=False,
+            timeout=7,
+        )
+        if result.returncode == 0:
+            print("The managed helper restarted with the Vault setup receipt intact.")
+            return
+        time.sleep(0.25)
+    raise RuntimeError("The managed helper did not restart after Vault setup.")
+
+
+def check_collection(installation, lock):
+    config = json.loads((installation / "runtime" / "installation.json").read_text())
+    payload = {
+        "id": uuid.uuid4().hex,
+        "options": {
+            "mode": "apply",
+            "tags": [],
+            "skipTags": [],
+            "verbosity": 0,
+            "timeoutSeconds": 20,
+        },
+        "bundle": {
+            "main": "main.yml",
+            "variables": [],
+            "collections": [lock],
+            "files": {
+                "main.yml": """---
+- hosts: all
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - "lookup('file', playbook_dir + '/collections/ansible_collections/fixture/example/plugins/modules/example.py') == 'approved-fixture-code'"
+"""
+            },
+        },
+        "variables": {},
+        "targets": [
+            {
+                "serverId": "fixture",
+                "alias": "nexus_host_" + "a" * 64,
+                "host": "192.0.2.1",
+                "port": 22,
+                "user": "fixture",
+                "privateKey": "unused local fixture",
+                "knownHosts": "",
+            }
+        ],
+    }
+    worker = run_worker(
+        config["toolsImage"], payload, collection_cache=installation / "runtime" / "collections"
+    )
+    if worker.returncode != 0 or json.loads(worker.stdout).get("exitCode") != 0:
+        raise RuntimeError("The packaged worker could not use the staged collection.")
+    print("Staged Ansible collection passed checksum and offline worker installation.")
+
+
 def common(mode):
     return [
         (b"(new/migrate)", mode),
@@ -306,10 +411,91 @@ def common(mode):
     ]
 
 
+def reclaim_runtime(directory, image, env):
+    if not directory.is_dir():
+        return
+    configuration = directory / "installation.json"
+    if configuration.is_file():
+        identity = json.loads(configuration.read_text())["installationId"]
+        if uuid.UUID(hex=identity).hex != identity:
+            raise RuntimeError("Invalid fixture installation identity.")
+        label = "label=io.nexus.installation=" + identity
+        containers = subprocess.check_output(
+            ["docker", "ps", "--all", "--quiet", "--no-trunc", "--filter", label],
+            env=env,
+            text=True,
+            timeout=15,
+        ).split()
+        for container in containers:
+            subprocess.run(
+                ["docker", "rm", "--force", container],
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+        networks = subprocess.check_output(
+            ["docker", "network", "ls", "--quiet", "--no-trunc", "--filter", label],
+            env=env,
+            text=True,
+            timeout=15,
+        ).split()
+        for network in networks:
+            subprocess.run(
+                ["docker", "network", "rm", network],
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+    # The disposable helper wrote root-owned receipts. Give them back to the
+    # fixture owner before its temp cleanup.
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--user",
+            "0:0",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "DAC_OVERRIDE",
+            "--cap-add",
+            "CHOWN",
+            "--mount",
+            f"type=bind,source={directory},target=/fixture",
+            "--entrypoint",
+            "/bin/sh",
+            image,
+            "-euc",
+            'chown -R "$1" /fixture',
+            "--",
+            f"{os.getuid()}:{os.getgid()}",
+        ],
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
-    image = parser.parse_args().image
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument(
+        "--source",
+        action="store_true",
+        help="Exercise a fresh source install with the managed tool companion",
+    )
+    variants.add_argument(
+        "--release-fixture", help="Owned loopback registry with tested OCI archives"
+    )
+    args = parser.parse_args()
+    image = args.image
     env = {
         key: value
         for key, value in os.environ.items()
@@ -340,8 +526,10 @@ def main():
                     (b"Enter password", b"Disposable fixture password"),
                     (b"Confirm password", b"Disposable fixture password"),
                 ],
+                source=args.source,
+                release_fixture=args.release_fixture,
             )
-            with sqlite3.connect(original / "data" / "nexus.db") as db:
+            with closing(sqlite3.connect(original / "data" / "nexus.db")) as db, db:
                 mode, owner = db.execute(
                     "SELECT mode,owner_user_id FROM auth_state WHERE id=1"
                 ).fetchone()
@@ -361,8 +549,20 @@ def main():
                     raise RuntimeError(
                         "Fresh setup did not leave optional tools disabled in Settings."
                     )
+                if args.source or args.release_fixture:
+                    # The disposable owner exercises explicit project and secret permissions.
+                    db.executemany(
+                        """INSERT INTO role_grants
+                           (id, principal_id, principal_kind, role_id, scope_type, scope_id,
+                            created_by, created_at)
+                           VALUES (?, ?, 'user', ?, 'global', '', ?, CURRENT_TIMESTAMP)""",
+                        [
+                            (uuid.uuid4().hex, owner, role, owner)
+                            for role in ("ansible-projects", "secret-reader")
+                        ],
+                    )
             first_run(original, env)
-            with sqlite3.connect(original / "data" / "nexus.db") as db:
+            with closing(sqlite3.connect(original / "data" / "nexus.db")) as db, db:
                 db.execute("CREATE TABLE deployment_fixture(value text)")
                 db.execute("INSERT INTO deployment_fixture VALUES('preserved fixture')")
                 db.execute(
@@ -411,7 +611,7 @@ def main():
                 migrated / "data" / "nexus.db",
                 migrated / "recovery" / "nexus.db",
             ):
-                with sqlite3.connect(path) as db:
+                with closing(sqlite3.connect(path)) as db:
                     if (
                         db.execute("SELECT value FROM deployment_fixture").fetchone()[0]
                         != "preserved fixture"
@@ -448,6 +648,7 @@ def main():
                         stderr=subprocess.DEVNULL,
                         timeout=60,
                     )
+                reclaim_runtime(installation / "runtime", image, env)
 
 
 if __name__ == "__main__":

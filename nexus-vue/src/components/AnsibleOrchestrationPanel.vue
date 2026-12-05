@@ -49,10 +49,11 @@ const schedulable = computed(
     props.plan?.actorId === props.actorId &&
     !!props.plan.presetId,
 );
-const hasVault = computed(
+const needsVaultTokens = computed(
   () =>
-    !!props.plan?.options.vaultPassword ||
-    Object.values(props.plan?.variables ?? {}).some((v) => v && typeof v === 'object' && 'serverId' in v),
+    !!props.serverId &&
+    (!!props.plan?.options.vaultPassword ||
+      Object.values(props.plan?.variables ?? {}).some((v) => v && typeof v === 'object' && 'serverId' in v)),
 );
 function clear() {
   generation++;
@@ -121,7 +122,7 @@ function timestamp(value: string) {
   return time.toISOString();
 }
 async function enqueue() {
-  if (!queueable.value || busy.value || !props.plan || hasVault.value) return;
+  if (!queueable.value || busy.value || !props.plan || needsVaultTokens.value) return;
   const plan = props.plan,
     v = generation;
   if (
@@ -235,22 +236,22 @@ onMounted(load);
         Wait for busy hosts, or choose a one-time start within the plan's existing expiry. Expired approvals
         are never extended.
       </p>
-      <p v-if="hasVault" class="text-sm">
+      <p v-if="needsVaultTokens" class="text-sm">
         This plan needs transient Vault tokens. Execute it interactively; queued runs do not store tokens.
       </p>
       <label class="block text-sm"
         >Earliest run time (optional)<Input
           v-model="notBefore"
           type="datetime-local"
-          :disabled="busy || hasVault"
+          :disabled="busy || needsVaultTokens"
       /></label>
       <label class="block text-sm"
         >Successful prior run ID (optional)<Input
           v-model="afterRunId"
-          :disabled="busy || hasVault"
+          :disabled="busy || needsVaultTokens"
           placeholder="Existing Ansible run on this controller"
       /></label>
-      <Button :disabled="busy || !queueable || hasVault" @click="enqueue">Queue approved plan</Button>
+      <Button :disabled="busy || !queueable || needsVaultTokens" @click="enqueue">Queue approved plan</Button>
     </div>
     <p v-else class="text-sm">
       Review your approved plan above to queue it. Queueing never grants or renews approval.

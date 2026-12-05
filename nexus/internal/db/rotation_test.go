@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
+	"github.com/xmahdi1/nexus/internal/models"
 )
 
 func TestRotationRecoverySet(t *testing.T) {
@@ -21,6 +23,38 @@ func TestRotationRecoverySet(t *testing.T) {
 	}
 	connection, _ := database.DB()
 	defer connection.Close()
+	setup := models.ManagedVaultSetup{
+		ID: strings.Repeat("a", 32), OperationID: strings.Repeat("b", 32),
+		OwnerID: "u", PublicKey: bytes.Repeat([]byte{5}, 32),
+	}
+	recoveryKey := bytes.Repeat([]byte{6}, 32)
+	setup.KeyEnc, err = nexuscrypto.EncryptVaultRecoveryKey(key, setup.ID, setup.OperationID, recoveryKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&setup).Error; err != nil {
+		t.Fatal(err)
+	}
+	workload := models.ManagedVaultConnection{
+		ID: strings.Repeat("d", 32), ServerID: "fixture-vault-target", WorkloadKind: "systemd", Workload: "consumer.service",
+		Path: "workload/config", HostKey: "fixture-host-key", Port: 18200,
+		ClientPin: bytes.Repeat([]byte{7}, 32), Revision: 1, State: "ready", ExpiresAt: time.Now().Add(time.Hour),
+	}
+	workloadMaterial := []byte("disposable private workload identity")
+	workload.IdentityEnc, err = nexuscrypto.EncryptVaultWorkload(key, workload.ID, workload.ServerID, workloadMaterial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&workload).Error; err != nil {
+		t.Fatal(err)
+	}
+	central, err := nexuscrypto.EncryptCentralAnsibleOutput(key, "central-run", []byte("central receipt fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&models.SupervisedRun{ID: "central-run", Kind: "ansible", ActorID: "u", State: "exited", OutputEnc: central}).Error; err != nil {
+		t.Fatal(err)
+	}
 	sealed, err := nexuscrypto.EncryptTemplateDefinition(key, "custom", nexuscrypto.TemplateDefinition{Compose: "private-recipe", VarsJSON: "[]"})
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +110,42 @@ func TestRotationRecoverySet(t *testing.T) {
 	}
 	rotatedConn, _ := rotated.DB()
 	defer rotatedConn.Close()
+	var rotatedSetup models.ManagedVaultSetup
+	if err := rotated.First(&rotatedSetup, "id=?", setup.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := nexuscrypto.DecryptVaultRecoveryKey(next, setup.ID, setup.OperationID, rotatedSetup.KeyEnc)
+	if err != nil || !bytes.Equal(recovered, recoveryKey) || setup.KeyEnc == rotatedSetup.KeyEnc {
+		t.Fatal("Vault recovery recipient did not survive rotation", err)
+	}
+	clear(recovered)
+	if _, err := nexuscrypto.DecryptVaultRecoveryKey(next, setup.ID, strings.Repeat("c", 32), rotatedSetup.KeyEnc); err == nil {
+		t.Fatal("Vault recovery material accepted a different setup operation")
+	}
+	var rotatedWorkload models.ManagedVaultConnection
+	if err := rotated.First(&rotatedWorkload, "id=?", workload.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	material, err := nexuscrypto.DecryptVaultWorkload(next, workload.ID, workload.ServerID, rotatedWorkload.IdentityEnc)
+	if err != nil || !bytes.Equal(material, workloadMaterial) || rotatedWorkload.IdentityEnc == workload.IdentityEnc {
+		t.Fatal("Vault workload identity did not survive re-encryption", err)
+	}
+	clear(material)
+	if _, err := nexuscrypto.DecryptVaultWorkload(next, workload.ID, "another-server", rotatedWorkload.IdentityEnc); err == nil {
+		t.Fatal("Vault workload identity accepted a different registered host")
+	}
+	var local models.SupervisedRun
+	if err := rotated.First(&local, "id=?", "central-run").Error; err != nil || local.Kind != "ansible" || local.ServerID != "" || local.OutputEnc == central {
+		t.Fatal("central execution context or ciphertext was not preserved", err)
+	}
+	localData, err := nexuscrypto.DecryptJobOutput(next, local.ID, "", local.OutputEnc)
+	if err != nil || string(localData) != "central receipt fixture" {
+		t.Fatal("central receipt did not survive recovery and rotation", err)
+	}
+	clear(localData)
+	if _, err := nexuscrypto.DecryptJobOutput(key, local.ID, "", local.OutputEnc); err == nil {
+		t.Fatal("rotated central receipt accepted the old key")
+	}
 	var value string
 	rotated.Raw("SELECT definition_enc FROM custom_templates WHERE id='custom'").Scan(&value)
 	definition, err := nexuscrypto.DecryptTemplateDefinition(next, "custom", value)

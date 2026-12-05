@@ -166,7 +166,7 @@ func (r *Runtime) TickSchedules(ctx context.Context) {
 		return
 	}
 	var rows []Schedule
-	if r.DB.Where("enabled=1 AND julianday(next_at)<=julianday(?)", time.Now().UTC()).Order("julianday(next_at),id").Limit(32).Find(&rows).Error != nil {
+	if r.scope(r.DB).Where("enabled=1 AND julianday(next_at)<=julianday(?)", time.Now().UTC()).Order("julianday(next_at),id").Limit(32).Find(&rows).Error != nil {
 		return
 	}
 	for _, candidate := range rows {

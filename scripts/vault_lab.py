@@ -13,7 +13,7 @@ import uuid
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 root = Path(__file__).resolve().parent.parent
 docker = ["docker", "--host", "unix:///var/run/docker.sock"]
@@ -29,6 +29,9 @@ parser = argparse.ArgumentParser(description=__doc__)
 selection = parser.add_mutually_exclusive_group()
 selection.add_argument("--version", choices=images, default="2.2.2")
 selection.add_argument("--matrix", action="store_true")
+parser.add_argument(
+    "--client-auth", action="store_true", help="Require a fixture client certificate"
+)
 args = parser.parse_args()
 
 
@@ -72,6 +75,7 @@ def run_fixture(version):
             .add_extension(
                 x509.SubjectAlternativeName([x509.DNSName("vault.fixture")]), critical=False
             )
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=True)
             .sign(ca_key, hashes.SHA256())
         )
         pg_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -99,8 +103,47 @@ def run_fixture(version):
                 serialization.NoEncryption(),
             )
         )
+        identity = {}
+        if args.client_auth:
+            client_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            client_cert = (
+                x509.CertificateBuilder()
+                .subject_name(
+                    x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Vault controller fixture")])
+                )
+                .issuer_name(name)
+                .public_key(client_key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - timedelta(minutes=1))
+                .not_valid_after(now + timedelta(days=1))
+                .add_extension(
+                    x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=True
+                )
+                .sign(ca_key, hashes.SHA256())
+            )
+            client_pem, client_private = base / "controller.pem", base / "controller-key.pem"
+            client_pem.write_bytes(client_cert.public_bytes(serialization.Encoding.PEM))
+            private_fd = os.open(client_private, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(private_fd, "wb") as file:
+                file.write(
+                    client_key.private_bytes(
+                        serialization.Encoding.PEM,
+                        serialization.PrivateFormat.PKCS8,
+                        serialization.NoEncryption(),
+                    )
+                )
+            identity = {
+                "NEXUS_VAULT_LAB_CLIENT_CERT": str(client_pem),
+                "NEXUS_VAULT_LAB_CLIENT_KEY": str(client_private),
+            }
         config = base / "vault.hcl"
-        config.write_text("""ui = true
+        listener_auth = (
+            '  tls_require_and_verify_client_cert = true\n  tls_client_ca_file = "/vault/tls/ca.pem"\n'
+            if identity
+            else ""
+        )
+        config.write_text(
+            """ui = true
 disable_mlock = true
 api_addr = "https://vault.fixture:8200"
 cluster_addr = "https://127.0.0.1:8201"
@@ -112,8 +155,10 @@ listener "tcp" {
   address = "0.0.0.0:8200"
   tls_cert_file = "/vault/tls/cert.pem"
   tls_key_file = "/vault/tls/key.pem"
-}
-""")
+"""
+            + listener_auth
+            + "}\n"
+        )
         for file in [config, *tls.iterdir()]:
             file.chmod(0o644)
         try:
@@ -313,6 +358,7 @@ listener "tcp" {
                 NEXUS_VAULT_LAB_CA=str(tls / "ca.pem"),
                 NEXUS_VAULT_LAB_PG_CONTAINER=postgres,
                 NEXUS_VAULT_LAB_PG_PASSWORD=database_password,
+                **identity,
             )
             subprocess.run(
                 [

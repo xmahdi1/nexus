@@ -1,10 +1,14 @@
 package handlers
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
@@ -12,12 +16,58 @@ import (
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/config"
 	"github.com/xmahdi1/nexus/internal/features"
+	"github.com/xmahdi1/nexus/internal/toolruntime"
 	"gorm.io/gorm"
 )
 
 type ToolSettingsHandler struct {
-	DB     *gorm.DB
-	Config *config.Config
+	DB           *gorm.DB
+	Config       *config.Config
+	Runtime      *toolruntime.Client
+	ManagedVault bool
+}
+
+type toolSettingsView struct {
+	features.State
+	Managed map[string]toolruntime.Status `json:"managed,omitempty"`
+}
+
+func (h *ToolSettingsHandler) managed(ctx context.Context, state features.State, selected, action string) toolSettingsView {
+	view := toolSettingsView{State: state}
+	if h.Runtime == nil {
+		return view
+	}
+	view.Managed = map[string]toolruntime.Status{
+		features.Ansible: h.managedStatus(ctx, state, features.Ansible, selected, action),
+	}
+	if h.ManagedVault {
+		view.Managed[features.Vault] = h.managedStatus(ctx, state, features.Vault, selected, action)
+	}
+	return view
+}
+
+func (h *ToolSettingsHandler) managedStatus(ctx context.Context, state features.State, tool, selected, action string) toolruntime.Status {
+	if tool != selected {
+		action = "inspect"
+	}
+	request := toolruntime.Request{Protocol: toolruntime.Protocol, Tool: tool, Action: action}
+	if action != "inspect" {
+		request.Revision = uint64(state.Revision)
+		sum := sha256.Sum256([]byte("nexus:tool-setting:v1\x00" + tool + "\x00" + action + "\x00" + strconv.Itoa(state.Revision)))
+		request.OperationID = hex.EncodeToString(sum[:16])
+	}
+	status, err := h.Runtime.Call(ctx, request)
+	switch {
+	case err != nil:
+		status = toolruntime.Status{Requested: state.Tools[tool], State: "degraded", Reason: "unavailable"}
+		if errors.Is(err, toolruntime.ErrUncertain) {
+			status.Reason = "operation_uncertain"
+		}
+	case status.Requested != state.Tools[tool] ||
+		(action != "inspect" && status.Revision != request.Revision):
+		status = toolruntime.Status{Requested: state.Tools[tool], State: "degraded", Reason: "operation_uncertain"}
+	}
+	return status
 }
 
 // A settings read failure must never reopen the legacy execution routes.
@@ -43,6 +93,12 @@ func (h *ToolSettingsHandler) Features(w http.ResponseWriter, r *http.Request) {
 	}
 	values := state.Tools
 	values["automation"] = values[features.Ansible] || values[features.GitHub]
+	if h.Runtime != nil {
+		values["managedAnsible"] = true
+		if h.ManagedVault {
+			values["managedVault"] = true
+		}
+	}
 	writeJSON(w, values, 200)
 }
 
@@ -67,11 +123,12 @@ func (h *ToolSettingsHandler) Read(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "Tool settings unavailable.", "settings_unavailable", 503)
 		return
 	}
+	view := h.managed(r.Context(), state, "", "inspect")
 	if !access.AuthorizedNow() {
 		writeErr(w, "Settings access revoked.", "forbidden", 403)
 		return
 	}
-	writeJSON(w, state, 200)
+	writeJSON(w, view, 200)
 }
 
 func (h *ToolSettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +177,24 @@ func (h *ToolSettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeErr(w, "Could not save tool settings.", "settings_unavailable", 503)
 	default:
-		writeJSON(w, state, 200)
+		action := "inspect"
+		tool := chi.URLParam(r, "tool")
+		if h.Runtime != nil && (tool == features.Ansible || (tool == features.Vault && h.ManagedVault)) {
+			// A newer settings request can win while this one is committing.
+			// The helper independently rejects earlier lifecycle revisions.
+			current, err := features.Read(h.DB.WithContext(r.Context()), ToolDefaults(h.Config))
+			if err == nil && current.Revision == state.Revision && access.AuthorizedNow() {
+				action = "disable"
+				if *input.Enabled {
+					action = "enable"
+				}
+			}
+		}
+		view := h.managed(r.Context(), state, tool, action)
+		if !access.AuthorizedNow() {
+			writeErr(w, "Settings access revoked.", "forbidden", 403)
+			return
+		}
+		writeJSON(w, view, 200)
 	}
 }

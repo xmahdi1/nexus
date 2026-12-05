@@ -3,6 +3,9 @@ package vault
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -46,13 +50,32 @@ func TestPersistentDisposableVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Profile{Port: 8200, TLSName: "vault.fixture", CAPEM: string(ca)}
-	client, err := NewClient(p, func(ctx context.Context, _, _ string) (net.Conn, error) {
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
-	})
+	}
+	client, err := NewClient(p, dial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
+	threshold := 1
+	var managedIdentity tls.Certificate
+	if certFile := os.Getenv("NEXUS_VAULT_LAB_CLIENT_CERT"); certFile != "" {
+		if _, err := Inspect(t.Context(), client, p, ""); err == nil {
+			t.Fatal("the listener accepted a client without an identity")
+		}
+		identity, err := tls.LoadX509KeyPair(certFile, os.Getenv("NEXUS_VAULT_LAB_CLIENT_KEY"))
+		if err != nil {
+			t.Fatal("disposable client identity unavailable")
+		}
+		client, err = NewManagedClient(p, dial, identity)
+		if err != nil {
+			t.Fatal("managed fixture client unavailable", err)
+		}
+		defer client.CloseIdleConnections()
+		managedIdentity = identity
+		threshold = 2
+	}
 	// Operator initialization/restore are fixture setup, outside the read-only
 	// adapter. They legitimately take longer than its bounded inspection calls.
 	control := *client
@@ -101,14 +124,43 @@ func TestPersistentDisposableVault(t *testing.T) {
 		Keys []string `json:"keys_base64"`
 		Root string   `json:"root_token"`
 	}
-	if json.Unmarshal(request("POST", "sys/init", "", []byte(`{"secret_shares":1,"secret_threshold":1}`)), &initialized) != nil || len(initialized.Keys) != 1 || initialized.Root == "" {
+	if threshold == recoveryThreshold {
+		key, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal("could not create fixture recovery identity")
+		}
+		identity := BootstrapIdentity{Installation: nonce, Operation: nonce}
+		reserved := filepath.Join(t.TempDir(), "reserved")
+		journal := reserved + ".recovery"
+		err = InitializeManaged(ctx, &control, p, identity, key.PublicKey(),
+			func() error { return os.WriteFile(reserved, key.PublicKey().Bytes(), 0600) },
+			func(ciphertext []byte) error { return os.WriteFile(journal, ciphertext, 0600) },
+		)
+		if err != nil {
+			t.Fatal("managed bootstrap failed", err)
+		}
+		encrypted, err := os.ReadFile(journal)
+		if err != nil {
+			t.Fatal("encrypted fixture recovery material was not recorded")
+		}
+		kit, err := OpenRecoveryKit(identity, key, encrypted)
+		if err != nil || bytes.Contains(encrypted, []byte(kit.RootToken)) {
+			t.Fatal("recovery material was not delivered privately", err)
+		}
+		initialized.Keys, initialized.Root = kit.Shares, kit.RootToken
+	} else if json.Unmarshal(request("POST", "sys/init", "", []byte(`{"secret_shares":1,"secret_threshold":1}`)), &initialized) != nil || len(initialized.Keys) != 1 || initialized.Root == "" {
 		t.Fatal("fixture init failed")
 	}
 	unseal := func() {
 		t.Helper()
-		data, _ := json.Marshal(map[string]string{"key": initialized.Keys[0]})
-		defer clear(data)
-		request("POST", "sys/unseal", "", data)
+		for i, share := range initialized.Keys[:threshold] {
+			data, _ := json.Marshal(map[string]string{"key": share})
+			request("POST", "sys/unseal", "", data)
+			clear(data)
+			if i+1 < threshold && !observe("").Health.Sealed {
+				t.Fatal("Vault opened without its required shares")
+			}
+		}
 		deadline := time.Now().Add(15 * time.Second)
 		for time.Now().Before(deadline) {
 			state, err := Inspect(ctx, client, p, "")
@@ -268,5 +320,107 @@ path "sys/policies/acl/nexus-fixture" { capabilities = ["read"] }`})
 	if !bytes.Contains(value, []byte("before-snapshot")) || bytes.Contains(value, []byte("after-snapshot")) {
 		t.Fatal("snapshot restore did not recover original value")
 	}
+	if threshold == recoveryThreshold {
+		testManagedController(t, ctx, client, p, managedIdentity, initialized.Root)
+	}
 	t.Log("Persistent non-dev Vault: TLS, initialized/sealed/active states, non-root ACLs, revocation, restart and raft snapshot restore passed.")
+}
+
+func testManagedController(t *testing.T, ctx context.Context, client *http.Client, p Profile, identity tls.Certificate, root string) {
+	t.Helper()
+	if err := ConfigureManagedController(ctx, client, p, identity, root); err != nil {
+		t.Fatal("managed controller provisioning failed", err)
+	}
+	token, err := ManagedControllerToken(ctx, client, p)
+	if err != nil {
+		t.Fatal("managed certificate login failed", err)
+	}
+	zero := 0
+	input := KVRequest{
+		Token: token, Mount: ManagedSecretMount, Path: "fixture/controller", Version: &zero,
+		Data: json.RawMessage(`{"marker":"controller-only-fixture"}`),
+	}
+	if _, err := KV(ctx, client, p, "write", input, func() bool { return true }); err != nil {
+		t.Fatal("controller could not write within the managed mount", err)
+	}
+	if _, err := adminRPC(ctx, client, p, token, "GET", "/v1/sys/auth", nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("controller received bootstrap authority", err)
+	}
+	if _, err := KV(ctx, client, p, "read", KVRequest{Token: token, Mount: "fixture", Path: "preserved"}, nil); err == nil {
+		t.Fatal("controller could read outside the managed mount")
+	}
+	if err := RevokeVaultToken(ctx, client, p, root); err != nil {
+		t.Fatal("initial root token could not be revoked", err)
+	}
+	if _, err := adminRPC(ctx, client, p, root, "GET", "/v1/sys/auth", nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("initial root token remained active", err)
+	}
+	if err := RevokeVaultToken(ctx, client, p, token); err != nil {
+		t.Fatal("controller lease could not be revoked", err)
+	}
+	token, err = ManagedControllerToken(ctx, client, p)
+	if err != nil {
+		t.Fatal("controller depended on the initial root token", err)
+	}
+	defer RevokeVaultToken(ctx, client, p, token)
+	result, err := KV(ctx, client, p, "read", KVRequest{Token: token, Mount: ManagedSecretMount, Path: "fixture/controller"}, nil)
+	if err != nil || !bytes.Contains(result.Data, []byte("controller-only-fixture")) {
+		t.Fatal("managed read failed after root token revocation", err)
+	}
+	if _, err := adminRPC(ctx, client, p, token, http.MethodGet, snapshotPath, nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("secret editor credential could export a full snapshot", err)
+	}
+	snapshotToken, err := managedCertificateToken(ctx, client, p, "snapshot", snapshotPolicyName)
+	if err != nil {
+		t.Fatal("snapshot credential could not be issued", err)
+	}
+	defer RevokeVaultToken(ctx, client, p, snapshotToken)
+	for _, path := range []string{snapshotPath, snapshotPath + "-force"} {
+		if _, err := adminRPC(ctx, client, p, snapshotToken, http.MethodPost, path, nil, true, func() bool { return true }); !errors.Is(err, ErrDenied) {
+			t.Fatal("snapshot export credential could modify storage", err)
+		}
+	}
+	if _, err := KV(ctx, client, p, "read", KVRequest{Token: snapshotToken, Mount: ManagedSecretMount, Path: "fixture/controller"}, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("snapshot export credential could read live secrets", err)
+	}
+	snapshot, err := ManagedSnapshot(ctx, client, p)
+	defer clear(snapshot)
+	if err != nil || len(snapshot) < 100 {
+		t.Fatal("managed snapshot export failed after root token revocation", err)
+	}
+	restoreToken, err := managedCertificateToken(ctx, client, p, "snapshot-restore", restorePolicyName)
+	if err != nil {
+		t.Fatal("snapshot restore credential could not be issued", err)
+	}
+	defer RevokeVaultToken(ctx, client, p, restoreToken)
+	if _, err := adminRPC(ctx, client, p, restoreToken, http.MethodGet, snapshotPath, nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatal("restore credential could export storage", err)
+	}
+	if _, err := adminRPC(ctx, client, p, restoreToken, http.MethodPost, snapshotPath+"-force", nil, true, func() bool { return true }); !errors.Is(err, ErrDenied) {
+		t.Fatal("restore credential could bypass the seal check", err)
+	}
+	one := 1
+	input.Token = token
+	input.Version = &one
+	input.Data = json.RawMessage(`{"marker":"after-managed-snapshot"}`)
+	if _, err := KV(ctx, client, p, "write", input, func() bool { return true }); err != nil {
+		t.Fatal("could not change the fixture after exporting its snapshot", err)
+	}
+	if err := RestoreManagedSnapshot(ctx, client, p, snapshot); err != nil {
+		t.Fatal("Vault did not accept the managed snapshot", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		fresh, err := ManagedControllerToken(ctx, client, p)
+		if err == nil {
+			current, err := KV(ctx, client, p, "read", KVRequest{Token: fresh, Mount: ManagedSecretMount, Path: input.Path}, nil)
+			_ = RevokeVaultToken(ctx, client, p, fresh)
+			if err == nil && bytes.Contains(current.Data, []byte("controller-only-fixture")) {
+				t.Log("Scoped snapshot restore recovered the original secret after retiring the root token.")
+				return
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatal("the accepted snapshot did not restore the expected fixture secret")
 }
