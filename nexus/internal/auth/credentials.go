@@ -315,6 +315,9 @@ func ActivateOwner(database *gorm.DB, cfg *config.Config, username string) error
 		if err := tx.Exec("UPDATE inventory_explorer_pins SET actor_id=? WHERE actor_id=?", user.ID, LegacyPrincipal).Error; err != nil {
 			return err
 		}
+		if err := tx.Exec("UPDATE inventory_saved_searches SET actor_id=? WHERE actor_id=?", user.ID, LegacyPrincipal).Error; err != nil {
+			return err
+		}
 		// Carry over replay protection when preserving the same authenticator.
 		if enabled {
 			if err := tx.Exec(`INSERT INTO auth_totp_steps(principal_id,last_step) SELECT ?,last_step FROM auth_totp_steps WHERE principal_id=? ON CONFLICT(principal_id) DO UPDATE SET last_step=excluded.last_step`, user.ID, LegacyPrincipal).Error; err != nil {

@@ -210,6 +210,27 @@ try {
   await page.getByText('No matches in the checked inventory.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Continue searching', exact: true }).count(), 0);
   assert.deepEqual(mutations, [], 'Search performed a mutation');
+  await search.fill('demo');
+  await page.getByText('Saved searches', { exact: true }).click();
+  await page.getByLabel('Search name', { exact: true }).fill('Lab services');
+  await page.getByRole('button', { name: 'Save search', exact: true }).click();
+  const savedSearch = page.getByLabel('Saved search', { exact: true });
+  const savedOption = savedSearch.getByRole('option', {
+    name: 'Lab services',
+    exact: true,
+    includeHidden: true,
+  });
+  await savedOption.waitFor({ state: 'attached' });
+  await page.reload();
+  await page.getByText('Saved searches', { exact: true }).click();
+  await savedSearch.selectOption({ label: 'Lab services' });
+  await page.getByRole('button', { name: 'Run saved search', exact: true }).click();
+  await page.getByText('25 loaded resource matches · 0 loaded host matches', { exact: true }).waitFor();
+  assert.equal(await search.inputValue(), 'demo');
+  await page.getByRole('button', { name: 'Remove saved search', exact: true }).click();
+  await savedOption.waitFor({ state: 'detached' });
+  assert.equal(mutations.length, 2, 'saving and removing a search should be the only mutations');
+  mutations.length = 0;
   await page.goto(url + '/explorer');
   await page.getByRole('button', { name: 'Graph', exact: true }).click();
   const grouping = page.getByLabel('Group hosts by', { exact: true });

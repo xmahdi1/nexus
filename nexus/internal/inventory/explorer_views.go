@@ -101,7 +101,7 @@ func (s *Service) CreateExplorerView(ctx context.Context, access *auth.Access, i
 		return ExplorerView{}, ErrExplorerViewInput
 	}
 	view := ExplorerView{ID: rand.Text(), ExplorerViewInput: input}
-	err := s.writeExplorerViews(ctx, access, func(tx *gorm.DB, actor string) error {
+	err := s.writeInventoryWithCurrentAccess(ctx, access, func(tx *gorm.DB, actor string) error {
 		view.ActorID = actor
 		policy := authorization.New(tx)
 		if input.ServerID != "" && !policy.All(actor, input.ServerID, "servers.read", "inventory.read") {
@@ -126,7 +126,7 @@ func (s *Service) CreateExplorerView(ctx context.Context, access *auth.Access, i
 }
 
 func (s *Service) DeleteExplorerView(ctx context.Context, access *auth.Access, id string) error {
-	return s.writeExplorerViews(ctx, access, func(tx *gorm.DB, actor string) error {
+	return s.writeInventoryWithCurrentAccess(ctx, access, func(tx *gorm.DB, actor string) error {
 		result := tx.Where("id=? AND actor_id=?", id, actor).Delete(&ExplorerView{})
 		if result.Error == nil && result.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
@@ -135,7 +135,7 @@ func (s *Service) DeleteExplorerView(ctx context.Context, access *auth.Access, i
 	})
 }
 
-func (s *Service) writeExplorerViews(ctx context.Context, access *auth.Access, write func(*gorm.DB, string) error) error {
+func (s *Service) writeInventoryWithCurrentAccess(ctx context.Context, access *auth.Access, write func(*gorm.DB, string) error) error {
 	if access == nil || s.Sessions == nil {
 		return authorization.ErrDenied
 	}

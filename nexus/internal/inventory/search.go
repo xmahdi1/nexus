@@ -86,12 +86,17 @@ func decodeSearchCursor(raw, queryHash string) (searchCursor, error) {
 	return parsed, nil
 }
 
+func validSearchText(text string) bool {
+	return len(text) <= 1024 && utf8.ValidString(text) && utf8.RuneCountInString(text) <= 256 &&
+		strings.TrimSpace(text) != "" && strings.IndexFunc(text, unicode.IsControl) < 0
+}
+
 // Search matches bounded, permission-filtered windows of the stored inventory.
 // Continuation advances past every checked record, including nonmatches. There
 // is no second index to become stale or retain deleted observations.
 func (s *Service) Search(ctx context.Context, actor string, options SearchOptions) (SearchPage, error) {
 	page := SearchPage{Query: strings.TrimSpace(options.Query), Items: []SearchItem{}, Hosts: []SearchHost{}, Relationships: []Relationship{}, Repositories: []SearchRepository{}}
-	if len(options.Query) > 1024 || !utf8.ValidString(options.Query) || utf8.RuneCountInString(options.Query) > 256 || page.Query == "" || strings.IndexFunc(options.Query, unicode.IsControl) >= 0 ||
+	if !validSearchText(options.Query) ||
 		options.Limit < 1 || options.Limit > 50 || len(options.ServerID) > 128 || strings.ContainsAny(options.ServerID, "\x00\r\n") {
 		return SearchPage{}, ErrPage
 	}
