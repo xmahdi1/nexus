@@ -38,17 +38,20 @@ with tempfile.TemporaryDirectory(prefix="nexus-schema8-source-") as directory:
     # db.go no longer directly uses these newer key-bound migrations.
     text = text.replace('\n\t"github.com/xmahdi1/nexus/internal/db/migrations"', "")
     path.write_text(text)
-    # The current owner cutover transfers newer Explorer preferences. Schema8
-    # predates that table; omit the transfer only in this compatibility copy.
+    # Schema8 predates the inventory preference tables used by owner cutover.
     path = source / "nexus/internal/auth/credentials.go"
     text = path.read_text()
-    for table in ("inventory_explorer_views", "inventory_explorer_pins"):
+    for table in (
+        "inventory_explorer_views",
+        "inventory_explorer_pins",
+        "inventory_saved_searches",
+    ):
         transfer = f"""\t\tif err := tx.Exec("UPDATE {table} SET actor_id=? WHERE actor_id=?", user.ID, LegacyPrincipal).Error; err != nil {{
 \t\t\treturn err
 \t\t}}
 """
         assert text.count(transfer) == 1, (
-            "review schema8 owner cutover after changing Explorer transfers"
+            "review schema8 owner cutover after changing inventory preference transfers"
         )
         text = text.replace(transfer, "")
     path.write_text(text)

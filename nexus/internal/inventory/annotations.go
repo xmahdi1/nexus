@@ -119,7 +119,7 @@ func (s *Service) SaveResourceLabel(ctx context.Context, access *auth.Access, se
 		return ResourceAnnotations{}, ErrAnnotationInput
 	}
 	label = strings.TrimSpace(label)
-	err := s.writeExplorerViews(ctx, access, func(tx *gorm.DB, actor string) error {
+	err := s.writeInventoryWithCurrentAccess(ctx, access, func(tx *gorm.DB, actor string) error {
 		if _, err := activeAnnotatedResource(tx, actor, server, id, true); err != nil {
 			return err
 		}
@@ -148,7 +148,7 @@ func (s *Service) SaveResourceLabel(ctx context.Context, access *auth.Access, se
 }
 
 func (s *Service) PinResource(ctx context.Context, access *auth.Access, server, id string, pinned bool) (ResourceAnnotations, error) {
-	err := s.writeExplorerViews(ctx, access, func(tx *gorm.DB, actor string) error {
+	err := s.writeInventoryWithCurrentAccess(ctx, access, func(tx *gorm.DB, actor string) error {
 		if _, err := activeAnnotatedResource(tx, actor, server, id, false); err != nil {
 			return err
 		}
@@ -178,7 +178,7 @@ func (s *Service) PinResource(ctx context.Context, access *auth.Access, server, 
 
 // Clearing personal preferences reveals no resource IDs, including revoked hosts.
 func (s *Service) ClearExplorerPins(ctx context.Context, access *auth.Access) error {
-	return s.writeExplorerViews(ctx, access, func(tx *gorm.DB, actor string) error {
+	return s.writeInventoryWithCurrentAccess(ctx, access, func(tx *gorm.DB, actor string) error {
 		return tx.Where("actor_id=?", actor).Delete(&ExplorerPin{}).Error
 	})
 }
