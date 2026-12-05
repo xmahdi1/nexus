@@ -15,6 +15,7 @@ import {
   layoutObserved,
   observedLinks,
   explorerName,
+  topologyPageSize,
 } from '@/lib/explorer';
 import AppLayout from '@/components/AppLayout.vue';
 import ExplorerAnnotations from '@/components/ExplorerAnnotations.vue';
@@ -43,6 +44,7 @@ const selected = ref(''),
   selectedLink = ref(''),
   zoom = ref(100);
 const graphPage = ref(0);
+const graphKind = ref('');
 const arrow = `explorer-${useId()}`;
 let generation = 0,
   alive = true,
@@ -78,19 +80,9 @@ const visibleCounts = computed(() => {
   for (const item of visible.value) counts.set(item.serverId, (counts.get(item.serverId) ?? 0) + 1);
   return counts;
 });
-const visibleLinks = computed(() => observedLinks(visible.value, links.value));
+const visibleLinks = computed(() => observedLinks(visible.value, links.value, layer.value));
 const inspected = computed(() => visible.value.find((item) => item.id === selected.value));
 const inspectedLink = computed(() => visibleLinks.value.find((link) => link.id === selectedLink.value));
-const graph = computed(() => layoutObserved(visible.value, visibleLinks.value, graphPage.value));
-watch(
-  () => visible.value.length,
-  (count) => {
-    graphPage.value = Math.min(graphPage.value, Math.max(0, Math.ceil(count / 80) - 1));
-  },
-);
-watch([serverId, layer, state], () => {
-  graphPage.value = 0;
-});
 const groups = computed(() =>
   visibleHosts.value.map((host) => ({
     host,
@@ -102,6 +94,29 @@ const groups = computed(() =>
       })),
   })),
 );
+const graphKinds = computed(() => {
+  if (view.value !== 'graph' || !serverId.value) return [];
+  return groups.value.find((group) => group.host.id === serverId.value)?.kinds ?? [];
+});
+const graph = computed(() =>
+  layoutObserved(visible.value, visibleLinks.value, graphPage.value, graphKind.value),
+);
+watch(graphKinds, (kinds) => {
+  if (graphKind.value && !kinds.some(({ kind }) => kind === graphKind.value)) graphKind.value = '';
+});
+watch(
+  () => (view.value === 'graph' && serverId.value ? graph.value.pageCount : 1),
+  (count) => {
+    graphPage.value = Math.min(graphPage.value, count - 1);
+  },
+);
+watch([layer, state], () => {
+  graphKind.value = '';
+  graphPage.value = 0;
+});
+watch(graphKind, () => {
+  graphPage.value = 0;
+});
 const pageBound = computed(
   () => !!next.value || !!hostsNext.value || linksLimited.value || items.value.length >= 500,
 );
@@ -118,6 +133,7 @@ function clear(keepChoices = false) {
   selected.value = '';
   selectedLink.value = '';
   graphPage.value = 0;
+  graphKind.value = '';
   error.value = '';
   loading.value = false;
 }
@@ -211,6 +227,7 @@ function openSavedView(settings: ExplorerViewSettings) {
   focusHost(settings.serverId);
   selectedLink.value = '';
   graphPage.value = 0;
+  graphKind.value = '';
 }
 watch([serverId, pinnedOnly], () => {
   clear(true);
@@ -278,6 +295,7 @@ onUnmounted(() => {
               <option value="all">All observations</option>
               <option value="network">L3 network</option>
               <option value="runtime">Runtime and services</option>
+              <option value="applications">Application dependencies</option>
               <option value="storage">Storage</option>
               <option value="proxy">Proxy and TLS</option>
             </select></label
@@ -438,6 +456,22 @@ onUnmounted(() => {
             </section>
           </template>
           <template v-else>
+            <label
+              v-if="graphKind || graphKinds.length > 1 || visible.length > topologyPageSize"
+              class="text-sm space-y-1"
+            >
+              Focus graph by resource type
+              <select
+                v-model="graphKind"
+                aria-label="Focus graph by resource type"
+                class="block border rounded-md bg-background p-2"
+              >
+                <option value="">All matching types</option>
+                <option v-for="{ kind, items } in graphKinds" :key="kind" :value="kind">
+                  {{ kind.replaceAll('_', ' ') }} ({{ items.length }} loaded)
+                </option>
+              </select>
+            </label>
             <label class="text-sm flex gap-3 items-center"
               >Zoom
               <input
@@ -452,19 +486,19 @@ onUnmounted(() => {
             <p class="text-xs text-muted-foreground">
               Scroll to pan. Focus a node or link and press Enter to inspect it.
             </p>
+            <p v-if="graphKind" class="text-sm text-muted-foreground">
+              This view includes directly linked resources of other types when they fit on the page.
+            </p>
             <p v-if="graph.limited" role="status" class="text-sm">
               Each graph page shows up to 80 resources and 300 links between them. Links outside this page are
               omitted. Use the table or tree to inspect all loaded resources.
             </p>
-            <div v-if="visible.length > 80" class="flex flex-wrap items-center gap-2">
+            <div v-if="graph.pageCount > 1" class="flex flex-wrap items-center gap-2">
               <Button variant="outline" :disabled="graphPage === 0" @click="graphPage--"
                 >Previous graph page</Button
               >
-              <span class="text-sm">Page {{ graphPage + 1 }} of {{ Math.ceil(visible.length / 80) }}</span>
-              <Button
-                variant="outline"
-                :disabled="(graphPage + 1) * 80 >= visible.length"
-                @click="graphPage++"
+              <span class="text-sm">Page {{ graphPage + 1 }} of {{ graph.pageCount }}</span>
+              <Button variant="outline" :disabled="graphPage + 1 >= graph.pageCount" @click="graphPage++"
                 >Next graph page</Button
               >
             </div>

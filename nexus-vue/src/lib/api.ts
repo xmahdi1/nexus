@@ -554,7 +554,7 @@ export interface ExplorerViewSettings {
   pinnedOnly?: boolean;
   serverId: string;
   mode: 'table' | 'tree' | 'graph';
-  layer: 'all' | 'network' | 'runtime' | 'storage' | 'proxy';
+  layer: 'all' | 'network' | 'runtime' | 'storage' | 'proxy' | 'applications';
   state: 'all' | 'fresh' | 'stale' | 'retired';
   groupBy: 'host' | 'environment' | 'subnet';
   zoom: number;

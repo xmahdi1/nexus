@@ -103,7 +103,7 @@ func TestExplorerSavedViewsStayPrivateWhenHostAccessChanges(t *testing.T) {
 	database, disabled, cookie, actor := rbacFixture(t, "viewer", "server", "dev")
 	router := NewRouter(database, &config.Config{InventoryEnabled: true}, nil, nil)
 	const path = "/api/inventory/explorer/views"
-	const body = `{"name":"Routing overview","serverId":"dev","mode":"graph","layer":"network","state":"all","groupBy":"subnet","zoom":120}`
+	const body = `{"name":"Application overview","serverId":"dev","mode":"graph","layer":"applications","state":"all","groupBy":"subnet","zoom":120}`
 	if r := policyRequest(disabled, cookie, "GET", path, ""); r.Code != 404 {
 		t.Fatal("feature enabled implicitly", r.Code)
 	}
@@ -122,10 +122,10 @@ func TestExplorerSavedViewsStayPrivateWhenHostAccessChanges(t *testing.T) {
 	}
 	r := policyRequest(router, cookie, "POST", path, body)
 	var saved inventory.ExplorerView
-	if r.Code != 201 || json.Unmarshal(r.Body.Bytes(), &saved) != nil || saved.ID == "" || saved.GroupBy != "subnet" || saved.Zoom != 120 {
+	if r.Code != 201 || json.Unmarshal(r.Body.Bytes(), &saved) != nil || saved.ID == "" || saved.GroupBy != "subnet" || saved.Layer != "applications" || saved.Zoom != 120 {
 		t.Fatalf("save view: %d %s", r.Code, r.Body)
 	}
-	if r := policyRequest(router, cookie, "POST", path, strings.Replace(body, "Routing overview", "routing overview", 1)); r.Code != 409 {
+	if r := policyRequest(router, cookie, "POST", path, strings.Replace(body, "Application overview", "application overview", 1)); r.Code != 409 {
 		t.Fatal("duplicate name accepted", r.Code, r.Body)
 	}
 	other := models.User{ID: "other", Username: "other", DisplayName: "Other", Status: "active", PasswordHash: "fixture"}
@@ -146,7 +146,7 @@ func TestExplorerSavedViewsStayPrivateWhenHostAccessChanges(t *testing.T) {
 		}
 		return views
 	}
-	if views := read(); views[0].Unavailable || views[0].Name != saved.Name || views[0].ServerID != "dev" {
+	if views := read(); views[0].Unavailable || views[0].Name != saved.Name || views[0].ServerID != "dev" || views[0].Layer != saved.Layer {
 		t.Fatalf("saved settings were lost: %+v", views)
 	}
 	if err := database.Exec("UPDATE role_grants SET scope_id='prod' WHERE principal_id=?", actor).Error; err != nil {
