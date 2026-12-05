@@ -598,6 +598,12 @@ export interface InventorySearchRepository {
   }[];
   importsLimited: boolean;
 }
+export interface SavedInventorySearch {
+  id: string;
+  name: string;
+  query: string;
+}
+
 export interface InventorySearchPage {
   repositories: InventorySearchRepository[];
   query: string;
@@ -1824,6 +1830,10 @@ export const api = {
   inventory: {
     search: (options: { q: string; serverId?: string; cursor?: string }) =>
       request<InventorySearchPage>('GET', `/inventory/search?${new URLSearchParams(options).toString()}`),
+    savedSearches: () => request<SavedInventorySearch[]>('GET', '/inventory/searches'),
+    saveSearch: (name: string, query: string) =>
+      request<SavedInventorySearch>('POST', '/inventory/searches', { name, query }),
+    deleteSearch: (id: string) => request<void>('DELETE', `/inventory/searches/${encodeURIComponent(id)}`),
     explorer: (
       options: { serverId?: string; after?: string; hostsAfter?: string; pinnedOnly?: string } = {},
     ) => request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),

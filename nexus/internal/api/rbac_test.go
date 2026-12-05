@@ -92,8 +92,11 @@ func TestViewerDirectMutationAndCrossServerMatrix(t *testing.T) {
 		if entry.Self {
 			return nil
 		}
-		// Viewers can change their own Explorer preferences without changing inventory.
-		if method != "GET" && !strings.HasPrefix(path, "/api/inventory/explorer/views") && path != "/api/inventory/explorer/pins" && !strings.HasSuffix(path, "/pin") {
+		// Personal views, pins, and saved searches have their own ownership tests.
+		personalInventoryPreference := strings.HasPrefix(path, "/api/inventory/explorer/views") ||
+			path == "/api/inventory/explorer/pins" || strings.HasSuffix(path, "/pin") ||
+			path == "/api/inventory/searches" || path == "/api/inventory/searches/{searchId}"
+		if method != "GET" && !personalInventoryPreference {
 			response := policyRequest(router, cookie, method, concrete(path, "dev"), `{"password":"MUST-NOT-APPEAR-IN-EVENTS"}`)
 			if response.Code != 403 {
 				t.Errorf("viewer mutation %s %s: %d", method, path, response.Code)

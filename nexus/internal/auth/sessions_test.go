@@ -230,21 +230,21 @@ func TestActivationFailureRollsBack(t *testing.T) {
 	if err := s.DB.Exec("INSERT INTO inventory_explorer_pins(actor_id,resource_id,created_at) VALUES(?,?,CURRENT_TIMESTAMP)", LegacyPrincipal, resourceID).Error; err != nil {
 		t.Fatal(err)
 	}
-	pinActor := func() string {
-		t.Helper()
-		var actor string
-		if err := s.DB.Raw("SELECT actor_id FROM inventory_explorer_pins WHERE resource_id=?", resourceID).Scan(&actor).Error; err != nil {
-			t.Fatal(err)
-		}
-		return actor
+	if err := s.DB.Exec("INSERT INTO inventory_saved_searches(id,actor_id,name,query) VALUES('fixture-search',?,'Services','ssh')", LegacyPrincipal).Error; err != nil {
+		t.Fatal(err)
 	}
-	viewActor := func() string {
+	assertPreferenceOwner := func(want string) {
 		t.Helper()
-		var actor string
-		if err := s.DB.Raw("SELECT actor_id FROM inventory_explorer_views WHERE id='fixture-view'").Scan(&actor).Error; err != nil {
-			t.Fatal(err)
+		for _, preference := range []struct{ query, id string }{
+			{"SELECT actor_id FROM inventory_explorer_pins WHERE resource_id=?", resourceID},
+			{"SELECT actor_id FROM inventory_explorer_views WHERE id=?", "fixture-view"},
+			{"SELECT actor_id FROM inventory_saved_searches WHERE id=?", "fixture-search"},
+		} {
+			var actor string
+			if err := s.DB.Raw(preference.query, preference.id).Row().Scan(&actor); err != nil || actor != want {
+				t.Fatalf("preference %s belongs to %q, want %q: %v", preference.id, actor, want, err)
+			}
 		}
-		return actor
 	}
 	if _, err := identity.BootstrapOwner(s.DB, identity.BootstrapOptions{Username: "owner", PasswordHash: cfg.PasswordHash}); err != nil {
 		t.Fatal(err)
@@ -261,17 +261,13 @@ func TestActivationFailureRollsBack(t *testing.T) {
 	if count != 0 {
 		t.Fatal("partial credential import retained")
 	}
-	if viewActor() != LegacyPrincipal || pinActor() != LegacyPrincipal {
-		t.Fatal("failed activation reassigned the view")
-	}
+	assertPreferenceOwner(LegacyPrincipal)
 	s.DB.Exec("DROP TRIGGER fail_activation")
 	if err := ActivateOwner(s.DB, cfg, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	owner := mustAccess(t, s, mustLogin(t, s, "owner", "current legacy password"))
-	if viewActor() != owner.User.ID || pinActor() != owner.User.ID {
-		t.Fatal("activation did not carry over the saved view")
-	}
+	assertPreferenceOwner(owner.User.ID)
 }
 func TestMFAMigrationChallengesAndReplay(t *testing.T) {
 	s, cfg := sessionFixture(t)

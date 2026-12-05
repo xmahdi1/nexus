@@ -11,6 +11,7 @@ import { can, canAny, verifySession } from '@/lib/auth';
 import { featureFlags } from '@/lib/features';
 import AppLayout from '@/components/AppLayout.vue';
 import InventoryDocumentation from '@/components/InventoryDocumentation.vue';
+import InventorySavedSearches from '@/components/InventorySavedSearches.vue';
 import Button from '@/components/ui/Button.vue';
 
 const query = ref(''),
@@ -107,6 +108,10 @@ function clear() {
   linksLimited.value = false;
   loading.value = false;
   searched.value = false;
+}
+function openSavedSearch(text: string) {
+  query.value = text;
+  void search();
 }
 async function search(more = false) {
   if (!enabled.value || (more && (loading.value || !next.value || atLimit.value))) return;
@@ -219,6 +224,11 @@ onUnmounted(() => {
             reachability or safe impact.
           </p>
         </form>
+        <InventorySavedSearches
+          v-if="canAny('inventory.read') && canAny('servers.read')"
+          :query="query"
+          @open="openSavedSearch"
+        />
         <p v-if="loading" role="status">Searching observations…</p>
         <template v-if="searched">
           <h2 class="font-medium break-words">Results for “{{ activeQuery }}”</h2>
