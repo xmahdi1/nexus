@@ -24,8 +24,14 @@ try {
   };
   page.on('pageerror', (error) => record({ error: error.message }));
   page.on('response', (response) => {
-    if (response.status() >= 400)
-      record({ status: response.status(), path: new URL(response.url()).pathname });
+    const path = new URL(response.url()).pathname;
+    if (response.status() >= 400 || path === '/api/features' || path.startsWith('/api/settings/tools'))
+      record({ status: response.status(), method: response.request().method(), path });
+  });
+  page.on('requestfailed', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/features' || path.startsWith('/api/settings/tools'))
+      record({ failed: request.failure()?.errorText, method: request.method(), path });
   });
   page.on('framenavigated', (frame) => {
     if (frame === page.mainFrame()) record({ page: new URL(frame.url()).pathname });
@@ -76,9 +82,18 @@ try {
     () => !document.querySelector('[aria-label="Enable Server inventory"]').disabled,
   );
   assert.equal(await inventory.isChecked(), false);
-  await inventory.check();
-  await page.getByRole('link', { name: 'Explorer', exact: true }).waitFor();
+  const [inventoryResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url() === url + '/api/settings/tools/inventory' && response.request().method() === 'PUT',
+    ),
+    inventory.check(),
+  ]);
+  assert.equal(inventoryResponse.status(), 200, 'Could not save Inventory availability');
+  assert.equal((await inventoryResponse.json()).tools.inventory, true);
   const features = await (await context.request.get(url + '/api/features')).json();
+  assert.equal(features.inventory, true, 'Inventory availability was not persisted');
+  await page.getByRole('link', { name: 'Explorer', exact: true }).waitFor();
   if (features.managedAnsible) {
     const ansible = page.getByLabel('Enable Ansible', { exact: true });
     await ansible.check();

@@ -60,7 +60,7 @@ func (input ExplorerViewInput) valid() bool {
 		}
 	}
 	return slices.Contains([]string{"table", "tree", "graph"}, input.Mode) &&
-		slices.Contains([]string{"all", "network", "runtime", "storage", "proxy"}, input.Layer) &&
+		slices.Contains([]string{"all", "network", "runtime", "storage", "proxy", "applications"}, input.Layer) &&
 		slices.Contains([]string{"all", "fresh", "stale", "retired"}, input.State) &&
 		slices.Contains([]string{"host", "environment", "subnet"}, input.GroupBy)
 }

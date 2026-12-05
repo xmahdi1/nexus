@@ -64,8 +64,21 @@ try {
   await lastNode.focus();
   await page.keyboard.press('Space');
   await inspection.getByRole('heading', { name: 'demo-104.service', exact: true }).waitFor();
+  const focus = page.getByLabel('Focus graph by resource type', { exact: true });
+  await focus.selectOption({ label: 'service (105 loaded)' });
+  await page.getByText('Page 1 of 2', { exact: true }).waitFor();
+  assert.equal(
+    await page.locator('svg[aria-label="Observed resource relationships"] g[role="button"]').count(),
+    60,
+  );
+  await page.getByRole('button', { name: 'Next graph page', exact: true }).click();
+  await inspection.getByRole('button', { name: 'Close inspection', exact: true }).click();
+  await lastNode.focus();
+  await page.keyboard.press('Space');
+  await inspection.getByRole('heading', { name: 'demo-104.service', exact: true }).waitFor();
   await page.getByLabel('Explorer state', { exact: true }).selectOption('stale');
   assert.equal(await page.getByRole('button', { name: 'Next graph page', exact: true }).count(), 0);
+  assert.equal(await focus.count(), 0, 'type focus should reset when the state filter changes');
   assert.equal(await page.evaluate(() => !!window.explorerXSS), false);
   assert.equal(await page.locator('img[src="x"]').count(), 0);
   await page.getByLabel('Explorer state', { exact: true }).selectOption('all');
@@ -202,6 +215,8 @@ try {
   const grouping = page.getByLabel('Group hosts by', { exact: true });
   await grouping.selectOption('environment');
   await page.getByRole('heading', { name: 'Environment unavailable', exact: true }).waitFor();
+  const layer = page.getByLabel('Explorer layer', { exact: true });
+  await layer.selectOption('applications');
   await page.getByText('Saved Explorer views', { exact: true }).click();
   await page.getByLabel('View name', { exact: true }).fill('Environment overview');
   try {
@@ -226,6 +241,8 @@ try {
   await savedViews.selectOption({ label: 'Environment overview' });
   await page.getByRole('button', { name: 'Open view', exact: true }).click();
   assert.equal(await grouping.inputValue(), 'environment');
+  assert.equal(await layer.inputValue(), 'applications');
+  await layer.selectOption('all');
   await page.getByRole('button', { name: 'Remove view', exact: true }).click();
   await savedViews
     .getByRole('option', { name: 'Environment overview', exact: true, includeHidden: true })
@@ -360,6 +377,15 @@ try {
   await page.keyboard.press('Enter');
   await inspection.getByText(upstreamEvidence, { exact: true }).waitFor();
   await inspection.getByText('Collector outcome: ok', { exact: true }).waitFor();
+  await layer.selectOption('applications');
+  await page.getByRole('button', { name: 'Inspect calendar', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Inspect ' + gatewayName, exact: true }).count(), 0);
+  await page
+    .getByRole('button', {
+      name: `Inspect link ${routeName} uses_configured_upstream ${upstreamName}`,
+      exact: true,
+    })
+    .waitFor();
   await page.getByRole('button', { name: 'Table', exact: true }).click();
   await page.getByLabel('Explorer layer', { exact: true }).selectOption('all');
   await host.selectOption('dev');

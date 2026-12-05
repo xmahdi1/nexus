@@ -43,27 +43,78 @@ export const explorerLayers: Record<string, readonly string[]> = {
   ],
   storage: ['host', 'block_device', 'mount', 'docker_volume', 'container'],
   proxy: ['host', 'proxy_route', 'proxy_upstream', 'tls_certificate', 'port', 'container', 'service'],
+  applications: [
+    'host',
+    'compose_project',
+    'container',
+    'service',
+    'docker_image',
+    'docker_network',
+    'docker_volume',
+    'proxy_route',
+    'proxy_upstream',
+    'tls_certificate',
+  ],
 };
 
-export function observedLinks(items: ExplorerResource[], links: InventoryRelationship[]) {
+const applicationLinks = new Set([
+  'runs',
+  'manages',
+  'belongs_to_project',
+  'uses_image',
+  'attached_to_network',
+  'mounts_volume',
+  'has_configured_route',
+  'uses_configured_upstream',
+  'has_certificate_candidate',
+]);
+
+export function observedLinks(
+  items: ExplorerResource[],
+  links: InventoryRelationship[],
+  layer: ExplorerViewSettings['layer'] = 'all',
+) {
   const nodes = new Map(items.map((item) => [item.id, item]));
   return links.filter((link) => {
+    if (layer === 'applications' && !applicationLinks.has(link.kind)) return false;
     const source = nodes.get(link.sourceId),
       target = nodes.get(link.targetId);
     return source && target && source.serverId === link.serverId && target.serverId === link.serverId;
   });
 }
 
-export function layoutObserved(items: ExplorerResource[], links: InventoryRelationship[], page = 0) {
-  const offset = Math.max(0, Math.trunc(page)) * 80;
-  const bounded = [...items]
-    .sort((a, b) =>
-      `${a.kind === 'host' ? '0' : '1'}:${a.kind}:${a.displayName}:${a.id}`.localeCompare(
-        `${b.kind === 'host' ? '0' : '1'}:${b.kind}:${b.displayName}:${b.id}`,
-      ),
-    )
-    .slice(offset, offset + 80);
-  const allLinks = observedLinks(bounded, links);
+export const topologyPageSize = 80;
+const topologyNeighborLimit = 20;
+
+export function layoutObserved(
+  items: ExplorerResource[],
+  links: InventoryRelationship[],
+  page = 0,
+  kind = '',
+) {
+  const sorted = [...items].sort((a, b) =>
+    `${a.kind === 'host' ? '0' : '1'}:${a.kind}:${a.displayName}:${a.id}`.localeCompare(
+      `${b.kind === 'host' ? '0' : '1'}:${b.kind}:${b.displayName}:${b.id}`,
+    ),
+  );
+  const matching = kind ? sorted.filter((item) => item.kind === kind) : sorted;
+  const pageSize = kind ? topologyPageSize - topologyNeighborLimit : topologyPageSize;
+  const pageCount = Math.max(1, Math.ceil(matching.length / pageSize));
+  const offset = Math.min(pageCount - 1, Math.max(0, Math.trunc(page))) * pageSize;
+  const bounded = matching.slice(offset, offset + pageSize);
+  let candidates = links;
+  let neighborsOmitted = false;
+  if (kind) {
+    const focused = new Set(bounded.map((item) => item.id));
+    candidates = observedLinks(items, links).filter(
+      (link) => focused.has(link.sourceId) || focused.has(link.targetId),
+    );
+    const adjacent = new Set(candidates.flatMap((link) => [link.sourceId, link.targetId]));
+    const neighbors = sorted.filter((item) => item.kind !== kind && adjacent.has(item.id));
+    neighborsOmitted = neighbors.length > topologyNeighborLimit;
+    bounded.push(...neighbors.slice(0, topologyNeighborLimit));
+  }
+  const allLinks = observedLinks(bounded, candidates);
   const safeLinks = allLinks.slice(0, 300);
   const ordered = [...bounded].sort((a, b) =>
     `${a.kind}:${a.displayName}:${a.id}`.localeCompare(`${b.kind}:${b.displayName}:${b.id}`),
@@ -92,7 +143,8 @@ export function layoutObserved(items: ExplorerResource[], links: InventoryRelati
       to: positions.get(link.targetId)!,
     })),
     height: Math.max(240, ...rows.map((count) => count * 62 + 40)),
-    limited: items.length > bounded.length || allLinks.length > safeLinks.length,
+    pageCount,
+    limited: pageCount > 1 || neighborsOmitted || allLinks.length > safeLinks.length,
   };
 }
 
