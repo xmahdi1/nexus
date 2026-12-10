@@ -273,19 +273,21 @@ func (h *InventoryHandler) Documentation(w http.ResponseWriter, r *http.Request)
 	if r.Method == http.MethodPut {
 		var input struct {
 			Metadata *inventory.DocumentMetadata `json:"metadata"`
+			Sections *inventory.DocumentSections `json:"sections"`
 			Notes    *string                     `json:"notes"`
 			Revision *int                        `json:"revision"`
 		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*(inventory.MaxNoteBytes+inventory.MaxDocumentMetadataBytes)+1024))
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*(inventory.MaxNoteBytes+inventory.MaxDocumentMetadataBytes+inventory.MaxDocumentSectionsBytes)+1024))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || input.Notes == nil || input.Revision == nil {
 			writeErr(w, "Provide notes and their current revision.", "bad_request", 400)
 			return
 		}
+		edit := inventory.DocumentEdit{Notes: *input.Notes, Revision: *input.Revision, Metadata: input.Metadata, Sections: input.Sections}
 		if resource == "" {
-			result, err = h.service.SaveDocumentNotes(r.Context(), access, server, *input.Notes, *input.Revision, input.Metadata)
+			result, err = h.service.SaveDocumentNotes(r.Context(), access, server, edit)
 		} else {
-			result, err = h.service.SaveAssetNotes(r.Context(), access, server, resource, *input.Notes, *input.Revision, input.Metadata)
+			result, err = h.service.SaveAssetNotes(r.Context(), access, server, resource, edit)
 		}
 	} else if resource != "" {
 		result, err = h.service.AssetDocument(r.Context(), access.User.ID, server, resource)

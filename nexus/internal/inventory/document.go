@@ -23,6 +23,7 @@ var ErrDocumentConflict = errors.New("inventory notes changed")
 
 type DocumentNotes struct {
 	Metadata  DocumentMetadata `gorm:"embedded" json:"metadata"`
+	Sections  DocumentSections `gorm:"embedded" json:"sections"`
 	ServerID  string           `gorm:"primaryKey" json:"-"`
 	Notes     string           `json:"notes"`
 	Revision  int              `json:"revision"`
@@ -120,9 +121,9 @@ func validDocumentNotes(body string, revision int) bool {
 	return len(body) <= MaxNoteBytes && utf8.ValidString(body) && !strings.ContainsRune(body, 0) && revision >= 0 && revision < 1<<31-1
 }
 
-func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, server, body string, revision int, metadata ...*DocumentMetadata) (DocumentNotes, error) {
+func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, server string, edit DocumentEdit) (DocumentNotes, error) {
 	var result DocumentNotes
-	if !validDocumentNotes(body, revision) {
+	if !validDocumentNotes(edit.Notes, edit.Revision) {
 		return result, ErrDocumentInput
 	}
 	if server == "" || access == nil || s.Sessions == nil {
@@ -135,7 +136,7 @@ func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, se
 			return authorization.ErrDenied
 		}
 		policy := authorization.New(tx)
-		if !policy.All(access.User.ID, server, "inventory.read", "inventory.edit") {
+		if !policy.All(access.User.ID, server, "inventory.read", "inventory.export", "inventory.edit") {
 			return authorization.ErrDenied
 		}
 		var err error
@@ -143,22 +144,15 @@ func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, se
 		if err != nil {
 			return err
 		}
-		if revision != result.Revision {
-			return ErrDocumentConflict
+		result, err = edit.apply(result)
+		if err != nil || result.Revision == edit.Revision {
+			return err
 		}
-		details, valid := editedMetadata(result.Metadata, metadata)
-		if !valid {
-			return ErrDocumentInput
-		}
-		if body == result.Notes && details == result.Metadata {
-			return nil
-		}
-		result.Metadata = details
-		result.Notes, result.Revision, result.UpdatedAt = body, revision+1, time.Now().UTC()
-		if revision == 0 {
+		if edit.Revision == 0 {
 			err = tx.Create(&result).Error
 		} else {
-			err = tx.Model(&result).Select("notes", "revision", "updated_at", "summary", "purpose", "owner", "environment", "tags").Updates(&result).Error
+			err = tx.Model(&result).Select("notes", "revision", "updated_at", "summary", "purpose", "owner", "environment", "tags",
+				"access_notes", "maintenance_windows", "known_issues", "disaster_recovery").Updates(&result).Error
 		}
 		if err != nil {
 			return err
@@ -211,6 +205,7 @@ func renderDocument(report Document) string {
 		}
 		writeDocumentItem(&doc, item)
 	}
+	writeDocumentSections(&doc, report.Notes.Sections)
 	writeDocumentNotes(&doc, report.Notes.Notes)
 	return doc.String()
 }

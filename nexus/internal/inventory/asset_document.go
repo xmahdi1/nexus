@@ -33,7 +33,8 @@ func observeAsset(tx *gorm.DB, server, id string) (Resource, error) {
 
 func assetNotes(tx *gorm.DB, id string) (DocumentNotes, error) {
 	var notes DocumentNotes
-	err := tx.Table(assetDocumentHistory.table).Select("notes", "revision", "updated_at", "summary", "purpose", "owner", "environment", "tags").
+	err := tx.Table(assetDocumentHistory.table).Select("notes", "revision", "updated_at", "summary", "purpose", "owner", "environment", "tags",
+		"access_notes", "maintenance_windows", "known_issues", "disaster_recovery").
 		Order("revision DESC").Take(&notes, "resource_id=?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = nil
@@ -95,9 +96,9 @@ func (s *Service) AssetDocument(ctx context.Context, actor, server, id string) (
 	return report, nil
 }
 
-func (s *Service) SaveAssetNotes(ctx context.Context, access *auth.Access, server, id, body string, revision int, metadata ...*DocumentMetadata) (DocumentNotes, error) {
+func (s *Service) SaveAssetNotes(ctx context.Context, access *auth.Access, server, id string, edit DocumentEdit) (DocumentNotes, error) {
 	var notes DocumentNotes
-	if !validDocumentNotes(body, revision) {
+	if !validDocumentNotes(edit.Notes, edit.Revision) {
 		return notes, ErrDocumentInput
 	}
 	if access == nil || s.Sessions == nil {
@@ -121,18 +122,10 @@ func (s *Service) SaveAssetNotes(ctx context.Context, access *auth.Access, serve
 		if err != nil {
 			return err
 		}
-		if revision != current.Revision {
-			return ErrDocumentConflict
+		notes, err = edit.apply(current)
+		if err != nil || notes.Revision == edit.Revision {
+			return err
 		}
-		notes = current
-		details, valid := editedMetadata(current.Metadata, metadata)
-		if !valid {
-			return ErrDocumentInput
-		}
-		if body == current.Notes && details == current.Metadata {
-			return nil
-		}
-		notes = DocumentNotes{Metadata: details, Notes: body, Revision: revision + 1, UpdatedAt: time.Now().UTC()}
 		if err := recordDocumentRevision(tx, assetDocumentHistory, id, notes); err != nil {
 			return err
 		}
@@ -168,6 +161,7 @@ func renderAssetDocument(report AssetDocument, item Item) string {
 		fmt.Fprintf(&doc, "\nThis report shows up to %d directly observed relationships.\n", documentLinkLimit)
 	}
 	writeDocumentContext(&doc, report.Context)
+	writeDocumentSections(&doc, report.Notes.Sections)
 	writeDocumentNotes(&doc, report.Notes.Notes)
 	return doc.String()
 }
