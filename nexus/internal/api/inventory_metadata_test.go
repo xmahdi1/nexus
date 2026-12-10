@@ -114,6 +114,19 @@ func TestReportMetadataSharesRevisionHistoryAndPreservesLegacyWriters(t *testing
 			if got := read(); got.Notes.Revision != 4 || got.Notes.Metadata != (inventory.DocumentMetadata{}) || got.Notes.Sections != sections {
 				t.Fatal("rejected request modified report", got.Notes)
 			}
+			if err := database.Exec("DELETE FROM role_permissions WHERE role_id='admin' AND permission_key='inventory.export'").Error; err != nil {
+				t.Fatal(err)
+			}
+			denial := policyRequest(router, cookie, "PUT", path, "{\"notes\":\"Legacy client note edit.\",\"revision\":4}")
+			if denial.Code != 403 || strings.Contains(denial.Body.String(), sections.DisasterRecovery) {
+				t.Fatal("editing without export exposed the report", denial.Code, denial.Body.String())
+			}
+			if err := database.Exec("INSERT INTO role_permissions(role_id,permission_key) VALUES('admin','inventory.export')").Error; err != nil {
+				t.Fatal(err)
+			}
+			if got := read(); got.Notes.Revision != 4 || got.Notes.Sections != sections {
+				t.Fatal("denied edit changed the report", got.Notes)
+			}
 			save(4, "Legacy client note edit.", nil, 400, inventory.DocumentSections{KnownIssues: strings.Repeat("é", 4097)})
 			if got := save(4, "Legacy client note edit.", nil, 200, inventory.DocumentSections{}); got.Revision != 5 || got.Sections != (inventory.DocumentSections{}) {
 				t.Fatal("section-only update did not clear the fields", got)

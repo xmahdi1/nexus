@@ -136,7 +136,7 @@ func (s *Service) SaveDocumentNotes(ctx context.Context, access *auth.Access, se
 			return authorization.ErrDenied
 		}
 		policy := authorization.New(tx)
-		if !policy.All(access.User.ID, server, "inventory.read", "inventory.edit") {
+		if !policy.All(access.User.ID, server, "inventory.read", "inventory.export", "inventory.edit") {
 			return authorization.ErrDenied
 		}
 		var err error

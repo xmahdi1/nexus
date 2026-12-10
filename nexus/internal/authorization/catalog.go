@@ -267,7 +267,7 @@ func init() {
 	register("GET", "/api/servers/{id}/inventory/relationships", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/history", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/documentation", "server", "inventory.read inventory.export")
-	register("PUT", "/api/servers/{id}/inventory/documentation", "server", "inventory.read inventory.edit")
+	register("PUT", "/api/servers/{id}/inventory/documentation", "server", "inventory.read inventory.export inventory.edit")
 	register("GET", "/api/servers/{id}/inventory/resources/{resource}/documentation", "server", "servers.read inventory.read inventory.export")
 	register("PUT", "/api/servers/{id}/inventory/resources/{resource}/documentation", "server", "servers.read inventory.read inventory.export inventory.edit")
 	register("GET", "/api/servers/{id}/inventory/documentation/revisions", "server", "inventory.read inventory.export")
