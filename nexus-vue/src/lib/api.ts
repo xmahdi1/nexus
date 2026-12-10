@@ -656,6 +656,13 @@ export interface InventoryDocumentNotes {
   notes: string;
   revision: number;
   metadata?: InventoryDocumentMetadata;
+  sections?: InventoryDocumentSections;
+}
+export interface InventoryDocumentSections {
+  accessNotes: string;
+  maintenanceWindows: string;
+  knownIssues: string;
+  disasterRecovery: string;
 }
 export interface InventoryDocumentRevisionInfo {
   revision: number;
@@ -664,6 +671,7 @@ export interface InventoryDocumentRevisionInfo {
 export interface InventoryDocumentRevision extends InventoryDocumentRevisionInfo {
   notes: string;
   metadata?: InventoryDocumentMetadata;
+  sections?: InventoryDocumentSections;
 }
 export interface InventoryDocumentHistory {
   items: InventoryDocumentRevisionInfo[];

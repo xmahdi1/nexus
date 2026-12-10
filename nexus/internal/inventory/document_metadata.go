@@ -43,16 +43,6 @@ func (m DocumentMetadata) valid() bool {
 	return true
 }
 
-func editedMetadata(current DocumentMetadata, input []*DocumentMetadata) (DocumentMetadata, bool) {
-	if len(input) > 1 {
-		return current, false
-	}
-	if len(input) == 1 && input[0] != nil {
-		current = *input[0]
-	}
-	return current, current.valid()
-}
-
 func writeDocumentMetadata(doc *strings.Builder, metadata DocumentMetadata) {
 	if metadata == (DocumentMetadata{}) {
 		return

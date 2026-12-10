@@ -30,11 +30,18 @@ func TestReportMetadataSharesRevisionHistoryAndPreservesLegacyWriters(t *testing
 				path = "/api/servers/dev/inventory/resources/" + id + "/documentation"
 			}
 			metadata := inventory.DocumentMetadata{Summary: "![external](https://example.test/pixel)", Purpose: "Internal notes\nCheck health before opening traffic.", Owner: "Platform team", Environment: "staging", Tags: "notes, internal"}
-			save := func(revision int, notes string, details *inventory.DocumentMetadata, want int) inventory.DocumentNotes {
+			sections := inventory.DocumentSections{
+				AccessNotes: "Use the lab console.\n<img src=x onerror=alert(1)>", MaintenanceWindows: "Sunday 02:00 UTC",
+				KnownIssues: "Restart may need two minutes.", DisasterRecovery: "Restore the last verified snapshot.",
+			}
+			save := func(revision int, notes string, details *inventory.DocumentMetadata, want int, extra ...inventory.DocumentSections) inventory.DocumentNotes {
 				t.Helper()
 				input := map[string]any{"revision": revision, "notes": notes}
 				if details != nil {
 					input["metadata"] = details
+				}
+				if len(extra) != 0 {
+					input["sections"] = extra[0]
 				}
 				body, _ := json.Marshal(input)
 				r := policyRequest(router, cookie, "PUT", path, string(body))
@@ -47,10 +54,10 @@ func TestReportMetadataSharesRevisionHistoryAndPreservesLegacyWriters(t *testing
 				}
 				return result
 			}
-			if got := save(0, "Keep the runbook.", &metadata, 200); got.Revision != 1 || got.Metadata != metadata {
+			if got := save(0, "Keep the runbook.", &metadata, 200, sections); got.Revision != 1 || got.Metadata != metadata || got.Sections != sections {
 				t.Fatal("manual details not saved", got)
 			}
-			if got := save(1, "Legacy client note edit.", nil, 200); got.Metadata != metadata || got.Revision != 2 {
+			if got := save(1, "Legacy client note edit.", nil, 200); got.Metadata != metadata || got.Sections != sections || got.Revision != 2 {
 				t.Fatal("legacy writer discarded manual details", got)
 			}
 			if got := save(2, "Legacy client note edit.", &metadata, 200); got.Revision != 2 {
@@ -75,13 +82,17 @@ func TestReportMetadataSharesRevisionHistoryAndPreservesLegacyWriters(t *testing
 			if before.Notes.Metadata != changed || !strings.Contains(before.Markdown, "## Manual details") || strings.Contains(before.Markdown, "![external]") {
 				t.Fatal("report lost labels or left active Markdown", before.Markdown)
 			}
+			if before.Notes.Sections != sections || !strings.Contains(before.Markdown, "## Access notes\n\n    Use the lab console.\n    <img") ||
+				!strings.Contains(before.Markdown, "## Disaster recovery\n\n    Restore the last verified snapshot.") {
+				t.Fatal("report lost structured sections or exported active markup", before.Markdown)
+			}
 			if after := read(); after.Markdown != before.Markdown || after.Notes != before.Notes {
 				t.Fatal("regeneration changed manual sections")
 			}
 			for _, revision := range []string{"1", "2"} {
 				r := policyRequest(router, cookie, "GET", path+"/revisions?revision="+revision, "")
 				var history inventory.DocumentHistory
-				if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &history) != nil || history.Selected == nil || history.Selected.Metadata != metadata {
+				if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &history) != nil || history.Selected == nil || history.Selected.Metadata != metadata || history.Selected.Sections != sections {
 					t.Fatal("history lost manual details", r.Code, r.Body.String())
 				}
 			}
@@ -100,13 +111,18 @@ func TestReportMetadataSharesRevisionHistoryAndPreservesLegacyWriters(t *testing
 					t.Fatal("invalid metadata accepted", r.Code)
 				}
 			}
-			if got := read(); got.Notes.Revision != 4 || got.Notes.Metadata != (inventory.DocumentMetadata{}) {
+			if got := read(); got.Notes.Revision != 4 || got.Notes.Metadata != (inventory.DocumentMetadata{}) || got.Notes.Sections != sections {
 				t.Fatal("rejected request modified report", got.Notes)
 			}
+			save(4, "Legacy client note edit.", nil, 400, inventory.DocumentSections{KnownIssues: strings.Repeat("é", 4097)})
+			if got := save(4, "Legacy client note edit.", nil, 200, inventory.DocumentSections{}); got.Revision != 5 || got.Sections != (inventory.DocumentSections{}) {
+				t.Fatal("section-only update did not clear the fields", got)
+			}
+			save(4, "Legacy client note edit.", nil, 409, sections)
 			if err := database.Exec("DELETE FROM role_permissions WHERE role_id='admin' AND permission_key='inventory.edit'").Error; err != nil {
 				t.Fatal(err)
 			}
-			save(4, "Denied edit", &metadata, 403)
+			save(5, "Denied edit", &metadata, 403, sections)
 		})
 	}
 }

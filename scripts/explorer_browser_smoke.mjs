@@ -100,6 +100,10 @@ try {
   await report.getByLabel('Owner', { exact: true }).fill('Platform team');
   await report.getByLabel('Environment', { exact: true }).fill('staging');
   await report.getByLabel('Tags', { exact: true }).fill('notes, internal');
+  const moreSections = report.getByText('More report sections', { exact: true });
+  const knownIssues = report.getByLabel('Known issues', { exact: true });
+  await moreSections.click();
+  await knownIssues.fill('First restart takes two minutes.');
   await notes.fill(runbook);
   await report.getByRole('button', { name: 'Save notes', exact: true }).click();
   const refresh = report.getByRole('button', { name: 'Refresh report', exact: true });
@@ -121,8 +125,13 @@ try {
       contents.includes('Platform team') && contents.includes('staging'),
       'report export lost manual labels',
     );
-    if (extension === 'json') assert.equal(JSON.parse(contents).manual.metadata.summary, summary);
-    else assert.ok(contents.includes('Summary: \\<img'), 'manual labels were not escaped in Markdown');
+    if (extension === 'json') {
+      assert.equal(JSON.parse(contents).manual.metadata.summary, summary);
+      assert.equal(JSON.parse(contents).manual.sections.knownIssues, 'First restart takes two minutes.');
+    } else {
+      assert.ok(contents.includes('Summary: \\<img'), 'manual labels were not escaped in Markdown');
+      assert.ok(contents.includes('## Known issues\n\n    First restart takes two minutes.'));
+    }
   }
   await page.getByRole('button', { name: 'demo-001.service', exact: true }).click();
   await report.getByRole('button', { name: 'Generate report', exact: true }).click();
@@ -138,6 +147,9 @@ try {
   await report.getByRole('button', { name: 'Generate report', exact: true }).click();
   const nextRunbook = 'Verify the service health after a restart.';
   await report.getByLabel('Owner', { exact: true }).fill('Operations team');
+  await moreSections.click();
+  assert.equal(await knownIssues.inputValue(), 'First restart takes two minutes.');
+  await knownIssues.fill('Restart takes one minute after the update.');
   await notes.fill(nextRunbook);
   await report.getByRole('button', { name: 'Save notes', exact: true }).click();
   await refresh.waitFor();
@@ -152,6 +164,10 @@ try {
   assert.ok(diff.includes('-' + runbook) && diff.includes('+' + nextRunbook));
   assert.ok(!diff.includes(draft));
   assert.ok(diff.includes('-Owner: Platform team') && diff.includes('+Owner: Operations team'));
+  assert.ok(
+    diff.includes('-First restart takes two minutes.') &&
+      diff.includes('+Restart takes one minute after the update.'),
+  );
   assert.ok(!diff.includes('Unsaved owner'));
   assert.equal(await notes.inputValue(), draft);
   assert.equal(mutations.length, 2, 'reading history should not create a revision');
@@ -433,7 +449,10 @@ try {
   const related = report.getByRole('region', { name: 'Related inventory', exact: true });
   await related.getByText('3 related resources · 3 recorded relationships', { exact: true }).waitFor();
   const contextRunbook = 'Check the calendar database backup before maintenance.';
+  const contextRecovery = 'Restore the calendar snapshot from the fixture repository.';
   await notes.fill(contextRunbook);
+  await moreSections.click();
+  await report.getByLabel('Disaster recovery', { exact: true }).fill(contextRecovery);
   await report.getByRole('button', { name: 'Save notes', exact: true }).click();
   await report.getByRole('button', { name: 'Refresh report', exact: true }).click();
   assert.equal(await notes.inputValue(), contextRunbook);
@@ -445,7 +464,13 @@ try {
     await report.getByRole('button', { name: 'Download ' + label, exact: true }).click();
     const download = await pending;
     const contents = await readFile(await download.path(), 'utf8');
-    for (const text of [contextRunbook, 'calendar-network', 'fixture-database', 'fixture-data'])
+    for (const text of [
+      contextRunbook,
+      contextRecovery,
+      'calendar-network',
+      'fixture-database',
+      'fixture-data',
+    ])
       assert.ok(contents.includes(text), 'Context export lost ' + text);
     if (extension === 'json') {
       const data = JSON.parse(contents);
@@ -466,6 +491,7 @@ try {
     !JSON.stringify(networkReport).includes(contextRunbook),
     'Related project notes leaked into network context',
   );
+  assert.ok(!JSON.stringify(networkReport).includes(contextRecovery), 'Related recovery notes leaked');
   assert.deepEqual(errors, []);
   console.log(
     'Context reports browser passed: application/network facts, stale observations, preserved root runbook and Markdown/JSON exports without neighboring notes.',
