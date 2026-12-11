@@ -188,12 +188,17 @@ func (h *DeploymentProposalsHandler) Serve(w http.ResponseWriter, r *http.Reques
 					proposals[i].Rollout = byProposal[proposals[i].ID]
 				}
 			}
+			pipeline, err := latestAppPipeline(tx, server, appID)
+			if err != nil {
+				return err
+			}
 			result = struct {
 				Policy        deploymentPolicy     `json:"policy"`
 				NeedsRevision bool                 `json:"needsRevision"`
 				Proposals     []deploymentProposal `json:"proposals"`
 				ReviewerIDs   map[string]string    `json:"userNames"`
-			}{policy, policy.Revision != 0 && app.ComposePath != policy.ComposePath, proposals, deploymentUserNames(tx, proposals)}
+				Pipeline      appPipelineDraft     `json:"pipeline"`
+			}{policy, policy.Revision != 0 && app.ComposePath != policy.ComposePath, proposals, deploymentUserNames(tx, proposals), pipeline}
 			return nil
 		case r.Method == http.MethodPut:
 			if !grants.Check(access.User.ID, "settings.manage", "") {

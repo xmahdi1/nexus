@@ -402,6 +402,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 		r.Get("/api/servers/{id}/apps/registered", deliveryH.RegisteredApps)
 		r.Get("/api/servers/{id}/apps/{appId}/delivery", deliveryH.Serve)
 		r.Put("/api/servers/{id}/apps/{appId}/delivery", deliveryH.Serve)
+		r.Put("/api/servers/{id}/apps/{appId}/delivery/pipeline", deliveryH.SavePipeline)
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals", deliveryH.Serve)
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/approve", deliveryH.Serve)
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/deploy", deliveryH.Deploy)

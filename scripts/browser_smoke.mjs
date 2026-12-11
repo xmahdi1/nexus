@@ -1272,10 +1272,33 @@ try {
   await ownerPage.getByRole('button', { name: 'Save delivery settings' }).click();
   await ownerPage.getByText('GitHub Actions setup', { exact: true }).click();
   const proposalStep = await ownerPage.getByLabel('GitHub Actions step').inputValue();
-  assert.match(proposalStep, /NEXUS_TARGET: "[a-f0-9]{32}"/);
+  assert.match(proposalStep, /NEXUS_TARGET: "?[a-f0-9]{32}"?/);
   assert.match(proposalStep, /steps.build.outputs.digest/);
   assert.match(proposalStep, /api\/hooks\/github-proposal/);
-  console.log('Offline Compose proposals passed both approval modes and GitHub workflow setup.');
+  const pipeline = ownerPage.getByRole('region', { name: 'App pipeline builder' });
+  await pipeline.getByRole('button', { name: 'Add check', exact: true }).click();
+  const checks = pipeline.getByRole('list', { name: 'Pipeline checks' });
+  const dragNode = checks.getByRole('button', { name: 'Drag Run Node tests', exact: true });
+  const dockerCheck = checks.getByRole('listitem').filter({ hasText: 'Check Dockerfile' });
+  await dragNode.dragTo(dockerCheck);
+  const generated = pipeline.getByLabel('Generated GitHub workflow');
+  let yaml = await generated.inputValue();
+  assert.ok(yaml.indexOf('Run Node tests') < yaml.indexOf('Check Dockerfile'));
+  await checks.getByRole('button', { name: 'Move Run Node tests down', exact: true }).click();
+  yaml = await generated.inputValue();
+  assert.ok(yaml.indexOf('Check Dockerfile') < yaml.indexOf('Run Node tests'));
+  assert.ok(yaml.includes('id-token: write') && yaml.includes('needs: verify'));
+  await pipeline.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await pipeline.getByText('Saved revision 1', { exact: true }).waitFor();
+  await ownerPage.reload();
+  await ownerPage.getByRole('button', { name: 'Deployment proposals', exact: true }).click();
+  await ownerPage.getByLabel('Registered app').selectOption({ label: 'Offline Compose fixture' });
+  await pipeline.getByText('Saved revision 1', { exact: true }).waitFor();
+  assert.equal(await generated.inputValue(), yaml);
+  const workflowDownload = ownerPage.waitForEvent('download');
+  await pipeline.getByRole('button', { name: 'Download workflow', exact: true }).click();
+  assert.equal((await workflowDownload).suggestedFilename(), 'build.yml');
+  console.log('Compose proposal and rollout controls, GitHub setup and visual workflow export passed.');
 
   const credentialBudgetStarted = Date.now();
   const invite = await api(owner, '/users/invitations', {

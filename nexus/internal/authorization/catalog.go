@@ -348,6 +348,7 @@ func init() {
 	register("GET", "/api/servers/{id}/apps/registered", "server", "servers.read deployments.read")
 	register("GET", "/api/servers/{id}/apps/{appId}/delivery", "server", "servers.read deployments.read")
 	register("PUT", "/api/servers/{id}/apps/{appId}/delivery", "server", "servers.read deployments.read deployments.execute settings.manage")
+	register("PUT", "/api/servers/{id}/apps/{appId}/delivery/pipeline", "server", "servers.read deployments.read deployments.execute settings.manage")
 	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals", "server", "servers.read deployments.read deployments.execute")
 	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/approve", "server", "servers.read deployments.read deployments.approve")
 	release, _ := remoteaction.Find(remoteaction.ApprovedRelease)

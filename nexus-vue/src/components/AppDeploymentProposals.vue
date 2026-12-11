@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { stringify } from 'yaml';
+import { proposalSubmissionStep, type PipelineCheck } from '@/lib/app-pipeline';
+import AppPipelineBuilder from '@/components/AppPipelineBuilder.vue';
 import { api, type AppDelivery, type DeploymentProposal } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { featureFlags } from '@/lib/features';
@@ -27,28 +30,21 @@ const { confirm } = useConfirm();
 const emptyWorkflow = { repository: '', repositoryId: '', workflow: '', branch: '' };
 let request: { requestId: string; image: string; policyRevision: number } | undefined;
 
-const workflowStep = computed(() => {
-  const target = delivery.value?.policy.githubTarget;
-  if (!target || !canConfigure.value) return '';
-  const endpoint = JSON.stringify(location.origin + '/api/hooks/github-proposal');
-  return `- name: Submit Nexus deployment proposal
-  shell: bash
-  env:
-    NEXUS_URL: ${endpoint}
-    NEXUS_TARGET: ${JSON.stringify(target)}
-    IMAGE_DIGEST: \${{ steps.build.outputs.digest }}
-  run: |
-    set -euo pipefail
-    audience="nexus:deploy:$NEXUS_TARGET:$IMAGE_DIGEST"
-    token=$(curl -fsS --proto '=https' --max-time 20 --get \\
-      -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \\
-      --data-urlencode "audience=$audience" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)
-    jq -cn --arg target "$NEXUS_TARGET" --arg digest "$IMAGE_DIGEST" \\
-      '{target: $target, digest: $digest}' | curl -fsS --proto '=https' --max-time 20 \\
-      -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \\
-      --data-binary @- "$NEXUS_URL"
-`;
+const workflowTarget = computed(() => {
+  const policy = delivery.value?.policy;
+  if (!policy?.githubTarget || !canConfigure.value) return undefined;
+  return {
+    endpoint: location.origin + '/api/hooks/github-proposal',
+    target: policy.githubTarget,
+    repository: policy.repository,
+    branch: policy.github.branch,
+    workflow: policy.github.workflow,
+  };
 });
+
+const workflowStep = computed(() =>
+  workflowTarget.value ? stringify([proposalSubmissionStep(workflowTarget.value)]) : '',
+);
 
 async function load(id: string) {
   const result = await api.appDelivery.get(props.serverId, id);
@@ -106,6 +102,19 @@ function saveSettings() {
       github: workflowEnabled.value ? policy.github : emptyWorkflow,
     });
     await load(id);
+  });
+}
+
+function savePipeline(checks: PipelineCheck[]) {
+  const data = delivery.value;
+  const id = appId.value;
+  if (!data || !canConfigure.value) return;
+  return run(async () => {
+    data.pipeline = await api.appDelivery.savePipeline(props.serverId, id, {
+      revision: data.pipeline.revision,
+      policyRevision: data.policy.revision,
+      checks,
+    });
   });
 }
 
@@ -271,6 +280,15 @@ function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
       <p v-else-if="!delivery.policy.revision" class="text-sm text-muted-foreground">
         Ask an administrator to configure delivery for this app.
       </p>
+
+      <AppPipelineBuilder
+        v-if="workflowEnabled && workflowTarget?.repository.startsWith('ghcr.io/')"
+        :key="workflowTarget.target + ':' + delivery.pipeline.revision"
+        :draft="delivery.pipeline"
+        :busy="busy"
+        v-bind="workflowTarget"
+        @save="savePipeline"
+      />
 
       <form
         v-if="canSubmit && delivery.policy.revision && !delivery.needsRevision"

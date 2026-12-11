@@ -1049,11 +1049,17 @@ export interface DeploymentProposal {
   rollout?: InteractiveRun;
 }
 
+export interface AppPipelineDraft {
+  revision: number;
+  checks: import('./app-pipeline').PipelineCheck[];
+}
+
 export interface AppDelivery {
   policy: DeliveryPolicy;
   needsRevision: boolean;
   proposals: DeploymentProposal[];
   userNames: Record<string, string>;
+  pipeline: AppPipelineDraft;
 }
 
 export interface LoginEvent {
@@ -2239,6 +2245,8 @@ export const api = {
     get: (sid: string, app: string) => request<AppDelivery>('GET', `/servers/${sid}/apps/${app}/delivery`),
     update: (sid: string, app: string, data: Omit<DeliveryPolicy, 'githubTarget'>) =>
       request<DeliveryPolicy>('PUT', `/servers/${sid}/apps/${app}/delivery`, data),
+    savePipeline: (sid: string, app: string, data: AppPipelineDraft & { policyRevision: number }) =>
+      request<AppPipelineDraft>('PUT', `/servers/${sid}/apps/${app}/delivery/pipeline`, data),
     propose: (sid: string, app: string, data: { requestId: string; image: string; policyRevision: number }) =>
       request<DeploymentProposal>('POST', `/servers/${sid}/apps/${app}/delivery/proposals`, data),
     approve: (sid: string, app: string, id: string) =>

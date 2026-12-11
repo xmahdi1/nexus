@@ -72,6 +72,17 @@ func TestGitHubDeploymentProposals(t *testing.T) {
 	if one == two {
 		t.Fatal("two apps share a submission target")
 	}
+	const base = "/api/servers/dev/apps/one/delivery"
+	const draft = `{"revision":0,"policyRevision":1,"checks":[{"kind":"node","directory":"frontend"},{"kind":"go","directory":"backend"}]}`
+	check(router, owner, "PUT", base+"/pipeline", strings.Replace(draft, "frontend", "../frontend", 1), 400)
+	check(router, owner, "PUT", base+"/pipeline", draft, 200)
+	check(router, owner, "PUT", base+"/pipeline", draft, 409)
+	if body := check(router, owner, "GET", base, "", 200); !strings.Contains(body, `"pipeline":{"revision":1,"checks":[{"kind":"node","directory":"frontend"},{"kind":"go","directory":"backend"}]}`) {
+		t.Fatal("pipeline order was lost", body)
+	}
+	if body := check(router, owner, "GET", "/api/servers/dev/apps/two/delivery", "", 200); strings.Contains(body, "frontend") {
+		t.Fatal("draft crossed app scope", body)
+	}
 
 	verify := proposalWorkflowFixture(func(_ context.Context, token, audience string, scope githubactions.WorkflowScope) (githubactions.WorkflowBuild, error) {
 		want := githubactions.WorkflowScope{Repository: "fixture/project", RepositoryID: "123", Workflow: ".github/workflows/build.yml", Branch: "main"}
@@ -118,7 +129,6 @@ func TestGitHubDeploymentProposals(t *testing.T) {
 	if err := json.Unmarshal([]byte(first), &result); err != nil || result.ID == "" || result.State != "pending" {
 		t.Fatal(first, err)
 	}
-	const base = "/api/servers/dev/apps/one/delivery"
 	content := check(router, owner, "GET", base, "", 200)
 	if !strings.Contains(content, `"runId":"100"`) || !strings.Contains(content, strings.Repeat("c", 40)) {
 		t.Fatal("missing workflow build", content)
