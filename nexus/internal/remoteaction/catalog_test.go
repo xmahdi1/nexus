@@ -17,6 +17,12 @@ func TestActionsRejectShellInputsAndPinLocalEngine(t *testing.T) {
 		}
 	}
 	for _, spec := range Catalog() {
+		if spec.ID == ApprovedRelease {
+			if _, _, err := Build(spec.ID, "/opt/nexus-apps/fixture/docker-compose.yml", ""); err == nil {
+				t.Fatal("an unapproved rollout was accepted by the generic command builder")
+			}
+			continue
+		}
 		if strings.HasPrefix(spec.ID, "ansible-environment-") || spec.ID == "github-runner" {
 			command, hash, err := Build(spec.ID, "", "")
 			if err != nil || len(hash) != 64 || strings.Contains(command, "docker.sock") {

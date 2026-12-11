@@ -2,7 +2,7 @@ import { can } from './auth';
 import { toolEnabled } from './tool-preferences';
 
 export function canReadApps(server: string) {
-  return toolEnabled('apps') && can('deployments.read', server) && can('secrets.use', server);
+  return toolEnabled('apps') && can('deployments.read', server);
 }
 
 export function canReadProxy(server: string) {

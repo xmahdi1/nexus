@@ -46,6 +46,10 @@ func localRequest(r *http.Request) bool {
 	return target != nil && target.IsLoopback()
 }
 
+func providerIntake(r *http.Request) bool {
+	return r.URL.RawPath == "" && (authorization.GitHubWebhook(r.Method, r.URL.Path) || authorization.GitHubProposal(r.Method, r.URL.Path))
+}
+
 // Security validates origins before any authentication or remote side effect.
 // A missing Origin is accepted only for read-only HTTP requests. Browser WS
 // upgrades and every mutation require a complete matching scheme+host origin.
@@ -64,7 +68,7 @@ func Security(cfg *config.Config) func(http.Handler) http.Handler {
 				return
 			}
 			origin := r.Header.Get("Origin")
-			providerEvent := authorization.GitHubWebhook(r.Method, r.URL.Path) && r.URL.RawPath == ""
+			providerEvent := providerIntake(r)
 			required := (r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS") || strings.HasPrefix(r.URL.Path, "/ws/")
 			if origin != "" || (required && !providerEvent) {
 				parsed, err := url.Parse(origin)

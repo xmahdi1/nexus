@@ -19,7 +19,7 @@ func Risk(policy Policy) string {
 	}
 	for _, p := range policy.Permissions {
 		switch p {
-		case "github.projects.read", "github.organizations.read", "github.organizations.connections.manage", "github.organizations.runners.manage", "github.organizations.runners.register", "github.webhooks.manage", "github.runners.provider.read", "github.runners.provider.manage", "github.workflows.read", "github.workflows.write", "github.actions.cancel", "github.actions.logs.read", "github.actions.artifacts.read", "github.connections.manage", "github.actions.dispatch", "ansible.projects.manage", "ansible.playbooks.execute", "ansible.playbooks.approve", "ansible.environment.manage", "secrets.reveal", "docker.exec", "servers.execute", "files.write", "files.delete", "compose.write", "deployments.execute", "firewall.manage", "proxy.manage":
+		case "github.projects.read", "github.organizations.read", "github.organizations.connections.manage", "github.organizations.runners.manage", "github.organizations.runners.register", "github.webhooks.manage", "github.runners.provider.read", "github.runners.provider.manage", "github.workflows.read", "github.workflows.write", "github.actions.cancel", "github.actions.logs.read", "github.actions.artifacts.read", "github.connections.manage", "github.actions.dispatch", "ansible.projects.manage", "ansible.playbooks.execute", "ansible.playbooks.approve", "ansible.environment.manage", "secrets.reveal", "docker.exec", "servers.execute", "files.write", "files.delete", "compose.write", "deployments.execute", "deployments.approve", "firewall.manage", "proxy.manage":
 			return "high"
 		}
 	}

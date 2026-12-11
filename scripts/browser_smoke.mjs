@@ -1191,6 +1191,92 @@ try {
   await ownerPage.unroute('**/api/features');
   await ownerPage.unroute('**/api/servers/dev/operations/runs/*/cancel');
   await ownerPage.unroute('**/api/servers/dev/operations/runs/*/artifacts');
+
+  await ownerPage.getByRole('button', { name: 'Deployment proposals', exact: true }).click();
+  await ownerPage.getByLabel('Registered app').selectOption({ label: 'Offline Compose fixture' });
+  await ownerPage.getByLabel('Compose service').fill('web');
+  await ownerPage.getByLabel('Image repository').fill('ghcr.io/fixture/web');
+  await ownerPage.getByLabel('Reviewed Compose SHA-256').fill('sha256:' + 'a'.repeat(64));
+  await ownerPage.getByRole('button', { name: 'Save delivery settings' }).click();
+  const imageDigest = 'sha256:' + 'b'.repeat(64);
+  const propose = async () => {
+    await ownerPage.getByLabel('Image digest for ghcr.io/fixture/web').fill(imageDigest);
+    await ownerPage.getByRole('button', { name: 'Submit proposal' }).click();
+  };
+  await propose();
+  const ownProposal = ownerPage
+    .getByRole('article')
+    .filter({ hasText: 'ghcr.io/fixture/web@' + imageDigest });
+  await ownProposal.getByRole('button', { name: 'Approve proposal' }).click();
+  await ownProposal.getByText('Submitted by owner · Approved by owner').waitFor();
+  await ownerPage.route('**/api/features', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), operationSupervision: true } });
+  });
+  let rolloutRequests = 0;
+  await ownerPage.route('**/api/servers/dev/apps/browser-compose/delivery/proposals/*/deploy', (route) => {
+    rolloutRequests++;
+    return route.fulfill({
+      status: 202,
+      json: { id: 'a'.repeat(32), state: 'not_started', detail: 'reviewed_compose_invalid' },
+    });
+  });
+  await ownerPage.reload();
+  await ownerPage.getByRole('button', { name: 'Deployment proposals', exact: true }).click();
+  await ownerPage.getByLabel('Registered app').selectOption({ label: 'Offline Compose fixture' });
+  await ownProposal.getByRole('button', { name: 'Deploy approved image', exact: true }).click();
+  const rollout = ownerPage.getByRole('alertdialog', { name: 'Deploy approved image?' });
+  await rollout.getByText(/ghcr.io\/fixture\/web@sha256:/).waitFor();
+  assert.equal(rolloutRequests, 0);
+  await rollout.getByRole('button', { name: 'Deploy image', exact: true }).click();
+  await ownProposal
+    .getByText('Rollout held. Verify the saved Compose file and its reviewed revision.')
+    .waitFor();
+  assert.equal(rolloutRequests, 1);
+  await ownerPage.unroute('**/api/features');
+  await ownerPage.unroute('**/api/servers/dev/apps/browser-compose/delivery/proposals/*/deploy');
+  await ownerPage.getByLabel('Require a second reviewer').check();
+  const savedPolicy = ownerPage.waitForResponse(
+    (response) =>
+      response.url().endsWith('/apps/browser-compose/delivery') && response.request().method() === 'PUT',
+  );
+  await ownerPage.getByRole('button', { name: 'Save delivery settings' }).click();
+  assert.equal((await savedPolicy).status(), 200);
+  await ownerPage.getByText('invalidated', { exact: true }).waitFor();
+  await propose();
+  const waiting = ownerPage.getByRole('article').filter({ hasText: 'Waiting for a second reviewer.' });
+  await waiting.waitFor();
+  assert.equal(await waiting.getByRole('button', { name: 'Approve proposal' }).count(), 0);
+
+  const reviewContext = await browser.newContext({ serviceWorkers: 'block' });
+  const reviewPage = await reviewContext.newPage();
+  let liveAppRequests = 0;
+  reviewPage.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/servers/dev/apps') liveAppRequests++;
+  });
+  await login(reviewPage, 'delivery-reviewer');
+  await reviewPage.goto(url + '/apps?server=dev');
+  await reviewPage.getByLabel('Registered app').selectOption({ label: 'Offline Compose fixture' });
+  const toReview = reviewPage.getByRole('article').filter({ hasText: 'Waiting for a second reviewer.' });
+  await toReview.getByText('ghcr.io/fixture/web@' + imageDigest, { exact: true }).waitFor();
+  await toReview.getByRole('button', { name: 'Approve proposal' }).click();
+  await reviewPage.getByText('Submitted by owner · Approved by delivery-reviewer').waitFor();
+  assert.equal(liveAppRequests, 0);
+  await reviewContext.close();
+
+  await ownerPage.getByLabel('Accept GitHub Actions proposals').check();
+  await ownerPage.getByLabel('GitHub repository', { exact: true }).fill('fixture/project');
+  await ownerPage.getByLabel('GitHub repository ID', { exact: true }).fill('123');
+  await ownerPage.getByLabel('GitHub workflow file').fill('.github/workflows/build.yml');
+  await ownerPage.getByLabel('GitHub branch').fill('main');
+  await ownerPage.getByRole('button', { name: 'Save delivery settings' }).click();
+  await ownerPage.getByText('GitHub Actions setup', { exact: true }).click();
+  const proposalStep = await ownerPage.getByLabel('GitHub Actions step').inputValue();
+  assert.match(proposalStep, /NEXUS_TARGET: "[a-f0-9]{32}"/);
+  assert.match(proposalStep, /steps.build.outputs.digest/);
+  assert.match(proposalStep, /api\/hooks\/github-proposal/);
+  console.log('Offline Compose proposals passed both approval modes and GitHub workflow setup.');
+
   const credentialBudgetStarted = Date.now();
   const invite = await api(owner, '/users/invitations', {
     username: 'viewer',

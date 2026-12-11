@@ -65,6 +65,8 @@ var schemaMigrations = []migration{
 	{48, "ansible_vault_grants", migrations.AnsibleVaultGrants},
 	{49, "inventory_saved_searches", migrations.InventorySavedSearches},
 	{50, "inventory_document_sections", migrations.InventoryDocumentSections},
+	{51, "deployment_proposals", migrations.DeploymentProposals},
+	{52, "github_deployment_proposals", migrations.GitHubDeploymentProposals},
 }
 
 type schemaMigration struct {

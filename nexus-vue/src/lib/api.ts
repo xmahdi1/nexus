@@ -1024,6 +1024,38 @@ export interface DeployedApp {
   deployedAt: string;
 }
 
+export interface DeliveryPolicy {
+  service: string;
+  repository: string;
+  composeRevision: string;
+  requireSecondReviewer: boolean;
+  revision: number;
+  github: { repository: string; repositoryId: string; workflow: string; branch: string };
+  githubTarget?: string;
+}
+
+export interface DeploymentProposal {
+  id: string;
+  service: string;
+  composeRevision: string;
+  image: string;
+  submittedBy: string;
+  approvedBy?: string;
+  expiresAt: string;
+  requireSecondReviewer: boolean;
+  state: 'pending' | 'approved' | 'expired' | 'invalidated';
+  canApprove: boolean;
+  github: { repository: string; runId: string; runAttempt: string; commit: string };
+  rollout?: InteractiveRun;
+}
+
+export interface AppDelivery {
+  policy: DeliveryPolicy;
+  needsRevision: boolean;
+  proposals: DeploymentProposal[];
+  userNames: Record<string, string>;
+}
+
 export interface LoginEvent {
   id: number;
   ip: string;
@@ -1128,7 +1160,7 @@ export type ServerOperation =
   | 'container-remove';
 export interface InteractiveRun extends SupervisedRun {
   kind: 'operation';
-  action: ServerOperation;
+  action: ServerOperation | 'compose-approved-release';
   targetId: string;
 }
 
@@ -2202,6 +2234,18 @@ export const api = {
       request<void>('DELETE', `/servers/${sid}/monitor/containers/${containerId}`),
   },
 
+  appDelivery: {
+    apps: (sid: string) => request<{ id: string; name: string }[]>('GET', `/servers/${sid}/apps/registered`),
+    get: (sid: string, app: string) => request<AppDelivery>('GET', `/servers/${sid}/apps/${app}/delivery`),
+    update: (sid: string, app: string, data: Omit<DeliveryPolicy, 'githubTarget'>) =>
+      request<DeliveryPolicy>('PUT', `/servers/${sid}/apps/${app}/delivery`, data),
+    propose: (sid: string, app: string, data: { requestId: string; image: string; policyRevision: number }) =>
+      request<DeploymentProposal>('POST', `/servers/${sid}/apps/${app}/delivery/proposals`, data),
+    approve: (sid: string, app: string, id: string) =>
+      request<DeploymentProposal>('POST', `/servers/${sid}/apps/${app}/delivery/proposals/${id}/approve`),
+    deploy: (sid: string, app: string, id: string) =>
+      request<InteractiveRun>('POST', `/servers/${sid}/apps/${app}/delivery/proposals/${id}/deploy`),
+  },
   templates: {
     list: () => request<AppTemplate[]>('GET', '/templates'),
     getCustom: (id: string) =>

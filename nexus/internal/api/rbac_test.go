@@ -81,7 +81,7 @@ func TestViewerDirectMutationAndCrossServerMatrix(t *testing.T) {
 	database, router, cookie, _ := rbacFixture(t, "viewer", "server", "dev")
 	if err := chi.Walk(router.(chi.Routes), func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		// Public signed intake has separate HMAC/scope/transport coverage.
-		if (method == "POST" && path == "/api/hooks/github/{endpoint}") || path == "/*" || path == "/health/live" || path == "/health/ready" || policy.Public(method, path) {
+		if (method == "POST" && path == "/api/hooks/github/{endpoint}") || policy.GitHubProposal(method, path) || path == "/*" || path == "/health/live" || path == "/health/ready" || policy.Public(method, path) {
 			return nil
 		}
 		entry, _, ok := policy.Resolve(method, path)

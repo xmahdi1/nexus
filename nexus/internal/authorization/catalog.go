@@ -222,6 +222,9 @@ func init() {
 	register("POST", "/api/vault/kv/write", "global", "integrations.manage secrets.use secrets.create")
 	self("GET", "/api/version")
 	for _, action := range remoteaction.Catalog() {
+		if action.Route == "" {
+			continue
+		}
 		register("POST", "/api/servers/{id}/operations/"+action.Route, "server", strings.Join(action.Permissions, " "))
 	}
 	register("GET", "/api/servers/{id}/operations/runs", "server", "jobs.read")
@@ -342,6 +345,13 @@ func init() {
 		register(p[0], "/api/templates/"+p[1], "global", "templates.manage")
 	}
 	register("GET", "/api/servers/{id}/apps", "server", "deployments.read secrets.use")
+	register("GET", "/api/servers/{id}/apps/registered", "server", "servers.read deployments.read")
+	register("GET", "/api/servers/{id}/apps/{appId}/delivery", "server", "servers.read deployments.read")
+	register("PUT", "/api/servers/{id}/apps/{appId}/delivery", "server", "servers.read deployments.read deployments.execute settings.manage")
+	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals", "server", "servers.read deployments.read deployments.execute")
+	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/approve", "server", "servers.read deployments.read deployments.approve")
+	release, _ := remoteaction.Find(remoteaction.ApprovedRelease)
+	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/deploy", "server", strings.Join(release.Permissions, " "))
 	register("POST", "/api/servers/{id}/apps/deploy", "server", "deployments.execute secrets.use")
 	register("DELETE", "/api/servers/{id}/apps/{appId}", "server", "deployments.execute secrets.use")
 	register("GET", "/api/servers/{id}/cron", "server", "jobs.read logs.read secrets.use")
@@ -420,8 +430,13 @@ func Public(method, path string) bool {
 	return false
 }
 
-// GitHubWebhook is the sole public provider-event route. It does not authorize
-// delivery: the receiving handler must verify the exact body signature.
+const GitHubProposalPath = "/api/hooks/github-proposal"
+
+func GitHubProposal(method, path string) bool {
+	return method == "POST" && path == GitHubProposalPath
+}
+
+// GitHubWebhook matches the event receiver, which verifies the body signature.
 func GitHubWebhook(method, path string) bool {
 	const prefix = "/api/hooks/github/"
 	if method != "POST" || !strings.HasPrefix(path, prefix) {

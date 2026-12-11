@@ -24,6 +24,8 @@ func RequestLog(next http.Handler) http.Handler {
 			route = p.Path
 		} else if authorization.GitHubWebhook(r.Method, r.URL.Path) {
 			route = "/api/hooks/github/{endpoint}"
+		} else if authorization.GitHubProposal(r.Method, r.URL.Path) {
+			route = authorization.GitHubProposalPath
 		} else if authorization.Public(r.Method, r.URL.Path) {
 			route = r.URL.Path
 		}
