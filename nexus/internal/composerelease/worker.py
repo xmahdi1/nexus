@@ -211,6 +211,15 @@ def write_override(project, data):
             pass
 
 
+def check_recipe_files(project):
+    for alternate in ALTERNATES:
+        try:
+            os.stat(alternate, dir_fd=project, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        raise ReleaseError("unexpected Compose file")
+
+
 def apply(project, request, recipe):
     directory, service, image = (
         request[key] for key in ("directory", "service", "image")
@@ -218,12 +227,7 @@ def apply(project, request, recipe):
     if not SERVICE.fullmatch(service) or not IMAGE.fullmatch(image):
         raise ReleaseError("invalid release")
     require_health = request.get("requireHealth", False)
-    for alternate in ALTERNATES:
-        try:
-            os.stat(alternate, dir_fd=project, follow_symlinks=False)
-        except FileNotFoundError:
-            continue
-        raise ReleaseError("unexpected Compose file")
+    check_recipe_files(project)
     old_override = read_file(project, OVERRIDE, optional=True)
     override = managed_override(old_override)
     with tempfile.TemporaryDirectory(
@@ -325,6 +329,13 @@ def main():
     with_project = open_project(request["directory"])
     try:
         recipe = read_file(with_project, RECIPE)
+        if sys.argv[1] == "inspect":
+            check_recipe_files(with_project)
+            managed_override(read_file(with_project, OVERRIDE, optional=True))
+            docker(["version", "--format", "{{.Server.Version}}"], timeout=3)
+            docker(["compose", "version", "--short"], timeout=3)
+            print(base64.b64encode(recipe).decode("ascii"))
+            return
         if request["revision"] != "sha256:" + hashlib.sha256(recipe).hexdigest():
             raise ReleaseError("reviewed Compose recipe changed")
         if sys.argv[1] == "read":

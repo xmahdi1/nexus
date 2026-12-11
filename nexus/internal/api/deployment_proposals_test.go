@@ -68,6 +68,9 @@ func TestDeploymentProposals(t *testing.T) {
 	check(reviewer, "GET", "/api/servers/prod/apps/registered", "", 404)
 	check(reviewer, "GET", "/api/servers/dev/apps/two/delivery", "", 404)
 	check(reviewer, "PUT", base, settings(0, false, revision), 403)
+	check(reviewer, "POST", base+"/preflight", "", 403)
+	check(owner, "POST", "/api/servers/dev/apps/two/delivery/preflight", "", 404)
+	check(owner, "POST", base+"/preflight", "", 409)
 	if body := check(reviewer, "GET", "/api/servers/dev/apps/registered", "", 200); !strings.Contains(body, "Offline app") || strings.Contains(body, "Other app") {
 		t.Fatal(body)
 	}

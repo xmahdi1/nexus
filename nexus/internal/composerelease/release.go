@@ -8,6 +8,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/xmahdi1/nexus/internal/githubactions"
@@ -47,9 +48,13 @@ var sourceCommit = regexp.MustCompile(`^[a-f0-9]{40}$`)
 func (r Release) Valid() bool {
 	repository, pinned, ok := strings.Cut(r.Image, "@")
 	attestationBound := r.Attestation == nil || (r.Attestation.Scope.Valid() && (r.Attestation.Commit == "" || sourceCommit.MatchString(r.Attestation.Commit)))
-	return attestationBound && path.Dir(r.Directory) == "/opt/nexus-apps" && path.Clean(r.Directory) == r.Directory && appName.MatchString(path.Base(r.Directory)) &&
+	return attestationBound && ValidDirectory(r.Directory) &&
 		serviceName.MatchString(r.Service) && digest.MatchString(r.Revision) &&
 		ok && len(repository) <= 255 && imageName.MatchString(repository) && digest.MatchString(pinned)
+}
+
+func ValidDirectory(directory string) bool {
+	return path.Dir(directory) == "/opt/nexus-apps" && path.Clean(directory) == directory && appName.MatchString(path.Base(directory))
 }
 
 func Command(readOnly bool) string {
@@ -57,7 +62,36 @@ func Command(readOnly bool) string {
 	if readOnly {
 		mode = "read"
 	}
+	return command(mode)
+}
+
+func InspectCommand() string { return command("inspect") }
+
+func command(mode string) string {
 	return "/usr/bin/python3 -I -S -c '" + strings.ReplaceAll(worker, "'", `'"'"'`) + "' " + mode
+}
+
+type RecipeSummary struct {
+	Revision string   `json:"revision"`
+	Services []string `json:"services"`
+}
+
+// Summarize exposes only eligible service names and the reviewed byte digest.
+func Summarize(data []byte) (RecipeSummary, error) {
+	services := recipeServices(data)
+	if services == nil || len(services.Content) > 200 {
+		return RecipeSummary{}, ErrRecipe
+	}
+	names := []string{}
+	for i := 0; i+1 < len(services.Content); i += 2 {
+		name := services.Content[i].Value
+		if serviceName.MatchString(name) && imageService(services.Content[i+1]) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	sum := sha256.Sum256(data)
+	return RecipeSummary{Revision: "sha256:" + hex.EncodeToString(sum[:]), Services: names}, nil
 }
 
 // Validate accepts a single self-contained recipe. Inspect YAML nodes without
@@ -65,27 +99,38 @@ func Command(readOnly bool) string {
 // Docker. The worker checks the same bytes again immediately before rollout.
 func (r Release) Validate(data []byte) error {
 	sum := sha256.Sum256(data)
-	if !r.Valid() || len(data) > maxRecipe || r.Revision != "sha256:"+hex.EncodeToString(sum[:]) {
+	if !r.Valid() || r.Revision != "sha256:"+hex.EncodeToString(sum[:]) {
 		return ErrRecipe
+	}
+	services := recipeServices(data)
+	if services == nil || !imageService(value(services, r.Service)) {
+		return ErrRecipe
+	}
+	return nil
+}
+
+func recipeServices(data []byte) *yaml.Node {
+	if len(data) > maxRecipe {
+		return nil
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	var root, trailing yaml.Node
 	if decoder.Decode(&root) != nil || len(root.Content) != 1 || decoder.Decode(&trailing) != io.EOF {
-		return ErrRecipe
+		return nil
 	}
 	doc := root.Content[0]
 	if doc.Kind != yaml.MappingNode || !selfContained(doc, 0) {
-		return ErrRecipe
+		return nil
 	}
 	services := value(doc, "services")
 	if services == nil || services.Kind != yaml.MappingNode {
-		return ErrRecipe
+		return nil
 	}
-	service := value(services, r.Service)
-	if service == nil || service.Kind != yaml.MappingNode || value(service, "build") != nil || value(service, "image") == nil {
-		return ErrRecipe
-	}
-	return nil
+	return services
+}
+
+func imageService(service *yaml.Node) bool {
+	return service != nil && service.Kind == yaml.MappingNode && value(service, "build") == nil && value(service, "image") != nil
 }
 
 func value(node *yaml.Node, key string) *yaml.Node {

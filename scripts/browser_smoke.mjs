@@ -495,14 +495,16 @@ try {
   await githubPanel.getByRole('button', { name: 'Review workflow YAML', exact: true }).click();
   const workflowEditor = githubPanel.getByRole('region', { name: 'GitHub workflow editor', exact: true });
   await workflowEditor.getByRole('button', { name: 'Open workflow', exact: true }).click();
-  await workflowEditor
-    .getByRole('textbox', { name: 'Workflow YAML content', exact: true })
-    .fill('name: Updated\non: [workflow_dispatch]\njobs: {}\n');
+  const workflowContent = workflowEditor.getByRole('textbox', { name: 'Workflow YAML content', exact: true });
+  await workflowContent.getByText('name: Fixture', { exact: true }).waitFor();
+  await workflowContent.press('Control+Home');
+  await workflowContent.press('Shift+End');
+  await ownerPage.keyboard.insertText('name: Updated');
   await workflowEditor.getByLabel('Pull request title', { exact: true }).fill('Update fixture workflow');
   await workflowEditor.getByLabel('Workflow diff', { exact: true }).waitFor();
   assert.match(
     await workflowEditor.getByLabel('Workflow diff', { exact: true }).textContent(),
-    /\+name: Updated/,
+    /^\+name: Updated$/m,
   );
   assert.equal(
     await workflowEditor.getByRole('button', { name: 'Create draft PR', exact: true }).isDisabled(),
@@ -1413,10 +1415,45 @@ try {
   assert.equal(await generated.inputValue(), yaml);
   assert.equal(pipelineWrites, 1);
   await ownerPage.getByRole('button', { name: 'Hide pipeline activity', exact: true }).click();
+  const preflightPath = '**/api/servers/dev/apps/browser-compose/delivery/preflight';
+  const branchPath = '**/api/servers/dev/github/connections/pipeline-connection/workflow-branches';
+  const checkedRevision = 'sha256:' + 'c'.repeat(64);
+  await ownerPage.route(preflightPath, (route) =>
+    route.fulfill({ json: { revision: checkedRevision, services: ['api', 'web'] } }),
+  );
+  await ownerPage.route(branchPath, (route) => route.fulfill({ json: ['main', 'staging'] }));
+  await ownerPage.getByRole('button', { name: 'Set up CI/CD', exact: true }).click();
+  const setup = ownerPage.getByRole('region', { name: 'CI/CD setup', exact: true });
+  await setup.getByLabel('Service to deploy').selectOption('web');
+  await setup.getByRole('button', { name: 'Choose GitHub workflow', exact: true }).click();
+  await setup.locator('#delivery-branches option[value="staging"]').waitFor({ state: 'attached' });
+  await setup.getByRole('button', { name: 'Review setup', exact: true }).click();
+  await setup.getByText('Choose a new file name or use this workflow.', { exact: true }).waitFor();
+  await setup.getByLabel('Workflow source').selectOption('existing');
+  await setup.getByRole('button', { name: 'Review setup', exact: true }).click();
+  await setup.getByText(checkedRevision, { exact: true }).waitFor();
+  await setup.getByLabel('Environment').fill('Staging');
+  assert.equal(pipelineWrites, 1);
+  const setupSaved = ownerPage.waitForResponse(
+    (response) =>
+      response.url().endsWith('/apps/browser-compose/delivery') && response.request().method() === 'PUT',
+  );
+  await setup.getByRole('button', { name: 'Save delivery setup', exact: true }).click();
+  const setupResponse = await setupSaved;
+  assert.equal(setupResponse.status(), 200);
+  const updatedDelivery = await setupResponse.json();
+  assert.equal(updatedDelivery.composeRevision, checkedRevision);
+  assert.equal(updatedDelivery.environment, 'Staging');
+  assert.equal(updatedDelivery.requireSecondReviewer, true);
+  await setup.waitFor({ state: 'hidden' });
+  assert.equal(pipelineWrites, 1);
+  await ownerPage.getByRole('button', { name: 'Hide pipeline activity', exact: true }).click();
+  await ownerPage.unroute(preflightPath);
+  await ownerPage.unroute(branchPath);
   for (const path of Object.keys(providerRoutes)) await ownerPage.unroute(path);
   await ownerPage.unroute(writeWorkflow);
   console.log(
-    'Compose rollout, visual pipelines, live stage status, workflow import and reviewed draft PR passed.',
+    'Compose rollout, visual pipelines, guided setup, live stage status, workflow import and reviewed draft PR passed.',
   );
 
   const credentialBudgetStarted = Date.now();

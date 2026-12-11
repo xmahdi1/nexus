@@ -136,6 +136,7 @@ func init() {
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/provider-runners", "servers.read github.runners.provider.read secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/provider-runners/remove", "servers.read github.runners.provider.manage secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflow-file", "servers.read github.workflows.read secrets.use"},
+		{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflow-branches", "servers.read github.workflows.read secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflow-change", "servers.read github.workflows.write secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}", "servers.read github.actions.read secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/cancel", "servers.read github.actions.cancel secrets.use"},
@@ -349,6 +350,7 @@ func init() {
 	register("GET", "/api/servers/{id}/apps/registered", "server", "servers.read deployments.read")
 	register("GET", "/api/servers/{id}/apps/{appId}/delivery", "server", "servers.read deployments.read")
 	register("PUT", "/api/servers/{id}/apps/{appId}/delivery", "server", "servers.read deployments.read deployments.execute settings.manage")
+	register("POST", "/api/servers/{id}/apps/{appId}/delivery/preflight", "server", "servers.read deployments.read deployments.execute settings.manage compose.read secrets.use")
 	register("PUT", "/api/servers/{id}/apps/{appId}/delivery/pipeline", "server", "servers.read deployments.read deployments.execute settings.manage")
 	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals", "server", "servers.read deployments.read deployments.execute")
 	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/approve", "server", "servers.read deployments.read deployments.approve")

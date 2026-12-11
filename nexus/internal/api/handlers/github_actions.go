@@ -152,6 +152,8 @@ func (h *GitHubActionsHandler) Serve(action string) http.HandlerFunc {
 				page, _ = strconv.Atoi(value)
 			}
 			result, err = h.Service.ProviderRunners(ctx, a, server, id, page)
+		case "workflow-branches":
+			result, err = h.Service.WorkflowBranches(ctx, a, server, id)
 		case "workflow-read":
 			var input struct {
 				Branch       string `json:"branch"`

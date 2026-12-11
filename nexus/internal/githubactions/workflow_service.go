@@ -118,3 +118,41 @@ func (s *Service) PublishWorkflow(ctx context.Context, a *auth.Access, server, c
 	row.PullNumber = number
 	return finish("applied", nil)
 }
+
+// WorkflowBranches lists a bounded set of names from the selected connection.
+func (s *Service) WorkflowBranches(ctx context.Context, a *auth.Access, server, id string) ([]string, error) {
+	const permission = "github.workflows.read"
+	connection, token, err := s.scopedToken(ctx, a, server, id, permission, "workflows", false)
+	if err != nil {
+		return nil, err
+	}
+	defer token.Clear()
+	branches, err := s.Client.workflowBranches(ctx, connection.repository(), token)
+	if check := s.currentConnection(a, connection, true, permission); check != nil {
+		return nil, check
+	}
+	if ctx.Err() != nil {
+		return nil, ErrDenied
+	}
+	return branches, err
+}
+
+func (c *Client) workflowBranches(ctx context.Context, repo Repository, token *Token) ([]string, error) {
+	if repo.Validate() != nil || !c.validScope(token, "workflows") || token.repository != repo {
+		return nil, ErrDenied
+	}
+	var response []struct {
+		Name string `json:"name"`
+	}
+	code, err := c.request(ctx, "GET", repo.path()+"/branches?per_page=50", token.value, nil, &response)
+	if err != nil || code != 200 || len(response) > 50 {
+		return nil, ErrUnavailable
+	}
+	branches := make([]string, 0, len(response))
+	for _, row := range response {
+		if validBranch(row.Name) {
+			branches = append(branches, row.Name)
+		}
+	}
+	return branches, nil
+}
