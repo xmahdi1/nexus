@@ -6,7 +6,7 @@ COPY nexus-vue/ ./
 RUN npm run build
 
 FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS backend
-RUN apk add --no-cache gcc musl-dev
+RUN apk add --no-cache gcc musl-dev python3
 WORKDIR /build
 COPY nexus/ .
 COPY integrations/ansible/environment.py integrations/ansible/requirements.lock /integrations/ansible/
