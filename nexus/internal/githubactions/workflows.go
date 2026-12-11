@@ -28,6 +28,7 @@ type WorkflowFile struct {
 	BlobSHA    string `json:"blobSha"`
 	Path       string `json:"path"`
 	Content    string `json:"content"`
+	Missing    bool   `json:"missing,omitempty"`
 }
 type WorkflowEdit struct {
 	BaseBranch string `json:"baseBranch"`
@@ -36,10 +37,12 @@ type WorkflowEdit struct {
 	Path       string `json:"path"`
 	Content    string `json:"content"`
 	Title      string `json:"title"`
+	Missing    bool   `json:"missing,omitempty"`
 }
 
 func (input WorkflowEdit) Validate() error {
-	if !validBranch(input.BaseBranch) || !shaPattern.MatchString(input.BaseSHA) || !shaPattern.MatchString(input.BlobSHA) || !validWorkflowPath(input.Path) || len(input.Content) > MaxWorkflowBytes || len(input.Content) == 0 || !utf8.ValidString(input.Content) || strings.ContainsRune(input.Content, 0) || strings.TrimSpace(input.Title) == "" || len(input.Title) > 120 || strings.ContainsAny(input.Title, "\x00\r\n") {
+	blobBound := (!input.Missing && shaPattern.MatchString(input.BlobSHA)) || (input.Missing && input.BlobSHA == "")
+	if !validBranch(input.BaseBranch) || !shaPattern.MatchString(input.BaseSHA) || !blobBound || !validWorkflowPath(input.Path) || len(input.Content) > MaxWorkflowBytes || len(input.Content) == 0 || !utf8.ValidString(input.Content) || strings.ContainsRune(input.Content, 0) || strings.TrimSpace(input.Title) == "" || len(input.Title) > 120 || strings.ContainsAny(input.Title, "\x00\r\n") {
 		return ErrInput
 	}
 	return nil
@@ -67,7 +70,7 @@ func (c *Client) branchSHA(ctx context.Context, repo Repository, token *Token, b
 	}
 	return out.Object.SHA, nil
 }
-func (c *Client) fileAt(ctx context.Context, repo Repository, token *Token, path, sha string) (WorkflowFile, error) {
+func (c *Client) fileAt(ctx context.Context, repo Repository, token *Token, path, sha string, allowMissing bool) (WorkflowFile, error) {
 	var result WorkflowFile
 	if repo.Validate() != nil || !validWorkflowPath(path) || !shaPattern.MatchString(sha) {
 		return result, ErrInput
@@ -84,6 +87,9 @@ func (c *Client) fileAt(ctx context.Context, repo Repository, token *Token, path
 		Content  string `json:"content"`
 	}
 	code, err := c.request(ctx, "GET", repo.path()+"/contents/"+path+"?ref="+sha, token.value, nil, &out)
+	if code == 404 && allowMissing {
+		return WorkflowFile{BaseSHA: sha, Path: path, Missing: true}, nil
+	}
 	if err != nil {
 		return result, err
 	}
@@ -97,12 +103,15 @@ func (c *Client) fileAt(ctx context.Context, repo Repository, token *Token, path
 	}
 	return WorkflowFile{BaseSHA: sha, BlobSHA: out.SHA, Path: path, Content: string(data)}, nil
 }
-func (c *Client) ReadWorkflow(ctx context.Context, repo Repository, token *Token, branch, path string) (WorkflowFile, error) {
+func (c *Client) ReadWorkflow(ctx context.Context, repo Repository, token *Token, branch, path string, allowMissing ...bool) (WorkflowFile, error) {
+	if !validWorkflowPath(path) {
+		return WorkflowFile{}, ErrInput
+	}
 	sha, err := c.branchSHA(ctx, repo, token, branch)
 	if err != nil {
 		return WorkflowFile{}, err
 	}
-	file, err := c.fileAt(ctx, repo, token, path, sha)
+	file, err := c.fileAt(ctx, repo, token, path, sha, len(allowMissing) == 1 && allowMissing[0])
 	file.BaseBranch = branch
 	return file, err
 }
@@ -144,8 +153,14 @@ func (c *Client) writeWorkflowOnce(ctx context.Context, repo Repository, token *
 			} `json:"parents"`
 		} `json:"commit"`
 	}
-	code, err := c.request(ctx, "PUT", repo.path()+"/contents/"+input.Path, token.value, map[string]any{"message": input.Title, "content": base64.StdEncoding.EncodeToString([]byte(input.Content)), "sha": input.BlobSHA, "branch": branch}, &out)
-	if err != nil || code != 200 || out.Content.Path != input.Path || !shaPattern.MatchString(out.Content.SHA) || !shaPattern.MatchString(out.Commit.SHA) || out.Commit.SHA == input.BaseSHA || out.Content.SHA == input.BlobSHA || len(out.Commit.Parents) != 1 || out.Commit.Parents[0].SHA != input.BaseSHA {
+	payload := map[string]any{"message": input.Title, "content": base64.StdEncoding.EncodeToString([]byte(input.Content)), "branch": branch}
+	expected := 201
+	if !input.Missing {
+		payload["sha"] = input.BlobSHA
+		expected = 200
+	}
+	code, err := c.request(ctx, "PUT", repo.path()+"/contents/"+input.Path, token.value, payload, &out)
+	if err != nil || code != expected || out.Content.Path != input.Path || !shaPattern.MatchString(out.Content.SHA) || !shaPattern.MatchString(out.Commit.SHA) || out.Commit.SHA == input.BaseSHA || out.Content.SHA == input.BlobSHA || len(out.Commit.Parents) != 1 || out.Commit.Parents[0].SHA != input.BaseSHA {
 		return "", ErrUnknown
 	}
 	return out.Commit.SHA, nil

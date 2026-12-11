@@ -23,13 +23,20 @@ RECIPE = b"services:\n  web:\n    image: ghcr.io/example/web:old\n"
 
 
 class RolloutFixture(unittest.TestCase):
-    def run_worker(self, tamper=False, unhealthy=False, scaled=False):
+    def run_worker(
+        self, tamper=False, unhealthy=False, scaled=False, require_health=False
+    ):
         with tempfile.TemporaryDirectory(prefix="compose-release-test-") as raw:
             root = Path(raw)
             (root / worker.RECIPE).write_bytes(RECIPE)
             project = os.open(root, os.O_DIRECTORY)
             self.addCleanup(os.close, project)
-            request = {"directory": raw, "service": "web", "image": IMAGE}
+            request = {
+                "directory": raw,
+                "service": "web",
+                "image": IMAGE,
+                "requireHealth": require_health,
+            }
             actions = []
 
             def docker(args, timeout=20, capture=True):
@@ -40,6 +47,8 @@ class RolloutFixture(unittest.TestCase):
                     health = "unhealthy" if unhealthy else "healthy"
                     return f"{identity} true {health} {raw}"
                 if args[:2] == ["image", "inspect"]:
+                    if args[-2] == "{{json .Config.Healthcheck}}":
+                        return "null"
                     return (
                         json.dumps(["ghcr.io/example/web@" + PREVIOUS])
                         if args[-1] == PREVIOUS
@@ -83,7 +92,7 @@ class RolloutFixture(unittest.TestCase):
                 patch.object(worker, "TEMP_ROOT", raw),
                 contextlib.redirect_stdout(log),
             ):
-                if tamper or unhealthy or scaled:
+                if tamper or unhealthy or scaled or require_health:
                     with self.assertRaises(worker.ReleaseError):
                         worker.apply(project, request, RECIPE)
                     self.assertFalse((root / worker.OVERRIDE).exists())
@@ -102,7 +111,12 @@ class RolloutFixture(unittest.TestCase):
                 log.getvalue(),
             )
             self.assertEqual(
-                actions, [] if scaled else ["pull"] if tamper else ["pull", "up"]
+                actions,
+                []
+                if scaled
+                else ["pull"]
+                if tamper or require_health
+                else ["pull", "up"],
             )
 
     def test_rollout_persists_pin_and_previous_image(self):
@@ -116,6 +130,45 @@ class RolloutFixture(unittest.TestCase):
 
     def test_replica_changes_do_not_reach_docker(self):
         self.run_worker(scaled=True)
+
+    def test_required_health_check_blocks_up_when_missing(self):
+        self.run_worker(require_health=True)
+
+    def test_incomplete_digest_list_has_no_rollback_candidate(self):
+        digests = ["ghcr.io/example/web@" + PREVIOUS]
+        digests.extend(
+            f"ghcr.io/example/other-{number}@{PREVIOUS}" for number in range(7)
+        )
+        digests.append(IMAGE)
+        log = io.StringIO()
+        with (
+            patch.object(worker, "docker", return_value=json.dumps(digests)),
+            contextlib.redirect_stdout(log),
+        ):
+            worker.previous_images(PREVIOUS, "ghcr.io/example/web", "true", "healthy")
+        self.assertNotIn("Rollback candidate", log.getvalue())
+
+    def test_attestation_checks_exact_artifact_and_workflow(self):
+        scope = {
+            "repository": "fixture/project",
+            "workflow": ".github/workflows/build.yml",
+            "branch": "main",
+        }
+        commit = "c" * 40
+        with (
+            patch.object(worker.subprocess, "run") as verify,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            worker.verify_attestation(IMAGE, {"scope": scope, "commit": commit})
+        args = verify.call_args.args[0]
+        self.assertEqual(args[:4], ["gh", "attestation", "verify", "oci://" + IMAGE])
+        self.assertEqual(
+            args[args.index("--signer-workflow") + 1],
+            "fixture/project/.github/workflows/build.yml",
+        )
+        self.assertEqual(args[args.index("--source-ref") + 1], "refs/heads/main")
+        self.assertEqual(args[args.index("--source-digest") + 1], commit)
+        self.assertEqual(verify.call_args.kwargs["timeout"], 60)
 
 
 if __name__ == "__main__":

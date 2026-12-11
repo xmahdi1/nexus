@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/xmahdi1/nexus/internal/githubactions"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -28,15 +29,25 @@ var (
 var worker string
 
 type Release struct {
-	Directory string `json:"directory"`
-	Service   string `json:"service"`
-	Revision  string `json:"revision"`
-	Image     string `json:"image"`
+	Directory     string       `json:"directory"`
+	Service       string       `json:"service"`
+	Revision      string       `json:"revision"`
+	Image         string       `json:"image"`
+	RequireHealth bool         `json:"requireHealth,omitempty"`
+	Attestation   *Attestation `json:"attestation,omitempty"`
 }
+
+type Attestation struct {
+	Scope  githubactions.WorkflowScope `json:"scope"`
+	Commit string                      `json:"commit,omitempty"`
+}
+
+var sourceCommit = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func (r Release) Valid() bool {
 	repository, pinned, ok := strings.Cut(r.Image, "@")
-	return path.Dir(r.Directory) == "/opt/nexus-apps" && path.Clean(r.Directory) == r.Directory && appName.MatchString(path.Base(r.Directory)) &&
+	attestationBound := r.Attestation == nil || (r.Attestation.Scope.Valid() && (r.Attestation.Commit == "" || sourceCommit.MatchString(r.Attestation.Commit)))
+	return attestationBound && path.Dir(r.Directory) == "/opt/nexus-apps" && path.Clean(r.Directory) == r.Directory && appName.MatchString(path.Base(r.Directory)) &&
 		serviceName.MatchString(r.Service) && digest.MatchString(r.Revision) &&
 		ok && len(repository) <= 255 && imageName.MatchString(repository) && digest.MatchString(pinned)
 }

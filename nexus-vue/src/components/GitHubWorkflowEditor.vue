@@ -13,9 +13,11 @@ const props = defineProps<{
   connectionId: string;
   repository: string;
   workflowPath: string;
+  review?: { branch: string; content: string };
 }>();
+const emit = defineEmits<{ import: [content: string] }>();
 const { confirm } = useConfirm();
-const branch = ref('main'),
+const branch = ref(props.review?.branch ?? 'main'),
   content = ref(''),
   title = ref('Update workflow'),
   snapshot = ref<GitHubWorkflowFile>(),
@@ -55,6 +57,7 @@ function clear() {
   history.value = [];
   pending.value = '';
   reviewed.value = false;
+  if (props.review) branch.value = props.review.branch;
   epoch.value++;
 }
 watch(
@@ -62,6 +65,7 @@ watch(
   clear,
   { flush: 'sync' },
 );
+watch(() => props.review, clear, { flush: 'sync' });
 watch([content, title], () => {
   reviewed.value = false;
 });
@@ -118,10 +122,11 @@ async function open() {
       props.connectionId,
       name,
       props.workflowPath,
+      !!props.review,
     );
     if (current(version) && branch.value === name) {
       snapshot.value = file;
-      content.value = file.content;
+      content.value = props.review?.content || file.content;
       reviewed.value = false;
       epoch.value++;
     }
@@ -195,27 +200,41 @@ onMounted(historyOnly);
   <section aria-label="GitHub workflow editor" class="border rounded p-4 space-y-3">
     <h4 class="font-medium">Review workflow YAML</h4>
     <p class="font-mono text-xs break-all">{{ repository }} / {{ workflowPath }}</p>
-    <p class="text-sm">
+    <p v-if="props.review" class="text-sm">
+      Compare the saved draft against the configured branch before creating a draft PR.
+    </p>
+    <p v-else class="text-sm">
       Open an existing workflow, edit it and review the diff. Publishing creates a new branch and draft PR. It
       does not write to the selected base branch or merge. GitHub may run workflows after a push or PR.
     </p>
     <div class="flex gap-2 items-end">
-      <label class="flex-1 text-sm">Workflow base branch<Input v-model="branch" :disabled="busy" /></label
-      ><Button variant="outline" :disabled="busy || !readable" @click="open">Open workflow</Button>
+      <label class="flex-1 text-sm"
+        >Workflow base branch<Input v-model="branch" :disabled="busy || !!props.review" /></label
+      ><Button variant="outline" :disabled="busy || !readable" @click="open">{{
+        props.review ? 'Compare saved draft' : 'Open workflow'
+      }}</Button>
     </div>
     <p v-if="error" role="alert" class="text-sm text-destructive">
       {{ error }}
     </p>
     <p v-if="snapshot" class="text-xs font-mono break-all">
-      Reviewed base {{ snapshot.baseSha }} · file {{ snapshot.blobSha }}
+      Reviewed base {{ snapshot.baseSha }} ·
+      {{ snapshot.missing ? 'New workflow file' : 'file ' + snapshot.blobSha }}
     </p>
     <p v-if="snapshot && !sameBranch" class="text-sm">Open the new branch before editing or publishing.</p>
+    <Button
+      v-if="props.review && snapshot?.content && sameBranch"
+      variant="outline"
+      :disabled="busy"
+      @click="emit('import', snapshot.content)"
+      >Import checks as draft</Button
+    >
     <CodeTextEditor
       v-if="snapshot"
       :key="epoch"
       v-model="content"
       format="github"
-      :readonly="busy || !writable || !sameBranch"
+      :readonly="busy || !writable || !sameBranch || !!props.review"
       label="Workflow YAML content"
     />
     <p v-for="(issue, index) in issues" :key="index" class="text-xs">

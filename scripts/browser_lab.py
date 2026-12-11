@@ -106,7 +106,13 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
             "INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at) VALUES('browser-nexus-backups',?,'user','nexus-backup-administrator','global','',?,CURRENT_TIMESTAMP)",
             (actor, actor),
         )
-        for role in ("ansible-inventory", "ansible-environment", "github-runners"):
+        for role in (
+            "ansible-inventory",
+            "ansible-environment",
+            "github-runners",
+            "github-actions-reader",
+            "github-workflow-editor",
+        ):
             db.execute(
                 "INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at) VALUES(?,?,'user',?,'server','dev',?,CURRENT_TIMESTAMP)",
                 ("browser-" + role, actor, role, actor),

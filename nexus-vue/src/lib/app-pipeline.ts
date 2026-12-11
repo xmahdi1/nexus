@@ -1,4 +1,4 @@
-import { stringify } from 'yaml';
+import { parse, stringify } from 'yaml';
 
 export type TestStage = 'dockerfile' | 'node' | 'go';
 
@@ -57,7 +57,7 @@ const checkout = {
 };
 
 export function buildAppWorkflow(
-  delivery: WorkflowTarget & { branch: string; repository: string },
+  delivery: WorkflowTarget & { branch: string; repository: string; requireAttestation?: boolean },
   checks: PipelineCheck[],
 ) {
   if (
@@ -95,6 +95,19 @@ export function buildAppWorkflow(
   });
 
   const releaseBranch = "github.ref == 'refs/heads/" + delivery.branch + "'";
+  const attestation = delivery.requireAttestation
+    ? [
+        {
+          name: 'Attest build provenance',
+          uses: 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8',
+          with: {
+            'subject-name': delivery.repository,
+            'subject-digest': '${{ steps.build.outputs.digest }}',
+            'push-to-registry': true,
+          },
+        },
+      ]
+    : [];
   return stringify({
     name: 'Build and propose app release',
     on: {
@@ -120,7 +133,12 @@ export function buildAppWorkflow(
         needs: 'verify',
         'runs-on': 'ubuntu-24.04',
         'timeout-minutes': 25,
-        permissions: { contents: 'read', packages: 'write', 'id-token': 'write' },
+        permissions: {
+          contents: 'read',
+          packages: 'write',
+          'id-token': 'write',
+          ...(delivery.requireAttestation ? { attestations: 'write' } : {}),
+        },
         steps: [
           checkout,
           {
@@ -144,9 +162,45 @@ export function buildAppWorkflow(
                 'printf "digest=%s\\n" "$digest" >> "$GITHUB_OUTPUT"',
               ].join('\n') + '\n',
           },
+          ...attestation,
           proposalSubmissionStep(delivery),
         ],
       },
     },
   });
+}
+
+// Import only workflows this builder can represent exactly. Compare all job,
+// trigger and permission settings so custom stages stay in the repository.
+export function importAppWorkflow(content: string, delivery: Parameters<typeof buildAppWorkflow>[0]) {
+  if (!content || content.length > 32768) return;
+  const normalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(normalize);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, child]) => [key, normalize(child)]),
+    );
+  };
+  try {
+    const existing = parse(content, { maxAliasCount: 20 });
+    const steps: unknown = existing?.jobs?.verify?.steps;
+    if (!Array.isArray(steps)) return;
+    const checks: PipelineCheck[] = [];
+    for (const step of steps) {
+      const kind = (Object.keys(testStageLabels) as TestStage[]).find(
+        (key) => testStageLabels[key] === step?.name,
+      );
+      if (kind && typeof step['working-directory'] === 'string') {
+        checks.push({ kind, directory: step['working-directory'] });
+      }
+    }
+    const generated = buildAppWorkflow(delivery, checks);
+    if (generated && JSON.stringify(normalize(parse(generated))) === JSON.stringify(normalize(existing))) {
+      return checks;
+    }
+  } catch {
+    return;
+  }
 }

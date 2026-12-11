@@ -1298,7 +1298,126 @@ try {
   const workflowDownload = ownerPage.waitForEvent('download');
   await pipeline.getByRole('button', { name: 'Download workflow', exact: true }).click();
   assert.equal((await workflowDownload).suggestedFilename(), 'build.yml');
-  console.log('Compose proposal and rollout controls, GitHub setup and visual workflow export passed.');
+  let publishedWorkflow = '';
+  const providerRoutes = {
+    '**/api/servers/dev/github/connections': (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 'pipeline-connection',
+            serverId: 'dev',
+            owner: 'fixture',
+            name: 'project',
+            repositoryId: 123,
+            installationId: 23,
+            disabled: false,
+          },
+          {
+            id: 'wrong-repository',
+            serverId: 'dev',
+            owner: 'fixture',
+            name: 'project',
+            repositoryId: 99,
+            installationId: 24,
+            disabled: false,
+          },
+        ],
+      }),
+    '**/api/servers/dev/github/connections/pipeline-connection/pipeline-activity': (route) => {
+      assert.deepEqual(route.request().postDataJSON(), {
+        path: '.github/workflows/build.yml',
+        branch: 'main',
+        pullRequests: false,
+      });
+      const current = {
+        id: 501,
+        run_attempt: 2,
+        workflow_id: 7,
+        status: 'completed',
+        conclusion: 'success',
+        head_sha: 'f'.repeat(40),
+        head_branch: 'main',
+        event: 'push',
+      };
+      return route.fulfill({
+        json: {
+          installed: true,
+          runs: [current],
+          selected: current,
+          jobs: [
+            {
+              id: 182,
+              name: 'verify',
+              status: 'completed',
+              conclusion: 'success',
+              steps: [{ number: 1, name: 'Run Node tests', status: 'completed', conclusion: 'success' }],
+            },
+          ],
+        },
+      });
+    },
+    '**/api/servers/dev/github/connections/pipeline-connection/workflow-file': (route) => {
+      const { branch, path, allowMissing } = route.request().postDataJSON();
+      assert.equal(allowMissing, true);
+      return route.fulfill({
+        json: {
+          baseBranch: branch,
+          path,
+          baseSha: 'a'.repeat(40),
+          blobSha: publishedWorkflow ? 'c'.repeat(40) : '',
+          missing: !publishedWorkflow,
+          content: publishedWorkflow,
+        },
+      });
+    },
+  };
+  for (const [path, handler] of Object.entries(providerRoutes)) await ownerPage.route(path, handler);
+  let pipelineWrites = 0;
+  const writeWorkflow = '**/api/servers/dev/github/connections/pipeline-connection/workflow-change';
+  await ownerPage.route(writeWorkflow, (route) => {
+    pipelineWrites++;
+    const body = route.request().postDataJSON();
+    assert.equal(body.content, yaml);
+    assert.equal(body.missing, true);
+    return route.fulfill({
+      json: {
+        change: {
+          id: body.requestId,
+          connectionId: 'pipeline-connection',
+          kind: 'workflow_edit',
+          state: 'applied',
+          pullNumber: 52,
+        },
+      },
+    });
+  });
+  await ownerPage.getByRole('button', { name: 'Show pipeline activity', exact: true }).click();
+  const activity = ownerPage.getByRole('region', { name: 'Pipeline activity', exact: true });
+  await activity.getByRole('link', { name: 'Run 501', exact: true }).waitFor();
+  await activity.getByText('Run Node tests', { exact: true }).waitFor();
+  await activity.getByRole('button', { name: 'Review workflow change', exact: true }).click();
+  await activity.getByRole('button', { name: 'Compare saved draft', exact: true }).click();
+  await activity.getByText(/New workflow file/).waitFor();
+  assert.equal(pipelineWrites, 0);
+  await activity.getByLabel('I reviewed this workflow diff and title').check();
+  await activity.getByRole('button', { name: 'Create draft PR', exact: true }).click();
+  const review = ownerPage.getByRole('alertdialog', { name: 'Create workflow draft PR?' });
+  assert.equal(pipelineWrites, 0);
+  await review.getByRole('button', { name: 'Create draft PR', exact: true }).click();
+  await activity.getByRole('link', { name: 'Open draft PR 52', exact: true }).waitFor();
+  assert.equal(pipelineWrites, 1);
+  publishedWorkflow = yaml;
+  await activity.getByRole('button', { name: 'Compare saved draft', exact: true }).click();
+  await activity.getByRole('button', { name: 'Import checks as draft', exact: true }).click();
+  await pipeline.getByText('Saved revision 2', { exact: true }).waitFor();
+  assert.equal(await generated.inputValue(), yaml);
+  assert.equal(pipelineWrites, 1);
+  await ownerPage.getByRole('button', { name: 'Hide pipeline activity', exact: true }).click();
+  for (const path of Object.keys(providerRoutes)) await ownerPage.unroute(path);
+  await ownerPage.unroute(writeWorkflow);
+  console.log(
+    'Compose rollout, visual pipelines, live stage status, workflow import and reviewed draft PR passed.',
+  );
 
   const credentialBudgetStarted = Date.now();
   const invite = await api(owner, '/users/invitations', {

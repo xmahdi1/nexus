@@ -7,13 +7,13 @@ import (
 	"time"
 )
 
-func (s *Service) Workflow(ctx context.Context, a *auth.Access, server, id, branch, path string) (WorkflowFile, error) {
+func (s *Service) Workflow(ctx context.Context, a *auth.Access, server, id, branch, path string, allowMissing bool) (WorkflowFile, error) {
 	c, token, err := s.scopedToken(ctx, a, server, id, "github.workflows.read", "workflows", false)
 	if err != nil {
 		return WorkflowFile{}, err
 	}
 	defer token.Clear()
-	result, err := s.Client.ReadWorkflow(ctx, c.repository(), token, branch, path)
+	result, err := s.Client.ReadWorkflow(ctx, c.repository(), token, branch, path, allowMissing)
 	if check := s.currentConnection(a, c, true, "github.workflows.read"); check != nil {
 		return WorkflowFile{}, check
 	}
@@ -42,11 +42,11 @@ func (s *Service) PublishWorkflow(ctx context.Context, a *auth.Access, server, c
 		return finish("not_submitted", err)
 	}
 	defer token.Clear()
-	original, err := s.Client.ReadWorkflow(ctx, c.repository(), token, input.BaseBranch, input.Path)
+	original, err := s.Client.ReadWorkflow(ctx, c.repository(), token, input.BaseBranch, input.Path, input.Missing)
 	if err != nil {
 		return finish("not_submitted", err)
 	}
-	if original.BaseSHA != input.BaseSHA || original.BlobSHA != input.BlobSHA || original.Content == input.Content {
+	if original.BaseSHA != input.BaseSHA || original.BlobSHA != input.BlobSHA || original.Missing != input.Missing || original.Content == input.Content {
 		return finish("not_submitted", ErrConflict)
 	}
 	branch := "nexus/workflows/" + id

@@ -128,6 +128,7 @@ func init() {
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflows", "servers.read github.actions.read secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/dispatch", "servers.read github.actions.dispatch secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs", "servers.read github.actions.read secrets.use"},
+		{"POST", "/api/servers/{id}/github/connections/{connectionId}/pipeline-activity", "servers.read github.actions.read secrets.use"},
 		{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/jobs", "servers.read github.actions.read secrets.use"},
 		{"GET", "/api/servers/{id}/github/dispatches", "servers.read github.actions.read"},
 		{"GET", "/api/servers/{id}/github/cancellations", "servers.read github.actions.read"},
@@ -353,6 +354,8 @@ func init() {
 	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/approve", "server", "servers.read deployments.read deployments.approve")
 	release, _ := remoteaction.Find(remoteaction.ApprovedRelease)
 	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/deploy", "server", strings.Join(release.Permissions, " "))
+	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/promote", "server", "servers.read deployments.read")
+	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/rollback", "server", "servers.read deployments.read deployments.execute deployments.rollback")
 	register("POST", "/api/servers/{id}/apps/deploy", "server", "deployments.execute secrets.use")
 	register("DELETE", "/api/servers/{id}/apps/{appId}", "server", "deployments.execute secrets.use")
 	register("GET", "/api/servers/{id}/cron", "server", "jobs.read logs.read secrets.use")

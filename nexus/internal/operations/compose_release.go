@@ -12,6 +12,7 @@ import (
 	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/composerelease"
 	"github.com/xmahdi1/nexus/internal/features"
+	"github.com/xmahdi1/nexus/internal/githubactions"
 	"github.com/xmahdi1/nexus/internal/jobsupervisor"
 	"github.com/xmahdi1/nexus/internal/models"
 	"github.com/xmahdi1/nexus/internal/remoteaction"
@@ -39,11 +40,17 @@ type releaseApproval struct {
 	RequireSecondReviewer bool
 	GitHubRunID           string `gorm:"column:github_run_id"`
 	Repository            string
+	SourceKind            string
+	SourceProposalID      string
+	RequireHealth         bool
+	RequireAttestation    bool
+	GitHubCommit          string                      `gorm:"column:github_commit"`
+	Workflow              githubactions.WorkflowScope `gorm:"embedded;embeddedPrefix:github_"`
 }
 
 func (s *Service) approvedRelease(tx *gorm.DB, server, app, proposal string, requireFresh bool) (releaseApproval, error) {
 	var row releaseApproval
-	query := tx.Table("deployment_proposals AS p").Select("p.app_id,p.compose_path,p.service,p.compose_revision,p.image,p.approved_at,p.approved_by,p.submitted_by,p.expires_at,p.require_second_reviewer,p.github_run_id,d.repository").
+	query := tx.Table("deployment_proposals AS p").Select("p.app_id,p.compose_path,p.service,p.compose_revision,p.image,p.approved_at,p.approved_by,p.submitted_by,p.expires_at,p.require_second_reviewer,p.github_run_id,p.github_commit,p.source_kind,p.source_proposal_id,d.repository,p.require_health,p.require_attestation,d.github_repository,d.github_repository_id,d.github_workflow,d.github_branch").
 		Joins("JOIN deployment_policies d ON d.app_id=p.app_id AND d.revision=p.policy_revision AND d.compose_path=p.compose_path AND d.compose_revision=p.compose_revision AND d.service=p.service").
 		Joins("JOIN deployed_apps a ON a.id=p.app_id AND a.server_id=p.server_id AND a.compose_path=p.compose_path").
 		Where("p.id=? AND p.server_id=?", proposal, server)
@@ -68,7 +75,47 @@ func (s *Service) approvedRelease(tx *gorm.DB, server, app, proposal string, req
 		!features.Enabled(tx, features.GitHub, s.AutomationEnabled)) {
 		return row, ErrReleaseApproval
 	}
+	if row.SourceKind == "rollback" {
+		latest, err := LatestAppRollout(tx, server, row.AppID, row.Service, proposal)
+		if err != nil || latest.OperationContext != row.SourceProposalID {
+			return row, ErrReleaseApproval
+		}
+	}
 	return row, nil
+}
+
+func LatestAppRollout(tx *gorm.DB, server, app, service, exceptProposal string) (models.SupervisedRun, error) {
+	var run models.SupervisedRun
+	err := tx.Table("supervised_runs AS r").Select("r.*").
+		Joins("JOIN deployment_proposals p ON p.id=r.operation_context AND p.server_id=r.server_id").
+		Where("r.server_id=? AND r.kind='operation' AND r.action=? AND p.app_id=? AND p.service=? AND p.id<>?", server, remoteaction.ApprovedRelease, app, service, exceptProposal).
+		Order("r.created_at DESC, r.id DESC").Take(&run).Error
+	return run, err
+}
+
+// PreviousImage returns only the digest emitted by the verified release worker.
+// The worker omits it when the previous image or running state was ambiguous.
+func (s *Service) PreviousImage(run models.SupervisedRun) (string, error) {
+	if run.Action != remoteaction.ApprovedRelease || run.FinishedAt == nil || run.VerifiedAt == nil {
+		return "", ErrReleaseApproval
+	}
+	receipt, err := s.newController(nil).Cached(run)
+	if err != nil || !receipt.Verified || receipt.Truncated {
+		return "", ErrReleaseApproval
+	}
+	var candidate string
+	for _, line := range strings.Split(receipt.Output, "\n") {
+		if image, found := strings.CutPrefix(line, "Rollback candidate "); found {
+			if candidate != "" {
+				return "", ErrReleaseApproval
+			}
+			candidate = image
+		}
+	}
+	if candidate == "" {
+		return "", ErrReleaseApproval
+	}
+	return candidate, nil
 }
 
 func (s *Service) releaseHostPinned(server string) bool {
@@ -89,6 +136,10 @@ func (s *Service) StartApprovedRelease(ctx context.Context, actor, session, serv
 		return models.SupervisedRun{}, ErrReleaseHost
 	}
 	release := composerelease.Release{Directory: approval.ComposePath, Service: approval.Service, Revision: approval.ComposeRevision, Image: approval.Image}
+	release.RequireHealth = approval.RequireHealth
+	if approval.RequireAttestation {
+		release.Attestation = &composerelease.Attestation{Scope: approval.Workflow, Commit: approval.GitHubCommit}
+	}
 	if !release.Valid() {
 		return models.SupervisedRun{}, remoteaction.ErrInput
 	}

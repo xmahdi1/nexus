@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { toast } from 'vue-sonner';
 import { stringify } from 'yaml';
-import { proposalSubmissionStep, type PipelineCheck } from '@/lib/app-pipeline';
+import {
+  buildAppWorkflow,
+  importAppWorkflow,
+  proposalSubmissionStep,
+  type PipelineCheck,
+} from '@/lib/app-pipeline';
 import AppPipelineBuilder from '@/components/AppPipelineBuilder.vue';
+import AppPipelineGitHub from '@/components/AppPipelineGitHub.vue';
+import AppReleasePromotion from '@/components/AppReleasePromotion.vue';
 import { api, type AppDelivery, type DeploymentProposal } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { featureFlags } from '@/lib/features';
@@ -19,6 +27,8 @@ const digest = ref('');
 const busy = ref(false);
 const error = ref('');
 const workflowEnabled = ref(false);
+const showActivity = ref(false);
+const promotion = ref('');
 const canSubmit = computed(() => can('deployments.execute', props.serverId));
 const canConfigure = computed(() => canSubmit.value && can('settings.manage'));
 const canDeploy = computed(() =>
@@ -32,19 +42,26 @@ let request: { requestId: string; image: string; policyRevision: number } | unde
 
 const workflowTarget = computed(() => {
   const policy = delivery.value?.policy;
-  if (!policy?.githubTarget || !canConfigure.value) return undefined;
+  if (!policy?.githubTarget) return undefined;
   return {
     endpoint: location.origin + '/api/hooks/github-proposal',
     target: policy.githubTarget,
     repository: policy.repository,
     branch: policy.github.branch,
     workflow: policy.github.workflow,
+    requireAttestation: policy.requireAttestation,
   };
 });
 
 const workflowStep = computed(() =>
-  workflowTarget.value ? stringify([proposalSubmissionStep(workflowTarget.value)]) : '',
+  workflowTarget.value && canConfigure.value ? stringify([proposalSubmissionStep(workflowTarget.value)]) : '',
 );
+const savedWorkflow = computed(() => {
+  const draft = delivery.value?.pipeline;
+  return draft?.revision && workflowTarget.value && canConfigure.value
+    ? buildAppWorkflow(workflowTarget.value, draft.checks)
+    : undefined;
+});
 
 async function load(id: string) {
   const result = await api.appDelivery.get(props.serverId, id);
@@ -56,6 +73,7 @@ async function load(id: string) {
 
 async function run(action: () => Promise<void>) {
   if (busy.value) return;
+  viewRevision++;
   error.value = '';
   busy.value = true;
   try {
@@ -77,6 +95,8 @@ watch(appId, (id) => {
   delivery.value = undefined;
   settings.value = undefined;
   workflowEnabled.value = false;
+  showActivity.value = false;
+  promotion.value = '';
   digest.value = '';
   request = undefined;
   if (id) void run(() => load(id));
@@ -87,18 +107,79 @@ function refresh() {
   return run(() => load(id));
 }
 
+async function refreshProposals() {
+  const id = appId.value;
+  const current = delivery.value;
+  if (!current || busy.value || refreshingProposals) return;
+  const revision = viewRevision;
+  refreshingProposals = true;
+  try {
+    const result = await api.appDelivery.get(props.serverId, id);
+    if (delivery.value !== current || busy.value || id !== appId.value || revision !== viewRevision) return;
+    const previous = new Map(current.proposals.map((proposal) => [proposal.id, proposal]));
+    let completed = 0;
+    let needsAttention = 0;
+    let readyForReview = 0;
+    for (const proposal of result.proposals) {
+      const old = previous.get(proposal.id);
+      if (proposal.canApprove && !old?.canApprove) readyForReview++;
+      if (proposal.rollout?.finishedAt && !old?.rollout?.finishedAt) {
+        if (proposal.rollout.state === 'exited' && proposal.rollout.exitCode === 0) completed++;
+        else needsAttention++;
+      }
+    }
+    current.proposals = result.proposals;
+    if (readyForReview || completed || needsAttention) {
+      const updates = [
+        readyForReview && `${readyForReview} ready for approval`,
+        completed && `${completed} rollout${completed === 1 ? '' : 's'} verified`,
+        needsAttention &&
+          (needsAttention === 1 ? '1 rollout needs attention' : `${needsAttention} rollouts need attention`),
+      ];
+      toast.info(updates.filter(Boolean).join(' · '));
+    }
+  } catch (e) {
+    if (delivery.value === current && [401, 403, 404].includes((e as { status?: number })?.status || 0)) {
+      delivery.value = undefined;
+      error.value = 'App access changed. Refresh proposals to check access.';
+    }
+  } finally {
+    refreshingProposals = false;
+  }
+}
+let refreshingProposals = false;
+let viewRevision = 0;
+const refreshTimer = setInterval(() => {
+  if (!document.hidden) void refreshProposals();
+}, 20_000);
+onUnmounted(() => {
+  clearInterval(refreshTimer);
+  delivery.value = undefined;
+});
+
 function saveSettings() {
   const id = appId.value;
   const policy = settings.value;
   if (!policy || !canConfigure.value) return;
   return run(async () => {
-    const { service, repository, composeRevision, requireSecondReviewer, revision } = policy;
+    const {
+      service,
+      repository,
+      composeRevision,
+      requireSecondReviewer,
+      revision,
+      environment,
+      requireHealth,
+    } = policy;
     await api.appDelivery.update(props.serverId, id, {
       service,
       repository,
       composeRevision,
       requireSecondReviewer,
       revision,
+      environment,
+      requireHealth,
+      requireAttestation: workflowEnabled.value && policy.requireAttestation,
       github: workflowEnabled.value ? policy.github : emptyWorkflow,
     });
     await load(id);
@@ -116,6 +197,17 @@ function savePipeline(checks: PipelineCheck[]) {
       checks,
     });
   });
+}
+
+function importWorkflow(content: string) {
+  if (!workflowTarget.value || !canConfigure.value) return;
+  const checks = importAppWorkflow(content, workflowTarget.value);
+  if (!checks) {
+    error.value =
+      'This workflow has settings the visual builder cannot represent. Review its YAML in GitHub.';
+    return;
+  }
+  return savePipeline(checks);
 }
 
 function propose() {
@@ -159,6 +251,23 @@ async function deploy(proposal: DeploymentProposal) {
   });
 }
 
+const rollbackRequests = new Map<string, string>();
+function proposeRollback(proposal: DeploymentProposal) {
+  const policy = delivery.value?.policy;
+  if (!policy || !can('deployments.rollback', props.serverId) || !canSubmit.value) return;
+  const id = appId.value;
+  let requestId = rollbackRequests.get(proposal.id);
+  if (!requestId) {
+    requestId = crypto.randomUUID();
+    rollbackRequests.set(proposal.id, requestId);
+  }
+  const input = { requestId, policyRevision: policy.revision };
+  return run(async () => {
+    await api.appDelivery.followUp(props.serverId, id, proposal.id, 'rollback', input);
+    await load(id);
+  });
+}
+
 function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
   if (rollout.state === 'exited')
     return rollout.exitCode === 0 ? 'Image deployed and verified' : 'Rollout failed';
@@ -172,6 +281,10 @@ function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
     'Rollout ' +
     ({ accepted: 'queued', prepared: 'queued', dispatching: 'starting' }[rollout.state] ?? rollout.state)
   );
+}
+
+function displayTime(time: string) {
+  return new Date(time).toLocaleString();
 }
 </script>
 
@@ -217,9 +330,22 @@ function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
           </label>
         </div>
         <p class="text-sm text-muted-foreground">Use the SHA-256 digest of the Compose file you reviewed.</p>
+        <label class="block text-sm">
+          Environment
+          <Input
+            v-model.trim="settings.environment"
+            placeholder="Production"
+            maxlength="48"
+            :disabled="busy"
+          />
+        </label>
         <label class="flex items-center gap-2 text-sm">
           <input v-model="settings.requireSecondReviewer" type="checkbox" :disabled="busy" />
           Require a second reviewer
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="settings.requireHealth" type="checkbox" :disabled="busy" />
+          Require a passing container health check
         </label>
         <label class="flex items-center gap-2 text-sm">
           <input v-model="workflowEnabled" type="checkbox" :disabled="busy" />
@@ -258,6 +384,13 @@ function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
             <Input v-model.trim="settings.github.branch" placeholder="main" required :disabled="busy" />
           </label>
         </div>
+        <label v-if="workflowEnabled" class="flex items-center gap-2 text-sm">
+          <input v-model="settings.requireAttestation" type="checkbox" :disabled="busy" />
+          Require a signed GitHub build attestation
+        </label>
+        <p v-if="workflowEnabled && settings.requireAttestation" class="text-sm text-muted-foreground">
+          The destination needs an authenticated GitHub CLI and access to the image registry.
+        </p>
         <Button type="submit" variant="outline" :disabled="busy">Save delivery settings</Button>
       </form>
       <details v-if="workflowStep && workflowEnabled" class="space-y-2 rounded border p-3">
@@ -282,13 +415,32 @@ function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
       </p>
 
       <AppPipelineBuilder
-        v-if="workflowEnabled && workflowTarget?.repository.startsWith('ghcr.io/')"
+        v-if="canConfigure && workflowEnabled && workflowTarget?.repository.startsWith('ghcr.io/')"
         :key="workflowTarget.target + ':' + delivery.pipeline.revision"
         :draft="delivery.pipeline"
         :busy="busy"
         v-bind="workflowTarget"
         @save="savePipeline"
       />
+      <template v-if="featureFlags.github && workflowTarget">
+        <Button variant="outline" :aria-expanded="showActivity" @click="showActivity = !showActivity">
+          {{ showActivity ? 'Hide pipeline activity' : 'Show pipeline activity' }}
+        </Button>
+        <AppPipelineGitHub
+          v-if="showActivity"
+          :key="workflowTarget.target"
+          :server-id="serverId"
+          :repo="delivery.policy.github.repository"
+          :repository-id="delivery.policy.github.repositoryId"
+          :branch="workflowTarget.branch"
+          :workflow="workflowTarget.workflow"
+          :draft="savedWorkflow"
+          :can-draft="canConfigure && workflowTarget.repository.startsWith('ghcr.io/')"
+          :proposals="delivery.proposals"
+          @refresh-proposals="refreshProposals"
+          @import-workflow="importWorkflow"
+        />
+      </template>
 
       <form
         v-if="canSubmit && delivery.policy.revision && !delivery.needsRevision"
@@ -308,6 +460,23 @@ function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
           <p class="text-sm capitalize">{{ proposal.state }}</p>
         </div>
         <code class="block break-all text-sm">{{ proposal.image }}</code>
+        <p v-if="proposal.environment || proposal.sourceKind" class="text-sm text-muted-foreground">
+          {{
+            [proposal.environment, proposal.sourceKind ? proposal.sourceKind + ' proposal' : '']
+              .filter(Boolean)
+              .join(' · ')
+          }}
+        </p>
+        <p v-if="proposal.requireHealth || proposal.requireAttestation" class="text-sm text-muted-foreground">
+          {{
+            [
+              proposal.requireHealth && 'Health check required',
+              proposal.requireAttestation && 'Signed build attestation required',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          }}
+        </p>
         <p v-if="proposal.github.runId" class="break-all text-sm">
           <a
             :href="
@@ -344,6 +513,27 @@ function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
             class="underline"
             >View rollout in Jobs</RouterLink
           >
+          <Button
+            v-if="
+              proposal.rollout.finishedAt && proposal.rollout.verifiedAt && proposal.rollout.exitCode === 0
+            "
+            variant="outline"
+            :aria-expanded="promotion === proposal.id"
+            @click="promotion = promotion === proposal.id ? '' : proposal.id"
+            >Promote image</Button
+          >
+          <Button
+            v-if="
+              proposal.rollout.finishedAt &&
+              proposal.rollout.verifiedAt &&
+              canSubmit &&
+              can('deployments.rollback', serverId)
+            "
+            variant="outline"
+            :disabled="busy"
+            @click="proposeRollback(proposal)"
+            >Propose rollback</Button
+          >
         </div>
         <template v-else-if="proposal.state === 'approved' && canDeploy">
           <Button v-if="featureFlags.operationSupervision" :disabled="busy" @click="deploy(proposal)">
@@ -353,6 +543,27 @@ function rolloutStatus(rollout: NonNullable<DeploymentProposal['rollout']>) {
             Enable supervised operations in Settings to deploy this image.
           </p>
         </template>
+        <AppReleasePromotion
+          v-if="promotion === proposal.id"
+          :key="proposal.id"
+          :server-id="serverId"
+          :app-id="appId"
+          :proposal="proposal"
+        />
+        <details class="text-sm">
+          <summary class="cursor-pointer text-muted-foreground">Release history</summary>
+          <ol class="mt-2 space-y-1">
+            <li v-if="proposal.createdAt">Submitted {{ displayTime(proposal.createdAt) }}</li>
+            <li v-if="proposal.approvedAt">Approved {{ displayTime(proposal.approvedAt) }}</li>
+            <li v-if="proposal.rollout?.createdAt">
+              Rollout requested {{ displayTime(proposal.rollout.createdAt) }} by
+              {{ delivery.userNames[proposal.rollout.actorId] || proposal.rollout.actorId }}
+            </li>
+            <li v-if="proposal.rollout?.finishedAt">
+              {{ rolloutStatus(proposal.rollout) }} · {{ displayTime(proposal.rollout.finishedAt) }}
+            </li>
+          </ol>
+        </details>
       </article>
     </template>
   </section>

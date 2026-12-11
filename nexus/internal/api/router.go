@@ -116,6 +116,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflows", "workflows"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/dispatch", "dispatch"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs", "runs"},
+			{"POST", "/api/servers/{id}/github/connections/{connectionId}/pipeline-activity", "pipeline-activity"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/jobs", "jobs"},
 			{"GET", "/api/servers/{id}/github/dispatches", "history"},
 			{"GET", "/api/servers/{id}/github/cancellations", "cancellations"},
@@ -406,6 +407,8 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals", deliveryH.Serve)
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/approve", deliveryH.Serve)
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/deploy", deliveryH.Deploy)
+		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/promote", deliveryH.FollowUp("promotion"))
+		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/rollback", deliveryH.FollowUp("rollback"))
 		r.Post("/api/servers/{id}/apps/deploy", tplH.Deploy)
 		r.Delete("/api/servers/{id}/apps/{appId}", tplH.Remove)
 

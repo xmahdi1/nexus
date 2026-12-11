@@ -40,6 +40,9 @@ type deploymentPolicy struct {
 	GitHubTarget          string                      `gorm:"column:github_target" json:"githubTarget,omitempty"`
 	GitHubSponsor         string                      `gorm:"column:github_sponsor" json:"-"`
 	GitHubServer          string                      `gorm:"column:github_server" json:"-"`
+	Environment           string                      `json:"environment"`
+	RequireHealth         bool                        `json:"requireHealth"`
+	RequireAttestation    bool                        `json:"requireAttestation"`
 }
 
 type deploymentProposal struct {
@@ -61,6 +64,11 @@ type deploymentProposal struct {
 	CanApprove            bool                        `gorm:"-" json:"canApprove"`
 	GitHub                githubactions.WorkflowBuild `gorm:"embedded;embeddedPrefix:github_" json:"github"`
 	Rollout               *models.SupervisedRun       `gorm:"-" json:"rollout,omitempty"`
+	SourceProposalID      string                      `json:"-"`
+	SourceKind            string                      `json:"sourceKind,omitempty"`
+	Environment           string                      `json:"environment,omitempty"`
+	RequireHealth         bool                        `json:"requireHealth"`
+	RequireAttestation    bool                        `json:"requireAttestation"`
 }
 
 type deploymentPolicyInput struct {
@@ -70,26 +78,34 @@ type deploymentPolicyInput struct {
 	RequireSecondReviewer *bool                        `json:"requireSecondReviewer"`
 	Revision              int                          `json:"revision"`
 	GitHub                *githubactions.WorkflowScope `json:"github"`
+	Environment           *string                      `json:"environment"`
+	RequireHealth         *bool                        `json:"requireHealth"`
+	RequireAttestation    *bool                        `json:"requireAttestation"`
 }
 
 type deploymentProposalInput struct {
-	RequestID      string `json:"requestId"`
-	Image          string `json:"image"`
-	PolicyRevision int    `json:"policyRevision"`
+	RequestID        string `json:"requestId"`
+	Image            string `json:"image"`
+	PolicyRevision   int    `json:"policyRevision"`
+	SourceProposalID string `json:"-"`
+	SourceKind       string `json:"-"`
 }
 
 var (
-	deploymentService    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
-	deploymentRepository = regexp.MustCompile(`^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*)(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+$`)
-	deploymentDigest     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	deploymentRequestID  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	errDeploymentInput   = errors.New("invalid deployment input")
-	errDeploymentPolicy  = errors.New("invalid delivery policy")
-	errDeploymentChanged = errors.New("deployment settings changed or proposal expired")
-	errDeploymentReplay  = errors.New("request ID already used")
-	errSecondReviewer    = errors.New("approval requires another reviewer")
-	errSubmitterRevoked  = errors.New("submitter lost deployment access")
+	deploymentEnvironment = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,47}$`)
+	deploymentService     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
+	deploymentRepository  = regexp.MustCompile(`^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*)(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+$`)
+	deploymentDigest      = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	deploymentRequestID   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	errDeploymentInput    = errors.New("invalid deployment input")
+	errDeploymentPolicy   = errors.New("invalid delivery policy")
+	errDeploymentChanged  = errors.New("deployment settings changed or proposal expired")
+	errDeploymentReplay   = errors.New("request ID already used")
+	errSecondReviewer     = errors.New("approval requires another reviewer")
+	errSubmitterRevoked   = errors.New("submitter lost deployment access")
 )
+
+var errAttestationPolicy = errors.New("attestation needs a configured GitHub workflow")
 
 func decodeDeploymentInput(w http.ResponseWriter, r *http.Request, input any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
@@ -139,6 +155,13 @@ func (h *DeploymentProposalsHandler) Serve(w http.ResponseWriter, r *http.Reques
 		if settings.GitHub != nil && *settings.GitHub != (githubactions.WorkflowScope{}) && !settings.GitHub.Valid() {
 			writeErr(w, "Enter the GitHub repository, numeric repository ID, workflow file and branch.", "bad_request", 400)
 			return
+		}
+		if settings.Environment != nil {
+			*settings.Environment = strings.TrimSpace(*settings.Environment)
+			if *settings.Environment != "" && !deploymentEnvironment.MatchString(*settings.Environment) {
+				writeErr(w, "Enter an environment name up to 48 characters.", "bad_request", 400)
+				return
+			}
 		}
 	case r.Method == http.MethodPost && proposalID == "":
 		if !decodeDeploymentInput(w, r, &input) || !deploymentRequestID.MatchString(input.RequestID) ||
@@ -215,6 +238,16 @@ func (h *DeploymentProposalsHandler) Serve(w http.ResponseWriter, r *http.Reques
 				AppID: app.ID, ComposePath: app.ComposePath, Service: settings.Service, Repository: settings.Repository,
 				ComposeRevision: settings.ComposeRevision, RequireSecondReviewer: requireSecond, Revision: policy.Revision,
 				GitHub: policy.GitHub, GitHubTarget: policy.GitHubTarget, GitHubSponsor: policy.GitHubSponsor, GitHubServer: policy.GitHubServer,
+				Environment:   policy.Environment,
+				RequireHealth: policy.RequireHealth, RequireAttestation: policy.RequireAttestation}
+			if settings.Environment != nil {
+				next.Environment = *settings.Environment
+			}
+			if settings.RequireHealth != nil {
+				next.RequireHealth = *settings.RequireHealth
+			}
+			if settings.RequireAttestation != nil {
+				next.RequireAttestation = *settings.RequireAttestation
 			}
 			if settings.GitHub != nil && *settings.GitHub != policy.GitHub {
 				next.GitHub = *settings.GitHub
@@ -225,6 +258,9 @@ func (h *DeploymentProposalsHandler) Serve(w http.ResponseWriter, r *http.Reques
 			}
 			if next.GitHubSponsor != "" {
 				next.GitHubServer = app.ServerID
+			}
+			if next.RequireAttestation && !next.GitHub.Valid() {
+				return errAttestationPolicy
 			}
 			if next != policy {
 				next.Revision++
@@ -302,7 +338,8 @@ func submitDeploymentProposal(tx *gorm.DB, app models.DeployedApp, policy deploy
 	err := tx.First(&proposal, "id=?", input.RequestID).Error
 	if err == nil {
 		if proposal.AppID != app.ID || proposal.ServerID != app.ServerID || proposal.SubmittedBy != actor ||
-			proposal.Image != input.Image || proposal.PolicyRevision != input.PolicyRevision || proposal.GitHub != build {
+			proposal.Image != input.Image || proposal.PolicyRevision != input.PolicyRevision || proposal.GitHub != build ||
+			proposal.SourceKind != input.SourceKind || proposal.SourceProposalID != input.SourceProposalID {
 			return deploymentProposal{}, errDeploymentReplay
 		}
 		return proposal, nil
@@ -321,8 +358,8 @@ func submitDeploymentProposal(tx *gorm.DB, app models.DeployedApp, policy deploy
 		ID: input.RequestID, AppID: app.ID, ServerID: app.ServerID, ComposePath: app.ComposePath,
 		Service: policy.Service, ComposeRevision: policy.ComposeRevision, Image: input.Image, PolicyRevision: policy.Revision,
 		RequireSecondReviewer: policy.RequireSecondReviewer, SubmittedBy: actor, CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour),
-		GitHub: build,
-	}
+		GitHub: build, SourceKind: input.SourceKind, SourceProposalID: input.SourceProposalID, Environment: policy.Environment,
+		RequireHealth: policy.RequireHealth, RequireAttestation: policy.RequireAttestation}
 	return proposal, tx.Create(&proposal).Error
 }
 
@@ -344,6 +381,9 @@ func deploymentUserNames(tx *gorm.DB, proposals []deploymentProposal) map[string
 	ids := make([]string, 0, len(proposals)*2)
 	for _, proposal := range proposals {
 		ids = append(ids, proposal.SubmittedBy, proposal.ApprovedBy)
+		if proposal.Rollout != nil {
+			ids = append(ids, proposal.Rollout.ActorID)
+		}
 	}
 	var users []models.User
 	names := map[string]string{}
@@ -363,6 +403,8 @@ func writeDeploymentResult(w http.ResponseWriter, access *auth.Access, result an
 		writeErr(w, "App or proposal unavailable.", "not_found", 404)
 	case errors.Is(err, errDeploymentInput):
 		writeErr(w, "Use a registered image repository and a full SHA-256 digest.", "bad_request", 400)
+	case errors.Is(err, errAttestationPolicy):
+		writeErr(w, "Configure the trusted GitHub workflow before requiring a build attestation.", "bad_request", 400)
 	case errors.Is(err, errDeploymentPolicy):
 		writeErr(w, "Enter a Compose service, a qualified image repository and a full Compose SHA-256 digest.", "bad_request", 400)
 	case errors.Is(err, errDeploymentReplay):

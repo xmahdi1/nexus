@@ -85,6 +85,7 @@ export interface GitHubWorkflowFile {
   blobSha: string;
   path: string;
   content: string;
+  missing?: boolean;
 }
 export interface GitHubWorkflowEdit extends GitHubWorkflowFile {
   title: string;
@@ -147,6 +148,14 @@ export interface GitHubJob {
   name: string;
   status: string;
   conclusion: string | null;
+}
+export interface GitHubPipelineActivity {
+  installed: boolean;
+  runs: GitHubRun[];
+  selected?: GitHubRun;
+  jobs: (GitHubJob & {
+    steps: { number: number; name: string; status: string; conclusion: string | null }[];
+  })[];
 }
 export type BackupSourceKind =
   | 'nexus'
@@ -1032,6 +1041,9 @@ export interface DeliveryPolicy {
   revision: number;
   github: { repository: string; repositoryId: string; workflow: string; branch: string };
   githubTarget?: string;
+  environment: string;
+  requireHealth: boolean;
+  requireAttestation: boolean;
 }
 
 export interface DeploymentProposal {
@@ -1041,12 +1053,18 @@ export interface DeploymentProposal {
   image: string;
   submittedBy: string;
   approvedBy?: string;
+  createdAt: string;
+  approvedAt?: string;
   expiresAt: string;
   requireSecondReviewer: boolean;
   state: 'pending' | 'approved' | 'expired' | 'invalidated';
   canApprove: boolean;
   github: { repository: string; runId: string; runAttempt: string; commit: string };
   rollout?: InteractiveRun;
+  sourceKind?: 'promotion' | 'rollback';
+  environment?: string;
+  requireHealth: boolean;
+  requireAttestation: boolean;
 }
 
 export interface AppPipelineDraft {
@@ -1379,11 +1397,11 @@ export const api = {
         `${githubBase(sid)}/connections/${encodeURIComponent(id)}/provider-runners/remove`,
         { requestId, runnerId, name },
       ),
-    workflowFile: (sid: string, id: string, branch: string, path: string) =>
+    workflowFile: (sid: string, id: string, branch: string, path: string, allowMissing = false) =>
       request<GitHubWorkflowFile>(
         'POST',
         `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflow-file`,
-        { branch, path },
+        { branch, path, ...(allowMissing ? { allowMissing } : {}) },
       ),
     publishWorkflow: (sid: string, id: string, input: GitHubWorkflowEdit) =>
       request<{ change: GitHubChange; automaticRetryAllowed: false }>(
@@ -1438,6 +1456,16 @@ export const api = {
       request<{ total_count: number; workflow_runs: GitHubRun[] }>(
         'POST',
         `${githubBase(sid)}/connections/${encodeURIComponent(id)}/runs?page=${page}`,
+      ),
+    pipelineActivity: (
+      sid: string,
+      id: string,
+      data: { path: string; branch: string; pullRequests: boolean; runId?: number },
+    ) =>
+      request<GitHubPipelineActivity>(
+        'POST',
+        `${githubBase(sid)}/connections/${encodeURIComponent(id)}/pipeline-activity`,
+        data,
       ),
     jobs: (sid: string, id: string, run: number, page: number) =>
       request<{ total_count: number; jobs: GitHubJob[] }>(
@@ -2253,6 +2281,18 @@ export const api = {
       request<DeploymentProposal>('POST', `/servers/${sid}/apps/${app}/delivery/proposals/${id}/approve`),
     deploy: (sid: string, app: string, id: string) =>
       request<InteractiveRun>('POST', `/servers/${sid}/apps/${app}/delivery/proposals/${id}/deploy`),
+    followUp: (
+      sid: string,
+      app: string,
+      id: string,
+      action: 'promote' | 'rollback',
+      data: { requestId: string; policyRevision: number; targetServer?: string; targetApp?: string },
+    ) =>
+      request<DeploymentProposal>(
+        'POST',
+        `/servers/${sid}/apps/${app}/delivery/proposals/${id}/${action}`,
+        data,
+      ),
   },
   templates: {
     list: () => request<AppTemplate[]>('GET', '/templates'),

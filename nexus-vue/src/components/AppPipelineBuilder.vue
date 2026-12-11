@@ -17,6 +17,7 @@ const props = defineProps<{
   repository: string;
   branch: string;
   workflow: string;
+  requireAttestation: boolean;
   draft: { revision: number; checks: PipelineCheck[] };
   busy: boolean;
 }>();

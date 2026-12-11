@@ -103,14 +103,74 @@ def container(compose, service, directory):
     return fields[:3]
 
 
-def previous_images(previous):
+def previous_images(previous, repository, running, health):
     print("Previous local image " + previous, flush=True)
-    digests = json.loads(
-        docker(["image", "inspect", "--format", "{{json .RepoDigests}}", previous])
+    digests = (
+        json.loads(
+            docker(["image", "inspect", "--format", "{{json .RepoDigests}}", previous])
+        )
+        or []
     )
-    for image in (digests or [])[:8]:
+    candidates = set()
+    for image in digests[:8]:
         if isinstance(image, str) and IMAGE.fullmatch(image):
             print("Previous repository digest " + image, flush=True)
+            if image.startswith(repository + "@"):
+                candidates.add(image)
+    if (
+        running == "true"
+        and health in ("healthy", "none")
+        and len(digests) <= 8
+        and len(candidates) == 1
+    ):
+        print("Rollback candidate " + candidates.pop(), flush=True)
+
+
+def verify_attestation(image, attestation):
+    scope = attestation["scope"]
+    repository = scope["repository"]
+    args = [
+        "gh",
+        "attestation",
+        "verify",
+        "oci://" + image,
+        "--hostname",
+        "github.com",
+        "--repo",
+        repository,
+        "--signer-workflow",
+        repository + "/" + scope["workflow"],
+        "--source-ref",
+        "refs/heads/" + scope["branch"],
+        "--cert-oidc-issuer",
+        "https://token.actions.githubusercontent.com",
+    ]
+    if attestation.get("commit"):
+        args.extend(["--source-digest", attestation["commit"]])
+    try:
+        subprocess.run(
+            args,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise ReleaseError("GitHub build attestation could not be verified") from None
+    print("GitHub build attestation verified.", flush=True)
+
+
+def has_health_check(selected, image):
+    health = selected.get("healthcheck", {})
+    if health.get("disable"):
+        return False
+    if "test" in health:
+        return bool(health["test"]) and health["test"][0] != "NONE"
+    inherited = json.loads(
+        docker(["image", "inspect", "--format", "{{json .Config.Healthcheck}}", image])
+    )
+    test = inherited and inherited.get("Test")
+    return bool(test) and test[0] != "NONE"
 
 
 def managed_override(raw):
@@ -157,6 +217,7 @@ def apply(project, request, recipe):
     )
     if not SERVICE.fullmatch(service) or not IMAGE.fullmatch(image):
         raise ReleaseError("invalid release")
+    require_health = request.get("requireHealth", False)
     for alternate in ALTERNATES:
         try:
             os.stat(alternate, dir_fd=project, follow_symlinks=False)
@@ -182,8 +243,10 @@ def apply(project, request, recipe):
             str(base),
             "-f",
         ]
-        previous, _, _ = container(compose + [str(current)], service, directory)
-        previous_images(previous)
+        previous, running, health = container(
+            compose + [str(current)], service, directory
+        )
+        previous_images(previous, image.split("@", 1)[0], running, health)
         override["services"][service] = {"image": image}
         next_file = Path(temp, "release.json")
         payload = json.dumps(override, sort_keys=True).encode()
@@ -198,6 +261,8 @@ def apply(project, request, recipe):
             or selected.get("deploy", {}).get("replicas", 1) != 1
         ):
             raise ReleaseError("this rollout requires a single replica")
+        if request.get("attestation"):
+            verify_attestation(image, request["attestation"])
         print("Pulling approved image.", flush=True)
         docker(
             release + ["pull", "--policy", "always", service],
@@ -207,6 +272,10 @@ def apply(project, request, recipe):
         expected = docker(["image", "inspect", "--format", "{{.Id}}", image]).strip()
         if not SHA.fullmatch(expected):
             raise ReleaseError("approved image was not found after pull")
+        if require_health and not has_health_check(selected, image):
+            raise ReleaseError(
+                "the destination requires a health check for this service"
+            )
         if (
             read_file(project, RECIPE) != recipe
             or read_file(project, OVERRIDE, optional=True) != old_override
@@ -233,6 +302,8 @@ def apply(project, request, recipe):
         actual, running, health = container(release, service, directory)
         if actual != expected or running != "true" or health not in ("healthy", "none"):
             raise ReleaseError("running container does not match the approved image")
+        if require_health and health != "healthy":
+            raise ReleaseError("the destination requires a healthy container")
         if (
             read_file(project, RECIPE) != recipe
             or read_file(project, OVERRIDE, optional=True) != old_override
