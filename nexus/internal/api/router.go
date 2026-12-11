@@ -412,6 +412,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/promote", deliveryH.FollowUp("promotion"))
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/rollback", deliveryH.FollowUp("rollback"))
 		r.Post("/api/servers/{id}/apps/deploy", tplH.Deploy)
+		r.With(nexusMW.AnsibleRateLimit).Post("/api/servers/{id}/apps/deploy-preview", tplH.PreviewInstall)
 		r.Delete("/api/servers/{id}/apps/{appId}", tplH.Remove)
 
 		r.Get("/api/servers/{id}/cron", cronH.List)

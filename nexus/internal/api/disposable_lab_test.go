@@ -323,7 +323,24 @@ func TestDedicatedDisposableLinuxLab(t *testing.T) {
 	}
 	// Exercise the complete template API/storage path with a fixture-only Docker
 	// executable. The separate Compose lab covers actual daemon lifecycle/data.
-	fakeDocker := "#!/bin/sh\ncase \"$*\" in \"compose version\"|\"compose up -d\"|\"compose down\") printf 'fixture Docker result\\n'; exit 0;; *) exit 127;; esac\n"
+	fakeDocker := `#!/bin/sh
+case "$*" in
+    "compose version"|"compose up -d"|"compose down") printf 'fixture Docker result\n' ;;
+    "--host unix:///var/run/docker.sock ps -aq --filter label=com.docker.compose.project=advanced-fixture" | \
+    "--host unix:///var/run/docker.sock network ls -q --filter label=com.docker.compose.project=advanced-fixture" | \
+    "--host unix:///var/run/docker.sock volume ls -q --filter label=com.docker.compose.project=advanced-fixture" | \
+    "--host unix:///var/run/docker.sock network ls -q --filter name=^advanced-fixture_") ;;
+    "--host unix:///var/run/docker.sock volume ls -q --filter name=^advanced-fixture_")
+        if [ -e /tmp/nexus-advanced-existing-volume ]; then printf 'advanced-fixture_data\n'; fi ;;
+    "--host unix:///var/run/docker.sock compose --env-file /dev/null --project-name advanced-fixture -f - config --quiet")
+        cat > /tmp/nexus-advanced-checked.yml ;;
+    "--host unix:///var/run/docker.sock compose --env-file /dev/null --project-name advanced-fixture --project-directory /opt/nexus-apps/advanced-fixture -f - up -d --no-build")
+        cat > /tmp/nexus-advanced-applied.yml ;;
+    "--host unix:///var/run/docker.sock compose --env-file /dev/null --project-name advanced-fixture --project-directory /opt/nexus-apps/advanced-fixture -f - down")
+        cat > /tmp/nexus-advanced-stopped.yml ;;
+    *) exit 127 ;;
+esac
+`
 	encoded, _ := json.Marshal(map[string]string{"path": "/usr/local/bin/docker", "content": fakeDocker})
 	request("PUT", prefix+"/files", string(encoded), 200)
 	if _, err := nexusssh.Run(context.Background(), client, "chmod 700 /usr/local/bin/docker", nil, 5*time.Second); err != nil {
@@ -361,6 +378,44 @@ func TestDedicatedDisposableLinuxLab(t *testing.T) {
 	}
 	request("DELETE", prefix+"/apps/"+stored.ID, "", 200)
 	request("GET", prefix+"/files/preview?path=/opt/nexus-apps/encrypted-fixture/docker-compose.yml", "", 200)
+
+	advanced := map[string]any{
+		"templateId": "postgresql", "appName": "advanced-fixture", "service": "postgres",
+		"variables": map[string]string{"DB_PASSWORD": secret}, "overrides": "image: postgres:17-alpine",
+	}
+	payload, _ = json.Marshal(advanced)
+	preview := request("POST", prefix+"/apps/deploy-preview", string(payload), 200)
+	var reviewed struct{ Review string }
+	if err := json.Unmarshal(preview.Body.Bytes(), &reviewed); err != nil || reviewed.Review == "" || strings.Contains(preview.Body.String(), secret) {
+		t.Fatal("missing or unsafe Compose preview", err)
+	}
+	advanced["review"] = reviewed.Review
+	payload, _ = json.Marshal(advanced)
+	request("PUT", prefix+"/files", `{"path":"/tmp/nexus-advanced-existing-volume","content":"fixture"}`, 200)
+	request("POST", prefix+"/apps/deploy", string(payload), 409)
+	request("DELETE", prefix+"/files?path=/tmp/nexus-advanced-existing-volume", "", 204)
+	deployed = request("POST", prefix+"/apps/deploy", string(payload), 201)
+	if strings.Contains(deployed.Body.String(), secret) || strings.Contains(deployed.Body.String(), "varsEnc") {
+		t.Fatal("advanced deployment response exposed protected values")
+	}
+	if err := json.Unmarshal(deployed.Body.Bytes(), &envelope); err != nil || envelope.App.ID == "" || envelope.App.Status != "running" {
+		t.Fatal("missing reviewed deployment", err)
+	}
+	stored = models.DeployedApp{}
+	if err := database.First(&stored, "id=?", envelope.App.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	protected, err = nexuscrypto.DecryptDeploymentVariables(cfg.EncryptionKey, stored.ID, stored.ServerID, stored.VarsEnc)
+	if err != nil || !bytes.Contains(protected, []byte(secret)) {
+		t.Fatal("advanced deployment snapshot was not preserved encrypted", err)
+	}
+	clear(protected)
+	request("DELETE", prefix+"/apps/"+stored.ID, "", 200)
+	if _, err := nexusssh.Run(context.Background(), client, "cmp /tmp/nexus-advanced-checked.yml /tmp/nexus-advanced-applied.yml && cmp /tmp/nexus-advanced-checked.yml /tmp/nexus-advanced-stopped.yml && cmp /tmp/nexus-advanced-checked.yml /opt/nexus-apps/advanced-fixture/docker-compose.yml", nil, 5*time.Second); err != nil {
+		t.Fatal("reviewed bytes differed between validation, storage, deployment and removal", err)
+	}
+	t.Log("Advanced install used the same reviewed recipe to validate, deploy and stop the app")
+
 	request("DELETE", prefix+"/files?path=/usr/local/bin/docker", "", 204)
 	var auditRows []map[string]any
 	if err := database.Table("operation_events").Find(&auditRows).Error; err != nil {

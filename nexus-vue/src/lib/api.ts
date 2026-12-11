@@ -1033,6 +1033,23 @@ export interface DeployedApp {
   deployedAt: string;
 }
 
+export interface AppInstall {
+  templateId: string;
+  appName: string;
+  variables: Record<string, string>;
+  service?: string;
+  overrides?: string;
+  review?: string;
+}
+
+export interface AppInstallPreview {
+  services: string[];
+  before: string;
+  after: string;
+  changes: string[] | null;
+  review: string;
+}
+
 export interface DeliveryPolicy {
   service: string;
   repository: string;
@@ -2311,7 +2328,9 @@ export const api = {
       request<AppTemplate>('PUT', `/templates/custom/${id}`, data),
     deleteCustom: (id: string) => request<void>('DELETE', `/templates/custom/${id}`),
     listDeployed: (sid: string) => request<DeployedApp[]>('GET', `/servers/${sid}/apps`),
-    deploy: (sid: string, data: { templateId: string; appName: string; variables: Record<string, string> }) =>
+    previewInstall: (sid: string, data: AppInstall) =>
+      request<AppInstallPreview>('POST', `/servers/${sid}/apps/deploy-preview`, data),
+    deploy: (sid: string, data: AppInstall) =>
       request<{
         app: DeployedApp;
         output: string;

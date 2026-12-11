@@ -359,6 +359,7 @@ func init() {
 	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/promote", "server", "servers.read deployments.read")
 	register("POST", "/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/rollback", "server", "servers.read deployments.read deployments.execute deployments.rollback")
 	register("POST", "/api/servers/{id}/apps/deploy", "server", "deployments.execute secrets.use")
+	register("POST", "/api/servers/{id}/apps/deploy-preview", "server", "deployments.execute compose.write secrets.use")
 	register("DELETE", "/api/servers/{id}/apps/{appId}", "server", "deployments.execute secrets.use")
 	register("GET", "/api/servers/{id}/cron", "server", "jobs.read logs.read secrets.use")
 	for _, method := range []string{"POST", "DELETE"} {
