@@ -43,3 +43,14 @@ func TestWorkerRolloutFixture(t *testing.T) {
 		t.Fatal(string(out), err)
 	}
 }
+
+func TestRecipeSummaryReturnsOnlyEligibleNamesAndRevision(t *testing.T) {
+	data := []byte("services:\n  web: {image: ghcr.io/example/web:old, environment: {TOKEN: synthetic}}\n  api: {image: ghcr.io/example/api:old}\n  build: {build: .}\n")
+	got, err := Summarize(data)
+	if err != nil || got.Revision != fmt.Sprintf("sha256:%x", sha256.Sum256(data)) || strings.Join(got.Services, ",") != "api,web" {
+		t.Fatal(got, err)
+	}
+	if _, err := Summarize([]byte("include: [other.yml]\nservices: {}\n")); err == nil {
+		t.Fatal("dynamic recipe was accepted")
+	}
+}

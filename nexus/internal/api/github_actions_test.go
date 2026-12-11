@@ -92,7 +92,7 @@ func TestGitHubRepositoryChangesNeedNewRoles(t *testing.T) {
 		}
 	}
 	base := "/api/servers/dev/github/connections/" + strings.Repeat("a", 32)
-	for _, suffix := range []string{"/provider-runners", "/provider-runners/remove", "/workflow-file", "/workflow-change"} {
+	for _, suffix := range []string{"/provider-runners", "/provider-runners/remove", "/workflow-branches", "/workflow-file", "/workflow-change"} {
 		r := policyRequest(router, cookie, "POST", base+suffix, `{}`)
 		if r.Code != 403 {
 			t.Fatal("repository role bypassed", suffix, r.Code)

@@ -11,7 +11,8 @@ import {
 import AppPipelineBuilder from '@/components/AppPipelineBuilder.vue';
 import AppPipelineGitHub from '@/components/AppPipelineGitHub.vue';
 import AppReleasePromotion from '@/components/AppReleasePromotion.vue';
-import { api, type AppDelivery, type DeploymentProposal } from '@/lib/api';
+import AppDeliverySetup from '@/components/AppDeliverySetup.vue';
+import { api, type AppDelivery, type DeliveryPolicy, type DeploymentProposal } from '@/lib/api';
 import { can } from '@/lib/auth';
 import { featureFlags } from '@/lib/features';
 import { useConfirm } from '@/composables/useConfirm';
@@ -28,6 +29,7 @@ const busy = ref(false);
 const error = ref('');
 const workflowEnabled = ref(false);
 const showActivity = ref(false);
+const showSetup = ref(false);
 const promotion = ref('');
 const canSubmit = computed(() => can('deployments.execute', props.serverId));
 const canConfigure = computed(() => canSubmit.value && can('settings.manage'));
@@ -96,6 +98,7 @@ watch(appId, (id) => {
   settings.value = undefined;
   workflowEnabled.value = false;
   showActivity.value = false;
+  showSetup.value = false;
   promotion.value = '';
   digest.value = '';
   request = undefined;
@@ -158,9 +161,20 @@ onUnmounted(() => {
 });
 
 function saveSettings() {
-  const id = appId.value;
   const policy = settings.value;
-  if (!policy || !canConfigure.value) return;
+  if (policy) return updateSettings(policy, workflowEnabled.value);
+}
+
+function saveSetup(policy: DeliveryPolicy, existing: boolean) {
+  return updateSettings(policy, true, () => {
+    showSetup.value = false;
+    showActivity.value = existing;
+  });
+}
+
+function updateSettings(policy: DeliveryPolicy, githubEnabled: boolean, saved?: () => void) {
+  const id = appId.value;
+  if (!canConfigure.value) return;
   return run(async () => {
     const {
       service,
@@ -179,10 +193,11 @@ function saveSettings() {
       revision,
       environment,
       requireHealth,
-      requireAttestation: workflowEnabled.value && policy.requireAttestation,
-      github: workflowEnabled.value ? policy.github : emptyWorkflow,
+      requireAttestation: githubEnabled && policy.requireAttestation,
+      github: githubEnabled ? policy.github : emptyWorkflow,
     });
     await load(id);
+    saved?.();
   });
 }
 
@@ -308,7 +323,28 @@ function displayTime(time: string) {
       <p v-if="delivery.needsRevision" role="status" class="text-sm">
         The registered Compose path changed. Save the reviewed revision again before submitting.
       </p>
-      <form v-if="canConfigure" class="space-y-3 rounded border p-3" @submit.prevent="saveSettings">
+      <Button
+        v-if="canConfigure && featureFlags.github && !showSetup"
+        variant="outline"
+        :disabled="busy"
+        @click="showSetup = true"
+        >Set up CI/CD</Button
+      >
+      <AppDeliverySetup
+        v-if="canConfigure && featureFlags.github && showSetup"
+        :key="serverId + '/' + appId"
+        :server-id="serverId"
+        :app-id="appId"
+        :policy="delivery.policy"
+        :saving="busy"
+        @save="saveSetup"
+        @close="showSetup = false"
+      />
+      <form
+        v-if="canConfigure && !showSetup"
+        class="space-y-3 rounded border p-3"
+        @submit.prevent="saveSettings"
+      >
         <h3 class="font-medium">Delivery settings</h3>
         <div class="grid gap-3 md:grid-cols-3">
           <label class="block text-sm">

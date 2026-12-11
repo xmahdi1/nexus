@@ -124,6 +124,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/provider-runners", "provider-runners"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/provider-runners/remove", "runner-remove"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflow-file", "workflow-read"},
+			{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflow-branches", "workflow-branches"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflow-change", "workflow-publish"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}", "run"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/cancel", "cancel"},
@@ -403,6 +404,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 		r.Get("/api/servers/{id}/apps/registered", deliveryH.RegisteredApps)
 		r.Get("/api/servers/{id}/apps/{appId}/delivery", deliveryH.Serve)
 		r.Put("/api/servers/{id}/apps/{appId}/delivery", deliveryH.Serve)
+		r.With(nexusMW.AnsibleRateLimit).Post("/api/servers/{id}/apps/{appId}/delivery/preflight", deliveryH.RecipePreflight)
 		r.Put("/api/servers/{id}/apps/{appId}/delivery/pipeline", deliveryH.SavePipeline)
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals", deliveryH.Serve)
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/approve", deliveryH.Serve)

@@ -8,6 +8,28 @@ import (
 	"time"
 )
 
+func TestWorkflowBranchesAreReadOnlyAndRepositoryScoped(t *testing.T) {
+	c, _, repo, _ := fixture(t)
+	token := &Token{value: "fixture", ExpiresAt: c.now().Add(time.Hour), repository: repo, scope: "workflows"}
+	reads := 0
+	c.transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Path != repo.path()+"/branches" || r.URL.Query().Get("per_page") != "50" {
+			t.Fatal("unexpected branch request", r.Method, r.URL)
+		}
+		reads++
+		return response(200, `[{"name":"main"},{"name":"release/next"},{"name":"refs/heads/invalid"}]`), nil
+	})
+	branches, err := c.workflowBranches(t.Context(), repo, token)
+	if err != nil || strings.Join(branches, ",") != "main,release/next" {
+		t.Fatal(branches, err)
+	}
+	other := repo
+	other.Name = "other"
+	if _, err := c.workflowBranches(t.Context(), other, token); err != ErrDenied || reads != 1 {
+		t.Fatal("token used for another repository", err, reads)
+	}
+}
+
 func TestPipelineActivityBindsJobsToWorkflowAndAttempt(t *testing.T) {
 	c, _, repo, _ := fixture(t)
 	token := &Token{value: "fixture", ExpiresAt: c.now().Add(time.Hour), repository: repo, scope: "actions"}

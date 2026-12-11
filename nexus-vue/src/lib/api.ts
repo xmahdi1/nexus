@@ -1403,6 +1403,8 @@ export const api = {
         `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflow-file`,
         { branch, path, ...(allowMissing ? { allowMissing } : {}) },
       ),
+    workflowBranches: (sid: string, id: string) =>
+      request<string[]>('POST', `${githubBase(sid)}/connections/${encodeURIComponent(id)}/workflow-branches`),
     publishWorkflow: (sid: string, id: string, input: GitHubWorkflowEdit) =>
       request<{ change: GitHubChange; automaticRetryAllowed: false }>(
         'POST',
@@ -2269,6 +2271,11 @@ export const api = {
   },
 
   appDelivery: {
+    preflight: (sid: string, app: string) =>
+      request<{ revision: string; services: string[] }>(
+        'POST',
+        `/servers/${sid}/apps/${app}/delivery/preflight`,
+      ),
     apps: (sid: string) => request<{ id: string; name: string }[]>('GET', `/servers/${sid}/apps/registered`),
     get: (sid: string, app: string) => request<AppDelivery>('GET', `/servers/${sid}/apps/${app}/delivery`),
     update: (sid: string, app: string, data: Omit<DeliveryPolicy, 'githubTarget'>) =>

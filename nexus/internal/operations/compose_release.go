@@ -22,6 +22,22 @@ import (
 var ErrReleaseApproval = errors.New("a current approval is required for this app and image")
 var ErrReleaseHost = errors.New("the registered host needs root SSH with a saved host key")
 
+func (s *Service) InspectRelease(ctx context.Context, server, directory string, allowed func() bool) (composerelease.RecipeSummary, error) {
+	if !allowed() {
+		return composerelease.RecipeSummary{}, authorization.ErrDenied
+	}
+	if !s.releaseHostPinned(server) {
+		return composerelease.RecipeSummary{}, ErrReleaseHost
+	}
+	inspector, ok := s.newController(func() bool { return allowed() && s.releaseHostPinned(server) }).(interface {
+		InspectRelease(context.Context, string, string) (composerelease.RecipeSummary, error)
+	})
+	if !ok {
+		return composerelease.RecipeSummary{}, composerelease.ErrRecipe
+	}
+	return inspector.InspectRelease(ctx, server, directory)
+}
+
 func ReleaseRunID(proposal string) string {
 	digest := sha256.Sum256([]byte("nexus:compose-release\x00" + proposal))
 	return hex.EncodeToString(digest[:16])
