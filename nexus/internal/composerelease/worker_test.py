@@ -38,6 +38,14 @@ class RolloutFixture(unittest.TestCase):
                 "requireHealth": require_health,
             }
             actions = []
+            inspect_file = os.fstat
+
+            def fixture_stat(descriptor):
+                # The worker runs as root on the managed host. CI owns these
+                # temporary files, so only substitute their expected owner.
+                info = list(inspect_file(descriptor))
+                info[4] = 0  # st_uid
+                return os.stat_result(info)
 
             def docker(args, timeout=20, capture=True):
                 if "ps" in args:
@@ -90,6 +98,7 @@ class RolloutFixture(unittest.TestCase):
             with (
                 patch.object(worker, "docker", docker),
                 patch.object(worker, "TEMP_ROOT", raw),
+                patch.object(worker.os, "fstat", side_effect=fixture_stat),
                 contextlib.redirect_stdout(log),
             ):
                 if tamper or unhealthy or scaled or require_health:
