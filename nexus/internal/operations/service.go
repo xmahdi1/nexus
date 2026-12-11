@@ -13,6 +13,7 @@ import (
 
 	"github.com/xmahdi1/nexus/internal/auth"
 	"github.com/xmahdi1/nexus/internal/authorization"
+	"github.com/xmahdi1/nexus/internal/composerelease"
 	"github.com/xmahdi1/nexus/internal/jobsupervisor"
 	"github.com/xmahdi1/nexus/internal/models"
 	"github.com/xmahdi1/nexus/internal/remoteaction"
@@ -74,13 +75,20 @@ func (s *Service) Allowed(run models.SupervisedRun) bool {
 	}
 	policy := authorization.New(s.DB)
 	protected, err := policy.Protected(run.ServerID)
-	return err == nil && (!protected || access.RecentMFA()) && policy.All(run.ActorID, run.ServerID, spec.Permissions...)
+	if err != nil || (protected && !access.RecentMFA()) || !policy.All(run.ActorID, run.ServerID, spec.Permissions...) {
+		return false
+	}
+	if spec.ID == remoteaction.ApprovedRelease {
+		_, err := s.approvedRelease(s.DB, run.ServerID, "", run.OperationContext, run.DispatchStartedAt == nil)
+		return err == nil && s.releaseHostPinned(run.ServerID)
+	}
+	return true
 }
 
 // Start reserves durable identity before opening SSH. Reusing an identical ID
 // returns its existing metadata and never submits the command a second time.
 func (s *Service) Start(ctx context.Context, actor, session, server, id, action, path, cid string) (models.SupervisedRun, error) {
-	if action == "github-runner" {
+	if action == "github-runner" || action == remoteaction.ApprovedRelease {
 		return models.SupervisedRun{}, remoteaction.ErrInput
 	}
 	return s.start(ctx, actor, session, server, id, action, path, cid, nil, "", 600)
@@ -109,6 +117,11 @@ func (s *Service) start(ctx context.Context, actor, session, server, id, action,
 		return run, err
 	}
 	run = models.SupervisedRun{ID: id, Kind: "operation", Action: action, SourceSessionID: session, ServerID: server, ActorID: actor, TargetHash: target, CommandHash: jobsupervisor.DigestWithInput(command, input), OperationContext: publicContext, State: "prepared", CreatedAt: time.Now().UTC()}
+	return s.reserveAndDispatch(ctx, run, command, input, runtime, nil)
+}
+
+func (s *Service) reserveAndDispatch(ctx context.Context, run models.SupervisedRun, command string, input []byte, runtime int, release *composerelease.Release) (models.SupervisedRun, error) {
+	id, server, actor, action := run.ID, run.ServerID, run.ActorID, run.Action
 	if !s.Allowed(run) {
 		return models.SupervisedRun{}, authorization.ErrDenied
 	}
@@ -119,14 +132,14 @@ func (s *Service) start(ctx context.Context, actor, session, server, id, action,
 		}
 	}
 	created := false
-	err = s.DB.Transaction(func(tx *gorm.DB) error {
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		var existing models.SupervisedRun
 		err := tx.First(&existing, "id=?", id).Error
 		if err == nil {
 			if existing.ServerID != server || existing.ActorID != actor || existing.Kind != "operation" {
 				return gorm.ErrRecordNotFound
 			}
-			if existing.Action != action || existing.TargetHash != target || existing.CommandHash != run.CommandHash {
+			if existing.Action != action || existing.TargetHash != run.TargetHash || existing.CommandHash != run.CommandHash {
 				return ErrConflict
 			}
 			run = existing
@@ -186,6 +199,15 @@ func (s *Service) start(ctx context.Context, actor, session, server, id, action,
 			dispatchErr = job.Save(run, result)
 		} else {
 			_, dispatchErr = runner.DispatchRunner(dispatch, run, command, input, runtime)
+		}
+	} else if release != nil {
+		transport, ok := job.(interface {
+			DispatchRelease(context.Context, models.SupervisedRun, composerelease.Release, []byte) (jobsupervisor.Snapshot, error)
+		})
+		if !ok {
+			dispatchErr = job.Save(run, jobsupervisor.Snapshot{State: "not_started", NoDispatch: true, Detail: "release_transport_unavailable"})
+		} else {
+			_, dispatchErr = transport.DispatchRelease(dispatch, run, *release, input)
 		}
 	} else {
 		_, dispatchErr = job.Dispatch(dispatch, run, command)

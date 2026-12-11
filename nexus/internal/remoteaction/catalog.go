@@ -19,7 +19,10 @@ type Spec struct {
 	ReadPermission   string
 }
 
+const ApprovedRelease = "compose-approved-release"
+
 var catalog = []Spec{
+	{ApprovedRelease, "", "Deploy approved Compose image", strings.Fields("servers.read deployments.read deployments.execute compose.write servers.execute secrets.use"), "deployments.read"},
 	{"github-runner", "github/runner/start", "Start ephemeral GitHub runner", strings.Fields("github.runners.manage servers.execute secrets.use"), "github.runners.read"},
 	{"ansible-environment-install", "ansible/environment/install", "Install Ansible environment", strings.Fields("ansible.environment.manage servers.execute secrets.use"), "ansible.environment.read"},
 	{"ansible-environment-update", "ansible/environment/update", "Update Ansible environment", strings.Fields("ansible.environment.manage servers.execute secrets.use"), "ansible.environment.read"},
@@ -60,6 +63,9 @@ func ValidID(id string) bool { return requestID.MatchString(id) }
 func Build(id, composePath, cid string) (command, targetHash string, err error) {
 	spec, ok := Find(id)
 	if !ok {
+		return "", "", ErrInput
+	}
+	if spec.ID == ApprovedRelease {
 		return "", "", ErrInput
 	}
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'" }

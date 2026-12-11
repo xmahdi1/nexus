@@ -8,6 +8,7 @@ import (
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
 	"github.com/xmahdi1/nexus/internal/models"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
+	gossh "golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 )
 
@@ -194,8 +195,16 @@ func (service *Service) transport(ctx context.Context, run models.SupervisedRun,
 		}
 		return service.managedAnsible, nil
 	}
+	client, err := service.connect(ctx, run.ServerID)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, request Request) (Snapshot, error) { return Execute(ctx, client, request) }, nil
+}
+
+func (service *Service) connect(ctx context.Context, serverID string) (*gossh.Client, error) {
 	var server models.Server
-	if err := service.DB.First(&server, "id=?", run.ServerID).Error; err != nil {
+	if err := service.DB.First(&server, "id=?", serverID).Error; err != nil {
 		return nil, err
 	}
 	key, err := nexuscrypto.Decrypt(service.Key, server.PrivateKeyEnc)
@@ -206,11 +215,7 @@ func (service *Service) transport(ctx context.Context, run models.SupervisedRun,
 	if service.Pool == nil {
 		return nil, errors.New("job transport unavailable")
 	}
-	client, err := service.Pool.GetContext(ctx, nexusssh.ServerConfig{ID: server.ID, Host: server.Host, Port: server.Port, User: server.Username, PrivKey: key})
-	if err != nil {
-		return nil, err
-	}
-	return func(ctx context.Context, request Request) (Snapshot, error) { return Execute(ctx, client, request) }, nil
+	return service.Pool.GetContext(ctx, nexusssh.ServerConfig{ID: server.ID, Host: server.Host, Port: server.Port, User: server.Username, PrivKey: key})
 }
 func (service *Service) Save(run models.SupervisedRun, result Snapshot) error {
 	return service.DB.Transaction(func(tx *gorm.DB) error {

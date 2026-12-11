@@ -143,7 +143,7 @@ func (r *Result) Failed() bool { return r.failed.Load() }
 
 func MarkResource(ctx context.Context, kind, id string) {
 	switch kind {
-	case "github_dispatch", "github_cancellation", "github_change", "github_connection", "server", "service", "proxy_rule", "application", "template", "invitation", "user", "server_group", "grant", "task", "job_run", "discovery_run", "vault_kv", "vault_control":
+	case "github_dispatch", "github_cancellation", "github_change", "github_connection", "server", "service", "proxy_rule", "application", "template", "invitation", "user", "server_group", "grant", "task", "job_run", "discovery_run", "vault_kv", "vault_control", "deployment_policy", "deployment_proposal":
 	default:
 		return
 	}

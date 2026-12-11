@@ -75,11 +75,13 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 	svcH := handlers.NewServicesHandler(db)
 	monH := handlers.NewMonitorHandler(db, mon, cfg.EncryptionKey)
 	tplH := templates.NewHandler(db, cfg.EncryptionKey, pool, managedVault)
+	operationService := operations.New(db, cfg.EncryptionKey, pool, auth.NewService(db, cfg), cfg.OperationSupervisionEnabled, cfg.AutomationEnabled)
+	deliveryH := &handlers.DeploymentProposalsHandler{DB: db, GitHubEnabled: cfg.AutomationEnabled, Operations: operationService}
 	cronH := handlers.NewCronHandler(db, cfg.EncryptionKey, pool)
 	execH := handlers.NewExecHandler(db, cfg.EncryptionKey, pool)
 	tasksH := handlers.NewTasksHandler(db, cfg.JobSupervisionEnabled)
 	runsH := handlers.NewSupervisedRunsHandler(db, cfg.EncryptionKey, pool)
-	operationsH := handlers.NewOperationsHandler(operations.New(db, cfg.EncryptionKey, pool, auth.NewService(db, cfg), cfg.OperationSupervisionEnabled, cfg.AutomationEnabled))
+	operationsH := handlers.NewOperationsHandler(operationService)
 	fwH := handlers.NewFirewallHandler(db, []byte(cfg.EncryptionKey), pool)
 
 	r.With(nexusMW.LoginRateLimit).Post("/api/auth/login", authH.Login)
@@ -93,6 +95,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 
 	githubService := &githubactions.Service{DB: db, Key: cfg.EncryptionKey, Sessions: auth.NewService(db, cfg), Enabled: cfg.AutomationEnabled, Client: githubactions.New()}
 	r.Method("POST", "/api/hooks/github/{endpoint}", handlers.NewGitHubWebhookHandler(githubService))
+	r.Post(authorization.GitHubProposalPath, handlers.NewGitHubDeploymentProposalsHandler(*deliveryH, githubactions.NewWorkflowVerifier()).ServeHTTP)
 	r.Group(func(r chi.Router) {
 		githubH := &handlers.GitHubActionsHandler{Service: githubService}
 		for _, route := range []struct{ method, path, action string }{
@@ -113,6 +116,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/workflows", "workflows"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/dispatch", "dispatch"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs", "runs"},
+			{"POST", "/api/servers/{id}/github/connections/{connectionId}/pipeline-activity", "pipeline-activity"},
 			{"POST", "/api/servers/{id}/github/connections/{connectionId}/runs/{runId}/jobs", "jobs"},
 			{"GET", "/api/servers/{id}/github/dispatches", "history"},
 			{"GET", "/api/servers/{id}/github/cancellations", "cancellations"},
@@ -258,7 +262,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 			}
 		}
 		for _, action := range remoteaction.Catalog() {
-			if action.ID == "github-runner" || (managed != nil && strings.HasPrefix(action.ID, "ansible-environment-")) {
+			if action.Route == "" || action.ID == "github-runner" || (managed != nil && strings.HasPrefix(action.ID, "ansible-environment-")) {
 				continue
 			}
 			r.Post("/api/servers/{id}/operations/"+action.Route, operationsH.Start(action.ID))
@@ -396,6 +400,15 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 		r.Put("/api/templates/custom/{id}", tplH.UpdateCustom)
 		r.Delete("/api/templates/custom/{id}", tplH.DeleteCustom)
 		r.Get("/api/servers/{id}/apps", tplH.ListDeployed)
+		r.Get("/api/servers/{id}/apps/registered", deliveryH.RegisteredApps)
+		r.Get("/api/servers/{id}/apps/{appId}/delivery", deliveryH.Serve)
+		r.Put("/api/servers/{id}/apps/{appId}/delivery", deliveryH.Serve)
+		r.Put("/api/servers/{id}/apps/{appId}/delivery/pipeline", deliveryH.SavePipeline)
+		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals", deliveryH.Serve)
+		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/approve", deliveryH.Serve)
+		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/deploy", deliveryH.Deploy)
+		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/promote", deliveryH.FollowUp("promotion"))
+		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/rollback", deliveryH.FollowUp("rollback"))
 		r.Post("/api/servers/{id}/apps/deploy", tplH.Deploy)
 		r.Delete("/api/servers/{id}/apps/{appId}", tplH.Remove)
 

@@ -22,12 +22,14 @@ const labels: Record<string, string> = {
   'ansible-environment-remove': 'Remove Ansible environment',
   'compose-up': 'Start Compose services',
   'compose-down': 'Stop Compose services',
+  'compose-approved-release': 'Deploy approved image',
   'container-start': 'Start container',
   'container-stop': 'Stop container',
   'container-restart': 'Restart container',
   'container-remove': 'Remove stopped container',
 };
 function readPermission(run: InteractiveRun) {
+  if (run.action === 'compose-approved-release') return 'deployments.read';
   return run.action === 'github-runner'
     ? 'github.runners.read'
     : run.action.startsWith('ansible-environment-')
@@ -40,6 +42,7 @@ function viewable(run: InteractiveRun) {
   return [readPermission(run), 'jobs.read', 'logs.read', 'secrets.use'].every((p) => can(p, props.serverId));
 }
 function cancellable(run: InteractiveRun) {
+  if (run.action === 'compose-approved-release' && !can('deployments.read', props.serverId)) return false;
   const extra =
     run.action === 'github-runner'
       ? ['github.runners.manage']
@@ -92,6 +95,7 @@ watch(
       'logs.read',
       'secrets.use',
       'compose.read',
+      'deployments.read',
       'docker.read',
       'ansible.environment.read',
       'ansible.environment.manage',

@@ -138,6 +138,12 @@ func (h *GitHubActionsHandler) Serve(action string) http.HandlerFunc {
 				page, _ = strconv.Atoi(value)
 			}
 			result, err = h.Service.Jobs(ctx, a, server, id, run, page)
+		case "pipeline-activity":
+			var input githubactions.PipelineActivityInput
+			if !githubBody(w, r, &input) {
+				return
+			}
+			result, err = h.Service.PipelineActivity(ctx, a, server, id, input)
 		case "changes":
 			result, err = h.Service.Changes(a, server)
 		case "provider-runners":
@@ -148,13 +154,14 @@ func (h *GitHubActionsHandler) Serve(action string) http.HandlerFunc {
 			result, err = h.Service.ProviderRunners(ctx, a, server, id, page)
 		case "workflow-read":
 			var input struct {
-				Branch string `json:"branch"`
-				Path   string `json:"path"`
+				Branch       string `json:"branch"`
+				Path         string `json:"path"`
+				AllowMissing bool   `json:"allowMissing"`
 			}
 			if !githubBody(w, r, &input) {
 				return
 			}
-			result, err = h.Service.Workflow(ctx, a, server, id, input.Branch, input.Path)
+			result, err = h.Service.Workflow(ctx, a, server, id, input.Branch, input.Path, input.AllowMissing)
 		case "workflow-publish", "runner-remove":
 			var row githubactions.Change
 			var requestID string

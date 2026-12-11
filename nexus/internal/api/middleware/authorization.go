@@ -89,8 +89,8 @@ func Authorize(service *authorization.Service) func(http.Handler) http.Handler {
 }
 
 // Management guards the entire management URL surface, including future routes
-// accidentally registered outside the protected group. Only the two explicit
-// login endpoints are public; unknown actions never reach a handler.
+// accidentally registered outside the protected group. Account entry points
+// and independently authenticated provider intake have explicit exceptions.
 func Management(sessions *auth.Service, policy *authorization.Service, inventory ...func(http.Handler) http.Handler) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		protected := RequireSession(sessions)(Authorize(policy)(next))
@@ -99,7 +99,7 @@ func Management(sessions *auth.Service, policy *authorization.Service, inventory
 				inventory[0](Authorize(policy)(next)).ServeHTTP(w, r)
 				return
 			}
-			public := authorization.Public(r.Method, r.URL.Path) || (authorization.GitHubWebhook(r.Method, r.URL.Path) && r.URL.RawPath == "")
+			public := authorization.Public(r.Method, r.URL.Path) || providerIntake(r)
 			if public || (!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/ws/")) {
 				next.ServeHTTP(w, r)
 				return

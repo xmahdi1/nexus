@@ -76,12 +76,43 @@ with tempfile.TemporaryDirectory(prefix="nexus-browser-lab-") as directory:
                 "INSERT INTO servers(id,name,host,port,username) VALUES(?,?,?,1,'fixture')",
                 (target, "Fixture " + target, "127.0.0.1"),
             )
+        db.execute(
+            "INSERT INTO deployed_apps(id,server_id,name,compose_path) VALUES('browser-compose','dev','Offline Compose fixture','/opt/nexus-apps/browser-compose')"
+        )
         actor = db.execute("SELECT id FROM users WHERE username='owner'").fetchone()[0]
+        reviewer = "browser-delivery-reviewer"
+        db.execute(
+            "INSERT INTO users(id,username,display_name,password_hash,status,created_at,updated_at) VALUES(?,'delivery-reviewer','Delivery reviewer',?,'active',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+            (reviewer, env["NEXUS_PASSWORD_HASH"]),
+        )
+        db.execute(
+            "INSERT INTO account_admissions(user_id,source,admitted_at) VALUES(?,'invitation',CURRENT_TIMESTAMP)",
+            (reviewer,),
+        )
+        db.execute("INSERT INTO auth_credentials(user_id) VALUES(?)", (reviewer,))
+        db.execute("INSERT INTO roles(id,name) VALUES('delivery-reviewer','Delivery reviewer')")
+        db.executemany(
+            "INSERT INTO role_permissions(role_id,permission_key) VALUES('delivery-reviewer',?)",
+            [
+                (permission,)
+                for permission in ("servers.read", "deployments.read", "deployments.approve")
+            ],
+        )
+        db.execute(
+            "INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at) VALUES('browser-delivery-review',?,'user','delivery-reviewer','server','dev',?,CURRENT_TIMESTAMP)",
+            (reviewer, actor),
+        )
         db.execute(
             "INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at) VALUES('browser-nexus-backups',?,'user','nexus-backup-administrator','global','',?,CURRENT_TIMESTAMP)",
             (actor, actor),
         )
-        for role in ("ansible-inventory", "ansible-environment", "github-runners"):
+        for role in (
+            "ansible-inventory",
+            "ansible-environment",
+            "github-runners",
+            "github-actions-reader",
+            "github-workflow-editor",
+        ):
             db.execute(
                 "INSERT INTO role_grants(id,principal_id,principal_kind,role_id,scope_type,scope_id,created_by,created_at) VALUES(?,?,'user',?,'server','dev',?,CURRENT_TIMESTAMP)",
                 ("browser-" + role, actor, role, actor),
