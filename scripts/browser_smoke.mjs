@@ -1456,6 +1456,64 @@ try {
     'Compose rollout, visual pipelines, guided setup, live stage status, workflow import and reviewed draft PR passed.',
   );
 
+  await ownerPage.getByRole('button', { name: 'Applications', exact: true }).click();
+  await ownerPage.getByText('PostgreSQL', { exact: true }).click();
+  await ownerPage.getByLabel('App name').fill('reviewed-database');
+  await ownerPage.getByLabel('Database Password').fill('fixture-advanced-secret');
+  await ownerPage.getByRole('button', { name: 'Advanced settings', exact: true }).click();
+  await ownerPage
+    .getByLabel('Service to customize')
+    .locator('option[value="postgres"]')
+    .waitFor({ state: 'attached' });
+  const overrides = ownerPage.getByRole('textbox', {
+    name: 'Service overrides',
+    exact: true,
+  });
+  await overrides.click();
+  await ownerPage.keyboard.insertText('image: postgres:17-alpine');
+  await ownerPage.getByRole('button', { name: 'Preview configuration', exact: true }).click();
+  const configDiff = ownerPage.getByLabel('Configuration diff', {
+    exact: true,
+  });
+  await configDiff.waitFor();
+  assert.match(await configDiff.textContent(), /postgres:17-alpine/);
+  assert.doesNotMatch(await configDiff.textContent(), /fixture-advanced-secret/);
+  const install = ownerPage.getByRole('button', {
+    name: 'Deploy',
+    exact: true,
+  });
+  await ownerPage.getByLabel('App name').fill('reviewed-database-next');
+  assert.equal(await install.isDisabled(), true);
+  await ownerPage.getByRole('button', { name: 'Preview configuration', exact: true }).click();
+  await configDiff.waitFor();
+  const installPath = '**/api/servers/dev/apps/deploy';
+  let installs = 0;
+  await ownerPage.route(installPath, (route) => {
+    installs++;
+    const body = route.request().postDataJSON();
+    assert.equal(body.appName, 'reviewed-database-next');
+    assert.equal(body.service, 'postgres');
+    assert.equal(body.overrides, 'image: postgres:17-alpine');
+    assert.match(body.review, /^\d+\.[a-f0-9]{64}$/);
+    return route.fulfill({
+      json: {
+        app: { id: 'preview-fixture', name: body.appName },
+        output: 'Reviewed fixture deployed',
+      },
+    });
+  });
+  await install.click();
+  const confirmInstall = ownerPage.getByRole('alertdialog', {
+    name: 'Deploy application?',
+  });
+  assert.equal(installs, 0);
+  await confirmInstall.getByRole('button', { name: 'Deploy', exact: true }).click();
+  await ownerPage.getByText('Reviewed fixture deployed', { exact: true }).waitFor();
+  assert.equal(installs, 1);
+  await ownerPage.getByRole('button', { name: 'Close', exact: true }).click();
+  await ownerPage.unroute(installPath);
+  console.log('Advanced install preview, redaction, invalidation and confirmation passed.');
+
   const credentialBudgetStarted = Date.now();
   const invite = await api(owner, '/users/invitations', {
     username: 'viewer',

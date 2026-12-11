@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/xmahdi1/nexus/internal/audit"
+	"github.com/xmahdi1/nexus/internal/auth"
 	nexuscrypto "github.com/xmahdi1/nexus/internal/crypto"
 	"github.com/xmahdi1/nexus/internal/models"
 	nexusssh "github.com/xmahdi1/nexus/internal/ssh"
@@ -145,63 +146,45 @@ func (h *Handler) ListDeployed(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 	serverID := chi.URLParam(r, "id")
-	var body struct {
-		TemplateID string            `json:"templateId"`
-		AppName    string            `json:"appName"`
-		Variables  map[string]string `json:"variables"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.TemplateID == "" {
-		writeErr(w, "templateId required", http.StatusBadRequest)
+	body, tpl, ok := h.readInstall(w, r)
+	if !ok {
 		return
 	}
-	if body.AppName == "" {
-		body.AppName = body.TemplateID
-	}
-	body.AppName = sanitizeName(body.AppName)
-	if !appNameRe.MatchString(body.AppName) {
-		writeErr(w, "App name must start with a letter or digit and contain 1 to 64 letters, digits or hyphens.", 400)
-		return
-	}
-
-	tpl, err := h.resolveTemplate(body.TemplateID)
-	if err != nil {
-		writeErr(w, "template not found: "+body.TemplateID, http.StatusNotFound)
-		return
-	}
-	if h.managedVault && isVaultRecipe(tpl) {
-		writeErr(w, "Enable the shared Vault service in Settings → Tools.", http.StatusConflict)
-		return
-	}
-	if tpl.SetupKind != "" {
-		writeErr(w, "This application requires its dedicated setup flow; credentials cannot be saved as template variables.", 400)
-		return
-	}
-	for _, v := range tpl.Vars {
-		if body.Variables[v.Name] == "" && v.Default != "" {
-			if body.Variables == nil {
-				body.Variables = map[string]string{}
-			}
-			body.Variables[v.Name] = v.Default
-		}
-		if v.Required && body.Variables[v.Name] == "" {
-			writeErr(w, fmt.Sprintf("variable %q is required", v.Name), 400)
+	access, _ := auth.FromContext(r.Context())
+	advanced := body.Service != "" || body.Overrides != "" || body.Review != ""
+	compose := ""
+	var snapshot any = body.Variables
+	if advanced {
+		if !h.advancedAllowed(access, serverID) {
+			writeErr(w, "Advanced installation requires Compose write access.", 403)
 			return
 		}
-	}
-
-	if isVaultRecipe(tpl) {
-		if err := validateVaultVariables(body.Variables); err != nil {
+		if isVaultRecipe(tpl) {
+			writeErr(w, "Use the standard Vault setup.", 400)
+			return
+		}
+		recipe, err := buildAdvancedRecipe(tpl.Compose, body.Service, body.Overrides, body.Variables)
+		if err != nil {
 			writeErr(w, err.Error(), 400)
 			return
 		}
+		if !h.validInstallReview(access.Session.ID, serverID, body, recipe, time.Now()) {
+			writeErr(w, "Preview the current configuration before deploying.", http.StatusConflict)
+			return
+		}
+		compose = recipe.Compose
+		snapshot = installSnapshot{Version: 1, Variables: body.Variables, Service: body.Service, Overrides: body.Overrides, Compose: compose}
+	} else {
+		compose = renderCompose(tpl.Compose, body.Variables)
 	}
+
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
 		writeErr(w, "Could not allocate deployment identity.", 503)
 		return
 	}
 	appID := hex.EncodeToString(id)
-	varsJSON, err := json.Marshal(body.Variables)
+	varsJSON, err := json.Marshal(snapshot)
 	if err != nil {
 		writeErr(w, "Invalid deployment variables.", 400)
 		return
@@ -213,16 +196,36 @@ func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	compose := renderCompose(tpl.Compose, body.Variables)
 	send, err := h.sshInput(r.Context(), serverID)
 	if err != nil {
+		if advanced {
+			writeErr(w, "Could not connect to the deployment host.", http.StatusBadGateway)
+			return
+		}
 		writeErr(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 
 	run := func(command string) (string, error) { return send(command, "") }
 
-	if out, err := run(`PATH="$PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin" which docker 2>/dev/null || command -v docker 2>/dev/null`); err != nil || out == "" {
+	if advanced {
+		if !h.advancedAllowed(access, serverID) {
+			writeErr(w, "Deployment access changed.", 403)
+			return
+		}
+		if _, err := send(reviewedCompose(body.AppName)+" -f - config --quiet >/dev/null 2>&1", compose); err != nil {
+			writeErr(w, "Docker Compose could not validate the reviewed configuration.", 400)
+			return
+		}
+		if !unusedComposeProject(run, body.AppName) {
+			writeErr(w, "Could not confirm an unused Compose project name.", http.StatusConflict)
+			return
+		}
+		if !h.advancedAllowed(access, serverID) {
+			writeErr(w, "Deployment access changed.", 403)
+			return
+		}
+	} else if out, err := run(`PATH="$PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin" which docker 2>/dev/null || command -v docker 2>/dev/null`); err != nil || out == "" {
 		writeErr(w,
 			"Docker is not installed on this server.\n\nInstall it with:\n  apt install docker.io\nor:\n  snap install docker\n\nThen restart the Docker service:\n  systemctl start docker",
 			http.StatusBadRequest)
@@ -234,27 +237,55 @@ func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "App directory could not be reserved; existing files were retained.", http.StatusConflict)
 		return
 	}
+	app := models.DeployedApp{
+		ID: appID, ServerID: serverID, TemplateID: body.TemplateID, Name: body.AppName,
+		ComposePath: deployPath, VarsEnc: encryptedVars, Status: "preparing", DeployedAt: time.Now(),
+	}
+	if advanced {
+		if err := h.db.Create(&app).Error; err != nil {
+			writeErr(w, "Could not register the deployment.", 500)
+			return
+		}
+	}
 	if _, err := send("umask 077; cat > "+shellQuote(deployPath+"/docker-compose.yml"), compose); err != nil {
+		if advanced {
+			h.db.Model(&app).Update("status", "unknown")
+		}
 		writeErr(w, "write compose failed", http.StatusBadGateway)
 		return
 	}
 
-	output, deployErr := run(deploymentCommand(deployPath, "up -d"))
-
-	app := models.DeployedApp{
-		ID:          appID,
-		ServerID:    serverID,
-		TemplateID:  body.TemplateID,
-		Name:        body.AppName,
-		ComposePath: deployPath,
-		VarsEnc:     encryptedVars,
-		Status:      "running",
-		DeployedAt:  time.Now(),
+	command := deploymentCommand(deployPath, "up -d")
+	stdin := ""
+	if advanced {
+		if !h.advancedAllowed(access, serverID) {
+			h.db.Model(&app).Update("status", "failed")
+			writeErr(w, "Deployment access changed.", 403)
+			return
+		}
+		command = reviewedCompose(body.AppName) + " --project-directory " + shellQuote(deployPath) + " -f - up -d --no-build >/dev/null 2>&1"
+		stdin = compose
 	}
+	output, deployErr := send(command, stdin)
+	app.Status = "running"
+
 	if errors.Is(deployErr, nexusssh.ErrRemoteUnknown) {
 		app.Status = "unknown"
 	} else if deployErr != nil {
 		app.Status = "failed"
+	}
+	if advanced {
+		if err := h.db.Model(&app).Update("status", app.Status).Error; err != nil {
+			writeErr(w, "Could not store deployment status.", 500)
+			return
+		}
+		audit.MarkResource(r.Context(), "application", app.ID)
+		if deployErr != nil {
+			writeErr(w, "Deployment could not be confirmed. Inspect the saved application before retrying.", http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, map[string]any{"app": app, "output": "Compose accepted the reviewed deployment."}, http.StatusCreated)
+		return
 	}
 	if err := h.db.Create(&app).Error; err != nil {
 		writeErr(w, "Could not store deployment status.", 500)
@@ -293,12 +324,28 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "Revoke and clean up the app's Vault connection before removing it.", 409)
 		return
 	}
-	run, err := h.sshRun(r.Context(), serverID)
+	snapshot, readable := h.savedInstall(app)
+	if !readable {
+		writeErr(w, "Could not read the app's saved installation.", 503)
+		return
+	}
+	send, err := h.sshInput(r.Context(), serverID)
 	if err != nil {
 		writeErr(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	output, err := stopDeployment(run, app.ComposePath)
+	var output string
+	if snapshot.Version == 1 {
+		if !managedAppDirectory(app.ComposePath) || path.Base(app.ComposePath) != app.Name {
+			writeErr(w, "Could not confirm the app's deployment directory.", 409)
+			return
+		}
+		command := reviewedCompose(app.Name) + " --project-directory " + shellQuote(app.ComposePath) + " -f - down >/dev/null 2>&1"
+		_, err = send(command, snapshot.Compose)
+		output = "Compose stopped the reviewed deployment."
+	} else {
+		output, err = stopDeployment(func(command string) (string, error) { return send(command, "") }, app.ComposePath)
+	}
 	if err != nil {
 		writeErr(w, "App shutdown failed; files, volumes and the stored record were retained.", 502)
 		return
@@ -309,6 +356,27 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, map[string]string{"output": output}, http.StatusOK)
+}
+
+func (h *Handler) savedInstall(app models.DeployedApp) (installSnapshot, bool) {
+	var snapshot installSnapshot
+	if app.VarsEnc == "" {
+		return snapshot, true
+	}
+	data, err := nexuscrypto.DecryptDeploymentVariables(h.encKey, app.ID, app.ServerID, app.VarsEnc)
+	if err != nil {
+		return snapshot, false
+	}
+	defer clear(data)
+	// Older installs stored a map of string variables, with no recipe envelope.
+	var legacy map[string]string
+	if json.Unmarshal(data, &legacy) == nil {
+		return snapshot, true
+	}
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return snapshot, false
+	}
+	return snapshot, snapshot.Version == 1 && snapshot.Compose != ""
 }
 
 func (h *Handler) CreateCustom(w http.ResponseWriter, r *http.Request) {
@@ -476,11 +544,30 @@ func writeErr(w http.ResponseWriter, msg string, status int) {
 var appNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 func stopDeployment(run func(string) (string, error), directory string) (string, error) {
-	if path.Clean(directory) != directory || !strings.HasPrefix(directory, "/opt/nexus-apps/") || path.Dir(directory) != "/opt/nexus-apps" || !appNameRe.MatchString(path.Base(directory)) {
+	if !managedAppDirectory(directory) {
 		return "", fmt.Errorf("invalid managed app directory")
 	}
 	// Keep named volumes, bind-mounted data and the Compose recipe for recovery.
 	return run(deploymentCommand(directory, "down"))
+}
+
+func managedAppDirectory(directory string) bool {
+	return path.Clean(directory) == directory && path.Dir(directory) == "/opt/nexus-apps" && appNameRe.MatchString(path.Base(directory))
+}
+
+func reviewedCompose(project string) string {
+	return "docker --host unix:///var/run/docker.sock compose --env-file /dev/null --project-name " + shellQuote(project)
+}
+
+func unusedComposeProject(run func(string) (string, error), project string) bool {
+	label := " --filter " + shellQuote("label=com.docker.compose.project="+project)
+	name := " --filter " + shellQuote("name=^"+project+"_")
+	for _, list := range []string{"ps -aq" + label, "network ls -q" + label, "volume ls -q" + label, "network ls -q" + name, "volume ls -q" + name} {
+		if out, err := run("docker --host unix:///var/run/docker.sock " + list); err != nil || out != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func deploymentCommand(directory, action string) string {

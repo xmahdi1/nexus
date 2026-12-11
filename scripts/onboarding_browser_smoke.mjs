@@ -25,12 +25,17 @@ try {
   page.on('pageerror', (error) => record({ error: error.message }));
   page.on('response', (response) => {
     const path = new URL(response.url()).pathname;
-    if (response.status() >= 400 || path === '/api/features' || path.startsWith('/api/settings/tools'))
+    if (
+      response.status() >= 400 ||
+      path === '/api/features' ||
+      path.startsWith('/api/settings/tools') ||
+      path === '/api/vault/setup'
+    )
       record({ status: response.status(), method: response.request().method(), path });
   });
   page.on('requestfailed', (request) => {
     const path = new URL(request.url()).pathname;
-    if (path === '/api/features' || path.startsWith('/api/settings/tools'))
+    if (path === '/api/features' || path.startsWith('/api/settings/tools') || path === '/api/vault/setup')
       record({ failed: request.failure()?.errorText, method: request.method(), path });
   });
   page.on('framenavigated', (frame) => {
@@ -127,6 +132,7 @@ try {
     await recover.waitFor({ timeout: 30_000 });
     const password = page.getByLabel('Current password', { exact: true });
     await password.fill(process.env.NEXUS_LAB_PASSWORD);
+    await recover.and(page.locator(':enabled')).waitFor();
     const setupResponse = page.waitForResponse(
       (response) => response.url() === url + '/api/vault/setup' && response.request().method() === 'POST',
       { timeout: 45_000 },
@@ -138,7 +144,7 @@ try {
         const code = (await response.json()).code;
         assert.fail(`Vault setup returned ${response.status()} (${String(code)})`);
       }),
-      recover.click(),
+      password.press('Enter'),
     ]);
     assert.equal(file.suggestedFilename(), 'nexus-vault-recovery.json');
     const path = await file.path();

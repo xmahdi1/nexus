@@ -18,7 +18,9 @@ import {
 import { api } from '@/lib/api';
 import { can } from '@/lib/auth';
 import RunnerSetup from '@/components/RunnerSetup.vue';
-import type { AppTemplate, TemplateVar, DeployedApp } from '@/lib/api';
+import CodeTextEditor from '@/components/CodeTextEditor.vue';
+import type { AppInstall, AppInstallPreview, AppTemplate, TemplateVar, DeployedApp } from '@/lib/api';
+import { textDiff } from '@/lib/text-diff';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
@@ -30,6 +32,7 @@ const { confirm } = useConfirm();
 const canDeploy = computed(
   () => !!props.serverId && can('deployments.execute', props.serverId) && can('secrets.use', props.serverId),
 );
+const canAdvanced = computed(() => canDeploy.value && can('compose.write', props.serverId));
 const canUseRunner = computed(
   () =>
     !!props.serverId &&
@@ -54,6 +57,28 @@ const postDeploy = ref('');
 const selectedTpl = ref<AppTemplate | null>(null);
 const deployVars = ref<Record<string, string>>({});
 const deployName = ref('');
+const advanced = ref(false);
+const overrideService = ref('');
+const overrides = ref('');
+const preview = ref<AppInstallPreview>();
+const previewKey = ref('');
+const previewing = ref(false);
+const previewError = ref('');
+const install = computed<AppInstall>(() => ({
+  templateId: selectedTpl.value?.id ?? '',
+  appName: deployName.value,
+  variables: { ...deployVars.value },
+  ...(advanced.value ? { service: overrideService.value, overrides: overrides.value } : {}),
+}));
+const installKey = computed(() => JSON.stringify(install.value));
+const previewCurrent = computed(() => previewKey.value === installKey.value);
+const previewDiff = computed(() =>
+  previewCurrent.value && preview.value?.after ? textDiff(preview.value.before, preview.value.after) : '',
+);
+const ready = computed(
+  () => !advanced.value || (canAdvanced.value && previewCurrent.value && !!preview.value?.review),
+);
+let previewRequest = 0;
 
 const showCustom = ref(false);
 const editingCustomId = ref<string | null>(null);
@@ -108,6 +133,10 @@ function openDeploy(tpl: AppTemplate) {
     return;
   }
   if (!canDeploy.value) return;
+  resetPreview();
+  advanced.value = false;
+  overrideService.value = '';
+  overrides.value = '';
   selectedTpl.value = tpl;
   deployName.value = tpl.id;
   deployOutput.value = '';
@@ -119,9 +148,50 @@ function openDeploy(tpl: AppTemplate) {
 }
 
 function closeDeploy() {
+  resetPreview();
+  deployVars.value = {};
+  overrideService.value = '';
+  overrides.value = '';
   selectedTpl.value = null;
   deployOutput.value = '';
   deployDone.value = false;
+}
+
+function resetPreview() {
+  previewRequest++;
+  preview.value = undefined;
+  previewKey.value = '';
+  previewError.value = '';
+  previewing.value = false;
+}
+
+function toggleAdvanced() {
+  advanced.value = !advanced.value;
+  resetPreview();
+  if (advanced.value) void previewInstall();
+}
+
+async function previewInstall() {
+  if (!active || !advanced.value || !canAdvanced.value || previewing.value) return;
+  const request = ++previewRequest;
+  const input = install.value;
+  const key = installKey.value;
+  previewing.value = true;
+  previewError.value = '';
+  previewKey.value = '';
+  try {
+    const result = await api.templates.previewInstall(props.serverId, input);
+    if (!active || request !== previewRequest || key !== installKey.value || !canAdvanced.value) return;
+    if (!result.review && !overrideService.value) overrideService.value = result.services[0] || '';
+    preview.value = result;
+    previewKey.value = installKey.value;
+  } catch (e) {
+    if (active && request === previewRequest && key === installKey.value) {
+      previewError.value = e instanceof Error ? e.message : 'Preview unavailable.';
+    }
+  } finally {
+    if (request === previewRequest) previewing.value = false;
+  }
 }
 
 async function load() {
@@ -134,28 +204,33 @@ async function load() {
 }
 
 async function runDeploy() {
-  if (!active || !canDeploy.value || !selectedTpl.value || deploying.value) return;
+  if (!active || !canDeploy.value || !selectedTpl.value || deploying.value || !ready.value) return;
   const template = selectedTpl.value;
-  const name = deployName.value;
-  const variables = { ...deployVars.value };
+  const key = installKey.value;
+  const reviewed = advanced.value;
+  const input = { ...install.value, ...(reviewed ? { review: preview.value?.review } : {}) };
   if (
     !(await confirm({
       title: 'Deploy application?',
-      message: `Deploy ${name} on ${props.serverId}? The template can create services and persistent data. Inspect any prior failed or uncertain deployment before retrying.`,
+      message: `Deploy ${input.appName} on ${props.serverId}? The template can create services and persistent data. Inspect any prior failed or uncertain deployment before retrying.`,
       confirmText: 'Deploy',
       destructive: true,
     }))
   )
     return;
-  if (!active || !canDeploy.value || selectedTpl.value !== template || deploying.value) return;
+  if (
+    !active ||
+    !canDeploy.value ||
+    selectedTpl.value !== template ||
+    deploying.value ||
+    !ready.value ||
+    key !== installKey.value
+  )
+    return;
   deploying.value = true;
   deployOutput.value = '';
   try {
-    const res = await api.templates.deploy(props.serverId, {
-      templateId: template.id,
-      appName: name,
-      variables,
-    });
+    const res = await api.templates.deploy(props.serverId, input);
     if (!active || !canDeploy.value) return;
     deployOutput.value = res.output || '';
     postDeploy.value = res.postDeploy || '';
@@ -164,8 +239,14 @@ async function runDeploy() {
     toast.success(`${template.name} deployed!`);
   } catch (e: any) {
     if (!active) return;
+    if (reviewed && e?.status === 409) {
+      previewKey.value = '';
+      previewError.value = e.message;
+      return;
+    }
     deployOutput.value = e?.output || (e instanceof Error ? e.message : 'Deploy failed');
     deployDone.value = true;
+    if (reviewed) void load();
     toast.error('Deploy failed — check output');
   } finally {
     deploying.value = false;
@@ -295,7 +376,7 @@ watch(
       current = false;
     });
     templates.value = [];
-    selectedTpl.value = null;
+    closeDeploy();
     showCustom.value = false;
     if (!enabled) return;
     loading.value = true;
@@ -313,6 +394,7 @@ watch(
 
 onUnmounted(() => {
   active = false;
+  closeDeploy();
   themeObserver?.disconnect();
 });
 </script>
@@ -549,17 +631,25 @@ onUnmounted(() => {
 
         <div v-if="!deployDone" class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
           <div class="space-y-1.5">
-            <Label>App name <span class="text-muted-foreground text-xs">(directory name)</span></Label>
-            <Input v-model="deployName" class="font-mono text-sm" placeholder="my-app" />
+            <Label for="marketplace-app-name"
+              >App name <span class="text-muted-foreground text-xs">(directory name)</span></Label
+            >
+            <Input
+              id="marketplace-app-name"
+              v-model="deployName"
+              class="font-mono text-sm"
+              placeholder="my-app"
+            />
           </div>
           <template v-if="selectedTpl.vars?.length">
             <div v-for="v in selectedTpl.vars" :key="v.name" class="space-y-1.5">
-              <Label
+              <Label :for="'marketplace-var-' + v.name"
                 >{{ v.label
                 }}<span v-if="v.required && !v.storedDefault" class="text-destructive ml-0.5">*</span></Label
               >
               <select
                 v-if="v.type === 'select'"
+                :id="'marketplace-var-' + v.name"
                 v-model="deployVars[v.name]"
                 class="w-full h-9 px-3 rounded-md border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
               >
@@ -567,6 +657,7 @@ onUnmounted(() => {
               </select>
               <Input
                 v-else
+                :id="'marketplace-var-' + v.name"
                 v-model="deployVars[v.name]"
                 :type="v.type === 'password' ? 'password' : v.type === 'number' ? 'number' : 'text'"
                 :placeholder="v.storedDefault ? 'Stored default (leave blank to use)' : v.default || v.label"
@@ -575,6 +666,76 @@ onUnmounted(() => {
               <p v-if="v.description" class="text-xs text-muted-foreground">{{ v.description }}</p>
             </div>
           </template>
+          <div
+            v-if="canAdvanced && !(selectedTpl.builtIn && selectedTpl.id === 'vault')"
+            class="space-y-3 rounded-lg border p-3"
+          >
+            <Button
+              variant="ghost"
+              size="sm"
+              :aria-expanded="advanced"
+              :disabled="deploying"
+              @click="toggleAdvanced"
+            >
+              Advanced settings
+            </Button>
+            <template v-if="advanced">
+              <Label for="override-service">Service to customize</Label>
+              <select
+                id="override-service"
+                v-model="overrideService"
+                class="block w-full rounded border bg-background p-2 text-sm"
+                :disabled="deploying"
+              >
+                <option value="" disabled>Load services from the template</option>
+                <option v-for="service in preview?.services || []" :key="service" :value="service">
+                  {{ service }}
+                </option>
+              </select>
+              <p class="text-sm text-muted-foreground">
+                Override one service’s image, command, ports, environment, named volumes, networks, restart
+                policy, health check, or limits. Use Compose YAML for the fields you want to change.
+              </p>
+              <details class="text-sm">
+                <summary class="cursor-pointer">Example overrides</summary>
+                <pre class="mt-2 rounded bg-muted p-3 text-xs">{{
+                  'ports:\n  - published: "8080"\n    target: 80\nrestart: unless-stopped\ncpus: 0.5\nmem_limit: 256m'
+                }}</pre>
+                <p class="mt-2 text-muted-foreground">
+                  New published ports bind to localhost unless you set a host IP.
+                </p>
+              </details>
+              <CodeTextEditor
+                v-model="overrides"
+                format="yaml"
+                label="Service overrides"
+                :readonly="deploying || !overrideService"
+              />
+              <Button variant="outline" :disabled="previewing || deploying" @click="previewInstall">
+                {{
+                  previewing
+                    ? 'Checking configuration…'
+                    : overrideService
+                      ? 'Preview configuration'
+                      : 'Load services'
+                }}
+              </Button>
+              <p v-if="previewError" role="alert" class="text-sm text-destructive">{{ previewError }}</p>
+              <template v-if="previewDiff">
+                <p class="text-sm font-medium">Reviewed changes</p>
+                <pre
+                  aria-label="Configuration diff"
+                  class="max-h-52 overflow-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs"
+                  >{{ previewDiff }}</pre>
+                <details>
+                  <summary class="cursor-pointer text-sm">Effective configuration</summary>
+                  <pre class="max-h-52 overflow-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs">{{
+                    preview?.after
+                  }}</pre>
+                </details>
+              </template>
+            </template>
+          </div>
         </div>
 
         <div v-if="deployOutput" class="mx-4 sm:mx-6 mt-4 space-y-1.5">
@@ -595,7 +756,7 @@ onUnmounted(() => {
 
         <div class="p-4 sm:p-6 pt-4 flex gap-2">
           <template v-if="!deployDone">
-            <Button class="flex-1 gap-2" :disabled="deploying" @click="runDeploy">
+            <Button class="flex-1 gap-2" :disabled="deploying || !ready" @click="runDeploy">
               <Loader2 v-if="deploying" class="h-4 w-4 animate-spin" />
               <Package v-else class="h-4 w-4" />
               {{ deploying ? 'Deploying…' : 'Deploy' }}
