@@ -321,7 +321,11 @@ func init() {
 	}
 	register("GET", "/api/servers/{id}/proxy/detect", "server", "proxy.read secrets.use")
 	register("GET", "/api/servers/{id}/proxy", "server", "proxy.read")
-	for _, row := range []string{"POST proxy", "DELETE proxy/{ruleId}", "PUT proxy/{ruleId}", "POST proxy/{ruleId}/ssl"} {
+	for _, row := range []string{
+		"POST proxy", "DELETE proxy/{ruleId}", "PUT proxy/{ruleId}", "POST proxy/{ruleId}/ssl",
+		"GET proxy/{ruleId}/advanced", "POST proxy/advanced/preview", "POST proxy/advanced/apply",
+		"POST proxy/{ruleId}/advanced/reconcile",
+	} {
 		p := strings.Fields(row)
 		register(p[0], "/api/servers/{id}/"+p[1], "server", "proxy.manage secrets.use")
 	}

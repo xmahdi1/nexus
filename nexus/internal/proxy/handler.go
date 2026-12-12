@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -24,10 +25,12 @@ import (
 )
 
 type Handler struct {
-	db     *gorm.DB
-	encKey []byte
-	pool   *nexusssh.Pool
-	acme   config.ACMEConfig
+	db      *gorm.DB
+	encKey  []byte
+	pool    *nexusssh.Pool
+	acme    config.ACMEConfig
+	writeMu sync.Mutex
+	writing map[string]bool
 }
 
 type DetectResult struct {
@@ -135,11 +138,19 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if rules == nil {
 		rules = []models.ProxyRule{}
 	}
+	for i := range rules {
+		markAdvanced(&rules[i])
+	}
 	writeJSON(w, rules, http.StatusOK)
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	serverID := chi.URLParam(r, "id")
+	release := h.beginProxyWrite(w, serverID)
+	if release == nil {
+		return
+	}
+	defer release()
 	var body struct {
 		Domain    string `json:"domain"`
 		Target    string `json:"target"`
@@ -164,6 +175,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validTarget(body.Target) {
 		writeErr(w, "target must be host:port", http.StatusBadRequest)
+		return
+	}
+	if h.advancedDomainConflict(serverID, body.Domain, "") {
+		writeErr(w, "This domain already has an advanced rule.", 409)
 		return
 	}
 	run, err := h.ssh(r.Context(), serverID)
@@ -235,10 +250,19 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	serverID := chi.URLParam(r, "id")
+	release := h.beginProxyWrite(w, serverID)
+	if release == nil {
+		return
+	}
+	defer release()
 	ruleID := chi.URLParam(r, "ruleId")
 	var rule models.ProxyRule
 	if err := h.db.First(&rule, "id = ? AND server_id = ?", ruleID, serverID).Error; err != nil {
 		writeErr(w, "rule not found", http.StatusNotFound)
+		return
+	}
+	if rule.AdvancedConfig != "" || rule.AdvancedPending != "" {
+		writeErr(w, "Review this change in Advanced settings.", 409)
 		return
 	}
 	var body struct {
@@ -269,6 +293,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if rule.ProxyType == "nginx" && rule.SSLEnabled && (body.Domain != rule.Domain || !body.SSL) {
 		writeErr(w, "Create and verify a replacement route before changing the domain or disabling TLS on an existing certificate-managed route.", 409)
+		return
+	}
+	if h.advancedDomainConflict(serverID, body.Domain, rule.ID) {
+		writeErr(w, "This domain already has an advanced rule.", 409)
 		return
 	}
 	run, err := h.ssh(r.Context(), serverID)
@@ -327,10 +355,19 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	serverID := chi.URLParam(r, "id")
+	release := h.beginProxyWrite(w, serverID)
+	if release == nil {
+		return
+	}
+	defer release()
 	ruleID := chi.URLParam(r, "ruleId")
 	var rule models.ProxyRule
 	if err := h.db.First(&rule, "id = ? AND server_id = ?", ruleID, serverID).Error; err != nil {
 		writeErr(w, "rule not found", http.StatusNotFound)
+		return
+	}
+	if rule.AdvancedConfig != "" || rule.AdvancedPending != "" {
+		writeErr(w, "Review this change in Advanced settings.", 409)
 		return
 	}
 	run, err := h.ssh(r.Context(), serverID)
@@ -359,10 +396,19 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) EnableSSL(w http.ResponseWriter, r *http.Request) {
 	serverID := chi.URLParam(r, "id")
+	release := h.beginProxyWrite(w, serverID)
+	if release == nil {
+		return
+	}
+	defer release()
 	ruleID := chi.URLParam(r, "ruleId")
 	var rule models.ProxyRule
 	if err := h.db.First(&rule, "id = ? AND server_id = ?", ruleID, serverID).Error; err != nil {
 		writeErr(w, "rule not found", http.StatusNotFound)
+		return
+	}
+	if rule.AdvancedConfig != "" || rule.AdvancedPending != "" {
+		writeErr(w, "Review this change in Advanced settings.", 409)
 		return
 	}
 	var body struct {

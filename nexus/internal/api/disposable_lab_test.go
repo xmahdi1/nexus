@@ -268,6 +268,7 @@ func TestDedicatedDisposableLinuxLab(t *testing.T) {
 
 	request("PUT", prefix+"/proxy/"+rule.ID, `{"proxyType":"caddy","domain":"nexus-caddy-updated.example.test","target":"127.0.0.1:80","ssl":false}`, 200)
 	request("DELETE", prefix+"/proxy/"+rule.ID, "", 204)
+	testAdvancedProxyLab(t, client, prefix, request)
 	if os.Getenv("NEXUS_DISPOSABLE_FIREWALL") == "1" {
 		request("POST", prefix+"/firewall/rules", `{"port":"22/tcp","action":"allow"}`, 200)
 		request("POST", prefix+"/firewall/enable", `{}`, 200)
@@ -579,4 +580,140 @@ esac
 	}
 
 	t.Log("Disposable Linux SFTP, crontab, nginx and private-CA Caddy create/update/delete, inventory and terminal revocation passed; no host Docker socket or real infrastructure used.")
+}
+
+func testAdvancedProxyLab(t *testing.T, client *ssh.Client, prefix string, request func(string, string, string, int) *httptest.ResponseRecorder) {
+	t.Helper()
+	run := func(command, input string) string {
+		t.Helper()
+		out, err := nexusssh.Run(t.Context(), client, command, strings.NewReader(input), 12*time.Second)
+		if err != nil {
+			t.Fatalf("advanced proxy fixture command %q failed: %v %s", command, err, out)
+		}
+		return strings.TrimSpace(out)
+	}
+	run("cat > /tmp/nexus-proxy-upstream.py", `from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
+
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            self.send_response(101)
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Upgrade", "websocket")
+            self.end_headers()
+            return
+        data = str(self.server.server_port).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Fixture).serve_forever()
+`)
+	run("nohup python3 /tmp/nexus-proxy-upstream.py 8181 >/tmp/nexus-proxy-upstream-1.log 2>&1 < /dev/null & nohup python3 /tmp/nexus-proxy-upstream.py 8182 >/tmp/nexus-proxy-upstream-2.log 2>&1 < /dev/null &", "")
+	run("curl -fsS --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8181/", "")
+	run("umask 077; mkdir -p /etc/letsencrypt/live/fixture-proxy; openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=advanced-nginx.example.test' -addext 'subjectAltName=DNS:advanced-nginx.example.test' -keyout /etc/letsencrypt/live/fixture-proxy/privkey.pem -out /etc/letsencrypt/live/fixture-proxy/fullchain.pem >/dev/null 2>&1", "")
+
+	encode := func(value any) string {
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	root := prefix + "/proxy/advanced"
+	preview := func(input map[string]any) string {
+		t.Helper()
+		response := request("POST", root+"/preview", encode(input), 200)
+		var review struct{ ID, Review, Before, After string }
+		if err := json.Unmarshal(response.Body.Bytes(), &review); err != nil || review.ID == "" || review.Review == "" ||
+			strings.Contains(response.Body.String(), "BEGIN CERTIFICATE") || strings.Contains(response.Body.String(), "private-fixture-marker") {
+			t.Fatal("missing or unsafe proxy preview", err)
+		}
+		input["id"], input["review"] = review.ID, review.Review
+		return review.ID
+	}
+
+	for _, engine := range []string{"nginx", "caddy"} {
+		tls, certificate := "certificate", "fixture-proxy"
+		health := map[string]any{"mode": "passive", "interval": 5, "failures": 1}
+		if engine == "caddy" {
+			tls, certificate = "http", ""
+			health["mode"], health["path"] = "active", "/health"
+		}
+		domain := "advanced-" + engine + ".example.test"
+		routes := []map[string]any{
+			{"path": "/api", "match": "prefix", "upstreams": []string{"127.0.0.1:8181", "127.0.0.1:8182"}, "balance": "round_robin", "health": health, "webSocket": true,
+				"headers": map[string]string{"x-content-type-options": "nosniff"}},
+			{"path": "/jump", "match": "exact", "redirect": "/api", "redirectStatus": 302},
+		}
+		config := map[string]any{"engine": engine, "domain": domain, "tls": tls, "certificate": certificate, "routes": routes}
+		input := map[string]any{"action": "create", "rule": config}
+		id := preview(input)
+		if engine == "caddy" {
+			run("printf '\n# private-fixture-marker\n' >> /etc/caddy/Caddyfile", "")
+			request("POST", root+"/apply", encode(input), 409)
+			preview(input)
+		}
+		request("POST", root+"/apply", encode(input), 200)
+		curl := "curl -fsS --noproxy '*' --max-time 4 --retry 4 --retry-all-errors --retry-delay 1 "
+		if engine == "nginx" {
+			curl += "--cacert /etc/letsencrypt/live/fixture-proxy/fullchain.pem --resolve " + domain + ":443:127.0.0.1 https://" + domain
+		} else {
+			curl += "--resolve " + domain + ":8085:127.0.0.1 http://" + domain + ":8085"
+		}
+		upstreams := map[string]bool{}
+		for i := 0; i < 4; i++ {
+			upstreams[run(curl+"/api/value", "")] = true
+		}
+		if !upstreams["8181"] || !upstreams["8182"] {
+			t.Fatalf("%s did not balance its two fixture upstreams", engine)
+		}
+		if response := run(curl+"/api -D - -o /dev/null", ""); !strings.Contains(strings.ToLower(response), "x-content-type-options: nosniff") {
+			t.Fatalf("%s did not apply the configured header to the prefix's exact path", engine)
+		}
+		if response := run(curl+"/jump -D - -o /dev/null", ""); !strings.Contains(response, "302") || !strings.Contains(response, "/api") {
+			t.Fatalf("%s did not redirect the exact match", engine)
+		}
+		if response := run(curl+"/api/ws --retry 0 --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -D - -o /dev/null 2>/dev/null || true", ""); !strings.Contains(response, "101 Switching Protocols") {
+			t.Fatalf("%s did not proxy a protocol upgrade", engine)
+		}
+		if engine == "nginx" {
+			name := "/etc/nginx/sites-available/nexus-" + id + ".conf"
+			before := run("sha256sum -- "+name, "")
+			run("cat > /usr/local/bin/nginx && chmod 700 /usr/local/bin/nginx", `#!/bin/sh
+if [ "$1" = -s ] && [ "$2" = reload ] && [ ! -e /tmp/nexus-advanced-reload-attempted ]; then
+    touch /tmp/nexus-advanced-reload-attempted
+    exit 42
+fi
+exec /usr/sbin/nginx "$@"
+`)
+			change := map[string]any{"id": id, "action": "update", "rule": config}
+			routes[0]["connectTimeout"] = 7
+			preview(change)
+			request("POST", root+"/apply", encode(change), 409)
+			if after := run("sha256sum -- "+name, ""); after != before {
+				t.Fatal("failed nginx reload changed the previous configuration")
+			}
+			run("rm -f -- /usr/local/bin/nginx", "")
+		} else {
+			run("umask 077; mkdir -p /etc/caddy/certs/fixture-proxy; openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=advanced-caddy.example.test' -addext 'subjectAltName=DNS:advanced-caddy.example.test' -keyout /etc/caddy/certs/fixture-proxy/privkey.pem -out /etc/caddy/certs/fixture-proxy/fullchain.pem >/dev/null 2>&1", "")
+			config["tls"], config["certificate"] = "certificate", "fixture-proxy"
+			change := map[string]any{"id": id, "action": "update", "rule": config}
+			preview(change)
+			request("POST", root+"/apply", encode(change), 200)
+			result := run("curl -fsS --noproxy '*' --cacert /etc/caddy/certs/fixture-proxy/fullchain.pem --resolve advanced-caddy.example.test:8443:127.0.0.1 https://advanced-caddy.example.test:8443/api", "")
+			if result != "8181" && result != "8182" {
+				t.Fatal("Caddy did not use the explicitly selected certificate")
+			}
+		}
+		remove := map[string]any{"id": id, "action": "delete"}
+		preview(remove)
+		request("POST", root+"/apply", encode(remove), 204)
+	}
+	if after := run("grep '^# private-fixture-marker$' /etc/caddy/Caddyfile", ""); after != "# private-fixture-marker" {
+		t.Fatal("advanced Caddy edits changed the unrelated file")
+	}
+	t.Log("Advanced nginx and Caddy routing, balancing, WebSockets, TLS, drift and rollback passed against disposable upstreams")
 }

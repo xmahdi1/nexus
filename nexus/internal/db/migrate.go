@@ -70,6 +70,7 @@ var schemaMigrations = []migration{
 	{53, "app_pipeline_drafts", migrations.AppPipelineDrafts},
 	{54, "release_lineage", migrations.ReleaseLineage},
 	{55, "app_config_revisions", migrations.AppConfigRevisions},
+	{56, "advanced_proxy_rules", migrations.AdvancedProxyRules},
 }
 
 type schemaMigration struct {

@@ -380,6 +380,10 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 		r.Delete("/api/servers/{id}/proxy/{ruleId}", proxyH.Delete)
 		r.Put("/api/servers/{id}/proxy/{ruleId}", proxyH.Update)
 		r.Post("/api/servers/{id}/proxy/{ruleId}/ssl", proxyH.EnableSSL)
+		r.Get("/api/servers/{id}/proxy/{ruleId}/advanced", proxyH.AdvancedRule)
+		r.With(nexusMW.AnsibleRateLimit).Post("/api/servers/{id}/proxy/advanced/preview", proxyH.ServeAdvanced)
+		r.Post("/api/servers/{id}/proxy/advanced/apply", proxyH.ServeAdvanced)
+		r.Post("/api/servers/{id}/proxy/{ruleId}/advanced/reconcile", proxyH.ReconcileAdvanced)
 
 		r.Get("/api/services", svcH.List)
 		r.Post("/api/services", svcH.Create)

@@ -949,6 +949,45 @@ export interface ProxyRule {
   proxyType: 'nginx' | 'caddy';
   sslEnabled: boolean;
   createdAt: string;
+  advanced?: boolean;
+  pending?: boolean;
+}
+
+export interface AdvancedProxyRoute {
+  path: string;
+  match: 'exact' | 'prefix';
+  upstreams?: string[];
+  balance?: 'round_robin' | 'least_conn';
+  connectTimeout?: number;
+  readTimeout?: number;
+  webSocket?: boolean;
+  health?: { mode: 'active' | 'passive'; path?: string; interval: number; failures: number };
+  headers?: Record<string, string>;
+  redirect?: string;
+  redirectStatus?: number;
+}
+
+export interface AdvancedProxyRule {
+  engine: 'nginx' | 'caddy';
+  domain: string;
+  tls: 'http' | 'automatic' | 'certificate';
+  certificate?: string;
+  routes: AdvancedProxyRoute[];
+}
+
+export interface AdvancedProxyInput {
+  id?: string;
+  action: 'create' | 'update' | 'delete';
+  rule: AdvancedProxyRule;
+  review?: string;
+}
+
+export interface AdvancedProxyReview {
+  id: string;
+  before: string;
+  after: string;
+  review: string;
+  certificate?: { name: string; expiresAt: string };
 }
 
 export interface Service {
@@ -2288,6 +2327,17 @@ export const api = {
       },
     ) => request<ProxyRule>('PUT', `/servers/${sid}/proxy/${ruleId}`, data),
     delete: (sid: string, ruleId: string) => request<void>('DELETE', `/servers/${sid}/proxy/${ruleId}`),
+    advanced: (sid: string, ruleId: string) =>
+      request<{ rule: AdvancedProxyRule; pending: boolean }>(
+        'GET',
+        `/servers/${sid}/proxy/${ruleId}/advanced`,
+      ),
+    previewAdvanced: (sid: string, input: AdvancedProxyInput) =>
+      request<AdvancedProxyReview>('POST', `/servers/${sid}/proxy/advanced/preview`, input),
+    applyAdvanced: (sid: string, input: AdvancedProxyInput) =>
+      request<ProxyRule | void>('POST', `/servers/${sid}/proxy/advanced/apply`, input),
+    reconcileAdvanced: (sid: string, ruleId: string) =>
+      request<void>('POST', `/servers/${sid}/proxy/${ruleId}/advanced/reconcile`),
     enableSSL: (
       sid: string,
       ruleId: string,
