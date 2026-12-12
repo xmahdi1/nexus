@@ -16,6 +16,7 @@ const busy = ref(false);
 const error = ref('');
 const profile = ref<ProxmoxInventoryProfile>();
 const cluster = ref(false);
+const guestTopology = ref(false);
 const node = ref('');
 const tlsName = ref('');
 const customCA = ref(false);
@@ -37,6 +38,7 @@ function close() {
 function accept(value: ProxmoxInventoryProfile) {
   profile.value = value;
   cluster.value = value.cluster;
+  guestTopology.value = value.guestTopology;
   node.value = value.node ?? '';
   tlsName.value = value.tlsName ?? '';
   customCA.value = value.customCa;
@@ -57,6 +59,7 @@ async function run(action: 'load' | 'save' | 'disconnect') {
     if (action === 'save') {
       const input = {
         cluster: cluster.value,
+        guestTopology: guestTopology.value,
         node: cluster.value ? '' : node.value.trim(),
         tlsName: tlsName.value.trim(),
         keepCa: customCA.value && !caPem.value.trim(),
@@ -102,6 +105,9 @@ onUnmounted(close);
       <fieldset :disabled="busy" class="space-y-3">
         <label class="flex items-center gap-2 text-sm">
           <input v-model="cluster" type="checkbox" /> Include other nodes in this Proxmox cluster
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="guestTopology" type="checkbox" /> Include guest bridges and storage
         </label>
         <div class="grid gap-3 md:grid-cols-2">
           <label v-if="!cluster" class="text-sm">

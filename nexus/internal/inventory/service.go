@@ -274,7 +274,7 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 			if observation.Proxmox.Profile != "" {
 				var count int64
 				if err := tx.Model(&proxmoxProfile{}).Where("id=? AND server_id=?", observation.Proxmox.Profile, server).Count(&count).Error; err != nil || count != 1 {
-					observation.Proxmox = proxmoxObservation{Profile: observation.Proxmox.Profile}
+					observation.Proxmox = proxmoxObservation{Profile: observation.Proxmox.Profile, Topology: observation.Proxmox.Topology}
 				}
 			}
 			run.Status = "succeeded"

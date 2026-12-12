@@ -55,11 +55,11 @@ func TestProxmoxProfileScopeEncryptionAndRevision(t *testing.T) {
 	raw := make([]byte, 16)
 	rand.Read(raw)
 	token := fmt.Sprintf("%x-%x-%x-%x-%x", raw[:4], raw[4:6], raw[6:8], raw[8:10], raw[10:])
-	input := `{"tlsName":"pve.example.test","cluster":true,"tokenId":"` + tokenID + `","secret":"` + token + `"}`
+	input := `{"tlsName":"pve.example.test","cluster":true,"guestTopology":true,"tokenId":"` + tokenID + `","secret":"` + token + `"}`
 	response := policyRequest(router, cookie, "PUT", path, input)
 	var profile inventory.ProxmoxProfileView
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &profile) != nil || !profile.Configured ||
-		!profile.Cluster || response.Header().Get("Cache-Control") != "no-store" {
+		!profile.Cluster || !profile.GuestTopology || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(response.Code, response.Body.String())
 	}
 	var sealed string

@@ -167,6 +167,9 @@ function properties(item: Item) {
     proxmox_qemu: ['node', 'guestId', 'state', 'cpus', 'memoryBytes', 'capacityBytes'],
     proxmox_lxc: ['node', 'guestId', 'state', 'cpus', 'memoryBytes', 'capacityBytes'],
     proxmox_storage: ['node', 'state', 'driver', 'capacityBytes', 'usedBytes', 'shared'],
+    proxmox_nic: ['node', 'guestId', 'slot', 'target', 'vlan'],
+    proxmox_disk: ['node', 'guestId', 'slot', 'target'],
+    proxmox_bridge: ['node', 'state'],
     tls_certificate: [
       'engine',
       'host',
