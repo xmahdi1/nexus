@@ -77,6 +77,9 @@ func registeredSources(obs Observation) []string {
 	sources := slices.Clone(collectorSources[:])
 	if obs.Proxmox.Profile != "" {
 		sources = append(sources, proxmoxSources[:]...)
+		if obs.Proxmox.Topology {
+			sources = append(sources, proxmoxTopologySource)
+		}
 	}
 	if obs.Neighbors.Revision != 0 {
 		sources = append(sources, neighborSource)
@@ -122,7 +125,7 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.NginxTLSOK
 	case caddyTLSSource:
 		return obs.CaddyTLSOK
-	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage":
+	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage", proxmoxTopologySource:
 		return obs.Proxmox.Complete[source]
 	default:
 		return false
@@ -207,7 +210,7 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row proxyCertificateRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxyCertificate, err
-	case "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage":
+	case "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge":
 		var row proxmoxResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxmoxResource, err
@@ -356,22 +359,8 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 	if err := proxyRelationships(run.ServerID, host, obs, put); err != nil {
 		return err
 	}
-	proxmoxNodes := map[string]string{}
-	for _, resource := range obs.Proxmox.Resources {
-		if resource.ObjectType == "node" {
-			proxmoxNodes[resource.Node] = resourceID(run.ServerID, "proxmox_node", resource.key())
-		}
-	}
-	for _, resource := range obs.Proxmox.Resources {
-		from := host
-		kind := "observed_proxmox"
-		if node := proxmoxNodes[resource.Node]; resource.ObjectType != "node" && node != "" {
-			from = node
-			kind = "contains_proxmox"
-		}
-		if err := put(from, resourceID(run.ServerID, "proxmox_"+resource.ObjectType, resource.key()), kind, resource.source()); err != nil {
-			return err
-		}
+	if err := proxmoxRelationships(run.ServerID, host, obs.Proxmox.Resources, put); err != nil {
+		return err
 	}
 	for _, source := range registeredSources(obs) {
 		if collectorAvailable(source, obs) {
@@ -381,6 +370,9 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 			}
 			if !obs.BlockDevicesOK {
 				missing = missing.Where("kind != ?", "uses_device")
+			}
+			if source == proxmoxTopologySource && !obs.Proxmox.Complete["proxmox-storage"] {
+				missing = missing.Where("kind != ?", "configured_proxmox_storage")
 			}
 			if source == "docker" {
 				if !obs.DockerNetworksOK {

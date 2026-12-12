@@ -39,40 +39,44 @@ var (
 )
 
 type proxmoxProfile struct {
-	ID        string
-	ServerID  string
-	Node      string
-	Cluster   bool   `gorm:"column:cluster_scope"`
-	TLSName   string `gorm:"column:tls_name"`
-	CAPEM     string `gorm:"column:ca_pem"`
-	TokenEnc  string
-	CreatedAt time.Time
+	ID            string
+	ServerID      string
+	Node          string
+	Cluster       bool `gorm:"column:cluster_scope"`
+	GuestTopology bool
+	TLSName       string `gorm:"column:tls_name"`
+	CAPEM         string `gorm:"column:ca_pem"`
+	TokenEnc      string
+	CreatedAt     time.Time
 }
 
 func (proxmoxProfile) TableName() string { return "proxmox_inventory_profiles" }
 
 type ProxmoxSettings struct {
-	Node     string `json:"node"`
-	Cluster  bool   `json:"cluster"`
-	TLSName  string `json:"tlsName"`
-	CAPEM    string `json:"caPem"`
-	KeepCA   bool   `json:"keepCa"`
-	TokenID  string `json:"tokenId"`
-	Secret   string `json:"secret"`
-	Revision string `json:"revision"`
+	Node          string `json:"node"`
+	Cluster       bool   `json:"cluster"`
+	GuestTopology *bool  `json:"guestTopology"`
+	TLSName       string `json:"tlsName"`
+	CAPEM         string `json:"caPem"`
+	KeepCA        bool   `json:"keepCa"`
+	TokenID       string `json:"tokenId"`
+	Secret        string `json:"secret"`
+	Revision      string `json:"revision"`
 }
 
 type ProxmoxProfileView struct {
-	Node       string `json:"node,omitempty"`
-	Cluster    bool   `json:"cluster"`
-	TLSName    string `json:"tlsName,omitempty"`
-	Revision   string `json:"revision,omitempty"`
-	Configured bool   `json:"configured"`
-	CustomCA   bool   `json:"customCa"`
+	Node          string `json:"node,omitempty"`
+	Cluster       bool   `json:"cluster"`
+	GuestTopology bool   `json:"guestTopology"`
+	TLSName       string `json:"tlsName,omitempty"`
+	Revision      string `json:"revision,omitempty"`
+	Configured    bool   `json:"configured"`
+	CustomCA      bool   `json:"customCa"`
 }
 
 func (profile proxmoxProfile) view() ProxmoxProfileView {
-	return ProxmoxProfileView{Node: profile.Node, Cluster: profile.Cluster, TLSName: profile.TLSName, Revision: profile.ID, Configured: profile.ID != "", CustomCA: profile.CAPEM != ""}
+	return ProxmoxProfileView{Node: profile.Node, Cluster: profile.Cluster, GuestTopology: profile.GuestTopology,
+		TLSName: profile.TLSName, Revision: profile.ID, Configured: profile.ID != "", CustomCA: profile.CAPEM != ""}
 }
 
 func proxmoxRoots(source string) (*x509.CertPool, error) {
@@ -171,6 +175,12 @@ func (s *Service) ChangeProxmox(access *auth.Access, server string, input *Proxm
 		if current.ID != revision {
 			return ErrProxmoxChanged
 		}
+		if input != nil {
+			profile.GuestTopology = current.GuestTopology
+			if input.GuestTopology != nil {
+				profile.GuestTopology = *input.GuestTopology
+			}
+		}
 		if input != nil && input.KeepCA {
 			if current.CAPEM == "" {
 				return ErrProxmoxProfile
@@ -188,7 +198,7 @@ func (s *Service) ChangeProxmox(access *auth.Access, server string, input *Proxm
 			}
 		}
 		for _, model := range []any{&Resource{}, &Relationship{}} {
-			if err := tx.Model(model).Where("server_id=? AND source IN ? AND data_state='fresh'", server, proxmoxSources[:]).
+			if err := tx.Model(model).Where("server_id=? AND source IN ? AND data_state='fresh'", server, append(slices.Clone(proxmoxSources[:]), proxmoxTopologySource)).
 				Update("data_state", "stale").Error; err != nil {
 				return err
 			}
@@ -203,6 +213,10 @@ type ProxmoxResource struct {
 	ObjectType    string `json:"objectType"`
 	Name          string `json:"name"`
 	GuestID       int    `json:"guestId,omitempty"`
+	GuestType     string `json:"guestType,omitempty"`
+	Slot          string `json:"slot,omitempty"`
+	Target        string `json:"target,omitempty"`
+	VLAN          int    `json:"vlan,omitempty"`
 	State         string `json:"state"`
 	CPUs          int    `json:"cpus,omitempty"`
 	MemoryBytes   int64  `json:"memoryBytes,omitempty"`
@@ -212,14 +226,27 @@ type ProxmoxResource struct {
 	Shared        bool   `json:"shared,omitempty"`
 }
 
-func (resource ProxmoxResource) source() string { return "proxmox-" + resource.ObjectType }
+func (resource ProxmoxResource) source() string {
+	switch resource.ObjectType {
+	case "nic", "disk", "bridge":
+		return proxmoxTopologySource
+	default:
+		return "proxmox-" + resource.ObjectType
+	}
+}
 func (resource ProxmoxResource) key() string {
+	if resource.Slot != "" {
+		return fmt.Sprintf("%s %d %s", resource.GuestType, resource.GuestID, resource.Slot)
+	}
 	if resource.GuestID != 0 {
 		return strconv.Itoa(resource.GuestID)
 	}
 	return resource.Node + " " + resource.Name
 }
 func (resource ProxmoxResource) label() string {
+	if resource.Slot != "" {
+		return fmt.Sprintf("%d · %s", resource.GuestID, resource.Slot)
+	}
 	if resource.GuestID != 0 {
 		return fmt.Sprintf("%s (%d)", resource.Name, resource.GuestID)
 	}
@@ -235,6 +262,7 @@ func (proxmoxResourceRow) TableName() string { return "inventory_proxmox_resourc
 
 type proxmoxObservation struct {
 	Profile   string
+	Topology  bool
 	Resources []ProxmoxResource
 	Complete  map[string]bool
 }
@@ -242,7 +270,7 @@ type proxmoxObservation struct {
 type proxmoxDial func(context.Context, string, string) (net.Conn, error)
 
 func collectProxmox(ctx context.Context, profile proxmoxProfile, header []byte, dial proxmoxDial) proxmoxObservation {
-	result := proxmoxObservation{Profile: profile.ID, Complete: map[string]bool{}}
+	result := proxmoxObservation{Profile: profile.ID, Topology: profile.GuestTopology, Complete: map[string]bool{}}
 	roots, err := proxmoxRoots(profile.CAPEM)
 	parts := strings.SplitN(string(header), "=", 3)
 	if err != nil || (!profile.Cluster && !proxmoxNode.MatchString(profile.Node)) || len(parts) != 3 ||
@@ -291,23 +319,32 @@ func collectProxmox(ctx context.Context, profile proxmoxProfile, header []byte, 
 			return false
 		}
 		var envelope struct{ Data json.RawMessage }
+		defer func() { clear(envelope.Data) }()
 		return json.Unmarshal(data, &envelope) == nil && len(envelope.Data) != 0 && string(envelope.Data) != "null" &&
 			json.Unmarshal(envelope.Data, out) == nil
 	}
 
 	if profile.Cluster {
 		readProxmoxCluster(&result, read, hasCredential)
-		return result
+	} else {
+		readProxmoxNode(profile.Node, &result, read, hasCredential)
 	}
+	if profile.GuestTopology {
+		readProxmoxTopology(ctx, &result, read, hasCredential)
+	}
+	return result
+}
+
+func readProxmoxNode(nodeName string, result *proxmoxObservation, read func(string, string, any) bool, hasCredential func(string) bool) {
 	readNode := func(name string, out any) bool {
-		return read("nodes/"+profile.Node+"/"+name, "", out)
+		return read("nodes/"+nodeName+"/"+name, "", out)
 	}
 	var node struct {
 		CPUInfo struct{ CPUs int }    `json:"cpuinfo"`
 		Memory  struct{ Total int64 } `json:"memory"`
 	}
 	if readNode("status", &node) && node.CPUInfo.CPUs > 0 && node.CPUInfo.CPUs <= 65536 && node.Memory.Total > 0 {
-		result.Resources = append(result.Resources, ProxmoxResource{Node: profile.Node, Name: profile.Node, ObjectType: "node", State: "online", CPUs: node.CPUInfo.CPUs, MemoryBytes: node.Memory.Total})
+		result.Resources = append(result.Resources, ProxmoxResource{Node: nodeName, Name: nodeName, ObjectType: "node", State: "online", CPUs: node.CPUInfo.CPUs, MemoryBytes: node.Memory.Total})
 		result.Complete["proxmox-node"] = true
 	}
 
@@ -342,7 +379,7 @@ func collectProxmox(ctx context.Context, profile proxmoxProfile, header []byte, 
 			if row.Template == 1 {
 				state = "template"
 			}
-			result.Resources = append(result.Resources, ProxmoxResource{Node: profile.Node, ObjectType: kind, Name: name, GuestID: row.ID, State: state,
+			result.Resources = append(result.Resources, ProxmoxResource{Node: nodeName, ObjectType: kind, Name: name, GuestID: row.ID, State: state,
 				CPUs: row.CPUs, MemoryBytes: row.Memory, CapacityBytes: row.Disk})
 		}
 		result.Complete["proxmox-"+kind] = complete
@@ -361,7 +398,8 @@ func collectProxmox(ctx context.Context, profile proxmoxProfile, header []byte, 
 		seen := map[string]bool{}
 		complete := true
 		for _, pool := range pools {
-			if !proxmoxNode.MatchString(pool.Name) || !proxmoxNode.MatchString(pool.Driver) || seen[pool.Name] || pool.Total < 0 || pool.Used < 0 {
+			if !proxmoxStorageID.MatchString(pool.Name) || !proxmoxNode.MatchString(pool.Driver) || seen[pool.Name] || pool.Total < 0 || pool.Used < 0 ||
+				hasCredential(pool.Name) || hasCredential(pool.Driver) {
 				complete = false
 				continue
 			}
@@ -373,10 +411,9 @@ func collectProxmox(ctx context.Context, profile proxmoxProfile, header []byte, 
 			if pool.Enabled == 0 {
 				state = "disabled"
 			}
-			result.Resources = append(result.Resources, ProxmoxResource{Node: profile.Node, Name: pool.Name, ObjectType: "storage",
+			result.Resources = append(result.Resources, ProxmoxResource{Node: nodeName, Name: pool.Name, ObjectType: "storage",
 				State: state, CapacityBytes: pool.Total, UsedBytes: pool.Used, Shared: pool.Shared == 1, Driver: pool.Driver})
 		}
 		result.Complete["proxmox-storage"] = complete
 	}
-	return result
 }
