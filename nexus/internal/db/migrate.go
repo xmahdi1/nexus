@@ -73,6 +73,7 @@ var schemaMigrations = []migration{
 	{56, "advanced_proxy_rules", migrations.AdvancedProxyRules},
 	{57, "proxmox_inventory", migrations.ProxmoxInventory},
 	{58, "passive_network_inventory", migrations.PassiveNetworkInventory},
+	{59, "proxmox_guest_topology", migrations.ProxmoxGuestTopology},
 }
 
 type schemaMigration struct {

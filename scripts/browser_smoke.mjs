@@ -1781,6 +1781,9 @@ try {
   const proxmox = ownerPage.getByRole('region', { name: 'Proxmox collection', exact: true });
   await proxmox.getByRole('button', { name: 'Proxmox settings', exact: true }).click();
   await proxmox.getByLabel('Include other nodes in this Proxmox cluster').check();
+  const guestTopology = proxmox.getByLabel('Include guest bridges and storage', { exact: true });
+  assert.equal(await guestTopology.isChecked(), false);
+  await guestTopology.check();
   await proxmox.getByLabel('Name on the TLS certificate').fill('pve.example.test');
   await proxmox.getByLabel('API token ID').fill('nexus@pve!fixture');
   const proxmoxSecret = proxmox.getByLabel('API token secret');
@@ -1788,6 +1791,10 @@ try {
   await proxmox.getByRole('button', { name: 'Save connection', exact: true }).click();
   await proxmox.getByRole('button', { name: 'Disconnect', exact: true }).waitFor();
   assert.equal(await proxmoxSecret.inputValue(), '');
+  await proxmox.getByRole('button', { name: 'Close settings', exact: true }).click();
+  await proxmox.getByRole('button', { name: 'Proxmox settings', exact: true }).click();
+  await proxmox.getByRole('button', { name: 'Disconnect', exact: true }).waitFor();
+  assert.equal(await guestTopology.isChecked(), true);
   ownerPage.once('dialog', (dialog) => dialog.accept());
   await proxmox.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await proxmox.getByRole('button', { name: 'Save connection', exact: true }).waitFor();

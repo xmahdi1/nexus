@@ -19,7 +19,11 @@ func TestProxmoxClusterUsesOneVerifiedEndpointAndStableGuestIdentity(t *testing.
 	raw := make([]byte, 16)
 	rand.Read(raw)
 	secret := fmt.Sprintf("%x-%x-%x-%x-%x", raw[:4], raw[4:6], raw[6:8], raw[8:10], raw[10:])
-	escaped := secret[:1] + fmt.Sprintf(`\u%04x`, secret[1]) + secret[2:]
+	last := len(secret) - 1
+	escaped := secret[:last] + fmt.Sprintf(`\u%04x`, secret[last])
+	if strings.Contains(escaped, secret) {
+		t.Fatal("fixture must exercise the decoded credential check")
+	}
 	token := "PVEAPIToken=" + tokenID + "=" + secret
 	var mu sync.Mutex
 	var calls []string

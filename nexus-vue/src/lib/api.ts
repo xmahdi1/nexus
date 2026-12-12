@@ -769,6 +769,7 @@ export interface DeviceSession {
 export interface ProxmoxInventoryProfile {
   configured: boolean;
   cluster: boolean;
+  guestTopology: boolean;
   customCa: boolean;
   node?: string;
   tlsName?: string;
@@ -778,6 +779,7 @@ export interface ProxmoxInventoryProfile {
 export interface ProxmoxInventoryInput {
   node: string;
   cluster: boolean;
+  guestTopology: boolean;
   tlsName: string;
   caPem: string;
   keepCa: boolean;

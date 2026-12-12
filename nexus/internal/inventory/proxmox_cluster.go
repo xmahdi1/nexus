@@ -81,7 +81,7 @@ func (row proxmoxClusterRow) resource() (ProxmoxResource, bool) {
 	case "storage":
 		r.Name, r.Driver, r.Shared = row.Storage, row.Driver, row.Shared == 1
 		r.CapacityBytes, r.UsedBytes = row.Capacity, row.Used
-		return r, proxmoxNode.MatchString(row.Storage) && (row.Driver == "" || proxmoxNode.MatchString(row.Driver)) &&
+		return r, proxmoxStorageID.MatchString(row.Storage) && (row.Driver == "" || proxmoxNode.MatchString(row.Driver)) &&
 			slices.Contains([]string{"available", "unknown"}, row.State)
 	}
 	return r, false

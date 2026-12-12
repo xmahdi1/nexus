@@ -198,6 +198,8 @@ func renderDocument(report Document) string {
 		"proxy_route":     "Configured proxy routes", "tls_certificate": "On-disk public certificates",
 		"proxmox_node": "Proxmox nodes", "proxmox_qemu": "Proxmox VMs",
 		"proxmox_lxc": "Proxmox containers", "proxmox_storage": "Proxmox storage",
+		"proxmox_nic": "Proxmox guest NICs", "proxmox_disk": "Proxmox guest drives",
+		"proxmox_bridge":   "Proxmox bridge references",
 		"network_neighbor": "Cached network neighbors",
 	}
 	lastKind := ""
@@ -288,6 +290,19 @@ func documentFacts(facts any) string {
 	case ProxyUpstream:
 		return v.Engine + " configured destination; backend identity and reachability unverified"
 	case ProxmoxResource:
+		if v.Slot != "" {
+			facts := fmt.Sprintf("Guest %d on %s, slot %s", v.GuestID, v.Node, v.Slot)
+			if v.Target != "" {
+				facts += ", configured for " + v.Target
+			}
+			if v.VLAN != 0 {
+				facts += fmt.Sprintf(", VLAN %d", v.VLAN)
+			}
+			return facts
+		}
+		if v.ObjectType == "bridge" {
+			return "Referenced by guest configuration on " + v.Node
+		}
 		return "Reported by Proxmox on " + v.Node + ", " + v.State
 	case ProxyCertificate:
 		return fmt.Sprintf("%s, issuer %s, name matches: %t, expires %s, SHA-256 %s", v.Engine, v.Issuer,

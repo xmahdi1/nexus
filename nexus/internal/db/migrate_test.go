@@ -128,6 +128,46 @@ func TestAnsibleMigrationPreservesExistingInvocationsAndIndexes(t *testing.T) {
 	}
 }
 
+func TestProxmoxGuestTopologyUpgradePreservesConnectionAndGuest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "schema58.db")
+	database := openFixture(t, path)
+	if err := migrate(database, schemaMigrations[:58], func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{9}, 32)
+	sealed, err := nexuscrypto.EncryptProxmoxToken(key, "profile", "fixture", []byte("existing fixture token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO proxmox_inventory_profiles(id,server_id,node,cluster_scope,tls_name,ca_pem,token_enc,created_at)
+		VALUES('profile','fixture','one',0,'pve.example.test','',?,CURRENT_TIMESTAMP)`, sealed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO inventory_proxmox_resources(resource_id,node,object_type,name,guest_id,state,cpus,memory_bytes,capacity_bytes,used_bytes,driver,shared)
+		VALUES('guest','one','qemu','media',200,'running',2,4096,8192,0,'',0)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Init(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, _ := upgraded.DB()
+	defer connection.Close()
+
+	var topology bool
+	var current string
+	if err := upgraded.Raw("SELECT guest_topology, token_enc FROM proxmox_inventory_profiles WHERE id='profile'").
+		Row().Scan(&topology, &current); err != nil || topology || current != sealed {
+		t.Fatal("upgrade altered connection settings or opted the profile in", err)
+	}
+	var guestID int
+	var slot string
+	if err := upgraded.Raw("SELECT guest_id, slot FROM inventory_proxmox_resources WHERE resource_id='guest'").
+		Row().Scan(&guestID, &slot); err != nil || guestID != 200 || slot != "" {
+		t.Fatal("upgrade changed the existing guest", err)
+	}
+}
+
 func TestAdoptLegacyDatabaseAndRestore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	legacy := openFixture(t, path)
