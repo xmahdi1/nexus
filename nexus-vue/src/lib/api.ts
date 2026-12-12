@@ -1050,6 +1050,39 @@ export interface AppInstallPreview {
   review: string;
 }
 
+export interface AppConfigRevision {
+  id: string;
+  service: string;
+  state: string;
+  createdAt: string;
+}
+
+export interface AppConfigState {
+  services: string[];
+  history: AppConfigRevision[];
+  pending: AppConfigRevision | null;
+  bindings: Record<string, NonNullable<AppConfigInput['bindings']>>;
+  stored: string[];
+  vaultAvailable: boolean;
+  canGrant: boolean;
+  canRollback: boolean;
+}
+
+export interface AppConfigInput {
+  service: string;
+  overrides: string;
+  rollback?: string;
+  bindings?: Record<string, { grant?: string; stored?: string }>;
+  review?: string;
+}
+
+export interface AppVaultGrant {
+  id: string;
+  path: string;
+  field: string;
+  version: number;
+}
+
 export interface DeliveryPolicy {
   service: string;
   repository: string;
@@ -1350,6 +1383,10 @@ function backupBase(scope: string) {
 function inventoryDocumentPath(serverId: string, resourceId?: string): string {
   const asset = resourceId ? `/resources/${encodeURIComponent(resourceId)}` : '';
   return `/servers/${encodeURIComponent(serverId)}/inventory${asset}/documentation`;
+}
+
+function appConfigPath(server: string, app: string) {
+  return `/servers/${encodeURIComponent(server)}/apps/${encodeURIComponent(app)}/config`;
 }
 
 export const api = {
@@ -2338,6 +2375,27 @@ export const api = {
       }>('POST', `/servers/${sid}/apps/deploy`, data),
     remove: (sid: string, appId: string) =>
       request<{ output: string }>('DELETE', `/servers/${sid}/apps/${appId}`),
+  },
+  appConfig: {
+    read: (server: string, app: string) => request<AppConfigState>('GET', appConfigPath(server, app)),
+    preview: (server: string, app: string, data: AppConfigInput) =>
+      request<Pick<AppInstallPreview, 'before' | 'after' | 'review'>>(
+        'POST',
+        appConfigPath(server, app) + '/preview',
+        data,
+      ),
+    apply: (server: string, app: string, data: AppConfigInput) =>
+      request<{ id: string; state: string }>('POST', appConfigPath(server, app) + '/apply', data),
+    reconcile: (server: string, app: string) =>
+      request<{ id: string; state: string }>('POST', appConfigPath(server, app) + '/reconcile'),
+    grants: (server: string, app: string) =>
+      request<AppVaultGrant[]>('GET', appConfigPath(server, app) + '/vault-grants'),
+    grant: (server: string, app: string, data: Omit<AppVaultGrant, 'id'> & { password: string }) =>
+      request<AppVaultGrant>('POST', appConfigPath(server, app) + '/vault-grants', data),
+    revoke: (server: string, app: string, grant: string, password: string) =>
+      request<void>('DELETE', appConfigPath(server, app) + '/vault-grants/' + encodeURIComponent(grant), {
+        password,
+      }),
   },
 
   serverAlerts: {

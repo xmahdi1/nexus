@@ -338,6 +338,20 @@ case "$*" in
         cat > /tmp/nexus-advanced-applied.yml ;;
     "--host unix:///var/run/docker.sock compose --env-file /dev/null --project-name advanced-fixture --project-directory /opt/nexus-apps/advanced-fixture -f - down")
         cat > /tmp/nexus-advanced-stopped.yml ;;
+    "--host unix:///var/run/docker.sock ps -aq --no-trunc --filter label=com.docker.compose.project=advanced-fixture")
+        printf '%064d\n' 1 ;;
+    "--host unix:///var/run/docker.sock inspect --type container --format "*)
+        printf '%064d sha256:%064d true none /opt/nexus-apps/advanced-fixture postgres %064d\n' 1 2 3 ;;
+    "--host unix:///var/run/docker.sock image inspect --format {{.Id}} sha256:"*)
+        printf 'sha256:%064d\n' 2 ;;
+    "--host unix:///var/run/docker.sock compose --env-file /dev/null --project-name advanced-fixture --project-directory /opt/nexus-apps/advanced-fixture -f /run/nexus-app-config-"*)
+        case "$*" in
+            *" config --quiet"|*" --wait-timeout 45 postgres") ;;
+            *" config --hash postgres") printf 'postgres %064d\n' 3 ;;
+            *) exit 127 ;;
+        esac ;;
+    "--host unix:///var/run/docker.sock compose --env-file /dev/null --project-name advanced-fixture --project-directory /opt/nexus-apps/advanced-fixture -f /opt/nexus-apps/advanced-fixture/docker-compose.yml down")
+        cat /opt/nexus-apps/advanced-fixture/docker-compose.yml > /tmp/nexus-advanced-stopped.yml ;;
     *) exit 127 ;;
 esac
 `
@@ -410,11 +424,49 @@ esac
 		t.Fatal("advanced deployment snapshot was not preserved encrypted", err)
 	}
 	clear(protected)
+	if err := database.Model(&models.Server{}).Where("id=?", "fixture").Update("known_host_key", ssh.FingerprintSHA256(public)).Error; err != nil {
+		t.Fatal(err)
+	}
+	configPath := prefix + "/apps/" + stored.ID + "/config"
+	request("GET", configPath, "", 200)
+	edit := map[string]any{
+		"service": "postgres", "overrides": "mem_limit: 128m",
+		"bindings": map[string]any{"db_password": map[string]string{"stored": "DB_PASSWORD"}},
+	}
+	payload, _ = json.Marshal(edit)
+	request("POST", configPath+"/apply", string(payload), 409)
+	preview = request("POST", configPath+"/preview", string(payload), 200)
+	reviewed.Review = ""
+	if err := json.Unmarshal(preview.Body.Bytes(), &reviewed); err != nil || reviewed.Review == "" || strings.Contains(preview.Body.String(), secret) {
+		t.Fatal("configuration preview disclosed the stored value", err)
+	}
+	edit["review"] = reviewed.Review
+	payload, _ = json.Marshal(edit)
+	changed := request("POST", configPath+"/apply", string(payload), 200)
+	var revision struct{ ID string }
+	if err := json.Unmarshal(changed.Body.Bytes(), &revision); err != nil || revision.ID == "" {
+		t.Fatal("missing configuration revision", err)
+	}
+	result := request("GET", configPath, "", 200)
+	if strings.Contains(result.Body.String(), secret) || strings.Contains(result.Body.String(), "snapshotEnc") || !strings.Contains(result.Body.String(), revision.ID) {
+		t.Fatal("configuration history was missing or exposed saved values")
+	}
+	rollback := map[string]any{"service": "postgres", "rollback": revision.ID}
+	payload, _ = json.Marshal(rollback)
+	preview = request("POST", configPath+"/preview", string(payload), 200)
+	reviewed.Review = ""
+	if err := json.Unmarshal(preview.Body.Bytes(), &reviewed); err != nil || reviewed.Review == "" {
+		t.Fatal("missing rollback review", err)
+	}
+	rollback["review"] = reviewed.Review
+	payload, _ = json.Marshal(rollback)
+	request("POST", configPath+"/apply", string(payload), 200)
 	request("DELETE", prefix+"/apps/"+stored.ID, "", 200)
 	if _, err := nexusssh.Run(context.Background(), client, "cmp /tmp/nexus-advanced-checked.yml /tmp/nexus-advanced-applied.yml && cmp /tmp/nexus-advanced-checked.yml /tmp/nexus-advanced-stopped.yml && cmp /tmp/nexus-advanced-checked.yml /opt/nexus-apps/advanced-fixture/docker-compose.yml", nil, 5*time.Second); err != nil {
 		t.Fatal("reviewed bytes differed between validation, storage, deployment and removal", err)
 	}
 	t.Log("Advanced install used the same reviewed recipe to validate, deploy and stop the app")
+	t.Log("Installed app configuration and rollback passed with protected saved-value references")
 
 	request("DELETE", prefix+"/files?path=/usr/local/bin/docker", "", 204)
 	var auditRows []map[string]any

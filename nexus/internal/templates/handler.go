@@ -28,6 +28,8 @@ type Handler struct {
 	encKey       []byte
 	pool         *nexusssh.Pool
 	managedVault bool
+	vaultClient  appVaultReader
+	sessions     *auth.Service
 }
 
 func NewHandler(db *gorm.DB, encKey []byte, pool *nexusssh.Pool, managedVault bool) *Handler {
@@ -130,7 +132,7 @@ func (h *Handler) ListDeployed(w http.ResponseWriter, r *http.Request) {
 				}
 				if apps[i].Status != newStatus {
 					apps[i].Status = newStatus
-					h.db.Model(&apps[i]).Update("status", newStatus)
+					h.db.Model(&apps[i]).Where("status <> 'removing'").Update("status", newStatus)
 				}
 				keep = append(keep, apps[i])
 			}
@@ -324,6 +326,31 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "Revoke and clean up the app's Vault connection before removing it.", 409)
 		return
 	}
+	reservation := h.db.Model(&models.DeployedApp{}).
+		Where("id=? AND status <> 'removing' AND NOT EXISTS (SELECT 1 FROM app_config_revisions WHERE app_id=? AND state='pending')", app.ID, app.ID).
+		Where("NOT EXISTS (SELECT 1 FROM managed_vault_connections WHERE server_id=? AND compose_app_id=? AND removed_at IS NULL)", serverID, app.ID).
+		Update("status", "removing")
+	if reservation.Error != nil || reservation.RowsAffected != 1 {
+		writeErr(w, "Reconcile the unfinished configuration change before removing this app.", 409)
+		return
+	}
+	defer h.db.Model(&models.DeployedApp{}).Where("id=? AND status='removing'", app.ID).Update("status", "unknown")
+	if row, err := h.activeConfig(app.ID); err == nil {
+		snapshot, err := h.openConfig(row)
+		if err != nil || h.runConfig(r.Context(), app, "stop", configWorkerInput{Revision: recipeDigest(snapshot.Recipe)}, nil, nil) != nil {
+			writeErr(w, "App shutdown failed; files, volumes and the stored record were retained.", 502)
+			return
+		}
+		if h.deleteAppRecord(app) != nil {
+			writeErr(w, "App stopped, but the stored record could not be removed.", 500)
+			return
+		}
+		writeJSON(w, map[string]string{"output": "Compose stopped the managed deployment."}, 200)
+		return
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		writeErr(w, "Could not read the app configuration.", 503)
+		return
+	}
 	snapshot, readable := h.savedInstall(app)
 	if !readable {
 		writeErr(w, "Could not read the app's saved installation.", 503)
@@ -341,7 +368,7 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		command := reviewedCompose(app.Name) + " --project-directory " + shellQuote(app.ComposePath) + " -f - down >/dev/null 2>&1"
-		_, err = send(command, snapshot.Compose)
+		_, err = send(lockedAppCommand(app.ComposePath, command), snapshot.Compose)
 		output = "Compose stopped the reviewed deployment."
 	} else {
 		output, err = stopDeployment(func(command string) (string, error) { return send(command, "") }, app.ComposePath)
@@ -350,12 +377,24 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, "App shutdown failed; files, volumes and the stored record were retained.", 502)
 		return
 	}
-	if err := h.db.Delete(&app).Error; err != nil {
+	if err := h.deleteAppRecord(app); err != nil {
 		writeErr(w, "App stopped, but the stored record could not be removed.", 500)
 		return
 	}
 
 	writeJSON(w, map[string]string{"output": output}, http.StatusOK)
+}
+
+func (h *Handler) deleteAppRecord(app models.DeployedApp) error {
+	return h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("app_id=?", app.ID).Delete(&configRevision{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("app_id=?", app.ID).Delete(&appSecretGrant{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&app).Error
+	})
 }
 
 func (h *Handler) savedInstall(app models.DeployedApp) (installSnapshot, bool) {
@@ -548,7 +587,12 @@ func stopDeployment(run func(string) (string, error), directory string) (string,
 		return "", fmt.Errorf("invalid managed app directory")
 	}
 	// Keep named volumes, bind-mounted data and the Compose recipe for recovery.
-	return run(deploymentCommand(directory, "down"))
+	return run(lockedAppCommand(directory, deploymentCommand(directory, "down")))
+}
+
+func lockedAppCommand(directory, command string) string {
+	return "if command -v flock >/dev/null 2>&1; then flock -n -- " + shellQuote(directory) +
+		" sh -c " + shellQuote(command) + "; else " + command + "; fi"
 }
 
 func managedAppDirectory(directory string) bool {

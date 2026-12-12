@@ -29,6 +29,9 @@ var (
 //go:embed worker.py
 var worker string
 
+//go:embed app_config.py
+var appConfigWorker string
+
 type Release struct {
 	Directory     string       `json:"directory"`
 	Service       string       `json:"service"`
@@ -67,8 +70,17 @@ func Command(readOnly bool) string {
 
 func InspectCommand() string { return command("inspect") }
 
+func ConfigCommand(mode string) string {
+	source := strings.Replace(worker, "\nif __name__ == ", "\n"+appConfigWorker+"\nif __name__ == ", 1)
+	return remotePython(source) + " 'config-" + strings.ReplaceAll(mode, "'", `'"'"'`) + "'"
+}
+
 func command(mode string) string {
-	return "/usr/bin/python3 -I -S -c '" + strings.ReplaceAll(worker, "'", `'"'"'`) + "' " + mode
+	return remotePython(worker) + " " + mode
+}
+
+func remotePython(source string) string {
+	return "/usr/bin/python3 -I -S -c '" + strings.ReplaceAll(source, "'", `'"'"'`) + "'"
 }
 
 type RecipeSummary struct {

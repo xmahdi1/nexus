@@ -75,6 +75,7 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 	svcH := handlers.NewServicesHandler(db)
 	monH := handlers.NewMonitorHandler(db, mon, cfg.EncryptionKey)
 	tplH := templates.NewHandler(db, cfg.EncryptionKey, pool, managedVault)
+	tplH.ConfigureVault(runtimeClient, auth.NewService(db, cfg))
 	operationService := operations.New(db, cfg.EncryptionKey, pool, auth.NewService(db, cfg), cfg.OperationSupervisionEnabled, cfg.AutomationEnabled)
 	deliveryH := &handlers.DeploymentProposalsHandler{DB: db, GitHubEnabled: cfg.AutomationEnabled, Operations: operationService}
 	cronH := handlers.NewCronHandler(db, cfg.EncryptionKey, pool)
@@ -413,6 +414,13 @@ func NewRouterWithManagedTools(db *gorm.DB, cfg *config.Config, pool *nexusssh.P
 		r.Post("/api/servers/{id}/apps/{appId}/delivery/proposals/{proposalId}/rollback", deliveryH.FollowUp("rollback"))
 		r.Post("/api/servers/{id}/apps/deploy", tplH.Deploy)
 		r.With(nexusMW.AnsibleRateLimit).Post("/api/servers/{id}/apps/deploy-preview", tplH.PreviewInstall)
+		r.Get("/api/servers/{id}/apps/{appId}/config", tplH.ConfigHistory)
+		r.With(nexusMW.AnsibleRateLimit).Post("/api/servers/{id}/apps/{appId}/config/preview", tplH.AppConfig)
+		r.Post("/api/servers/{id}/apps/{appId}/config/apply", tplH.AppConfig)
+		r.Post("/api/servers/{id}/apps/{appId}/config/reconcile", tplH.ReconcileConfig)
+		r.Get("/api/servers/{id}/apps/{appId}/config/vault-grants", tplH.AppVaultGrants)
+		r.With(nexusMW.AnsibleRateLimit).Post("/api/servers/{id}/apps/{appId}/config/vault-grants", tplH.AppVaultGrants)
+		r.With(nexusMW.AnsibleRateLimit).Delete("/api/servers/{id}/apps/{appId}/config/vault-grants/{grantId}", tplH.AppVaultGrants)
 		r.Delete("/api/servers/{id}/apps/{appId}", tplH.Remove)
 
 		r.Get("/api/servers/{id}/cron", cronH.List)
