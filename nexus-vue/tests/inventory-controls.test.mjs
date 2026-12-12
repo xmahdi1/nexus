@@ -13,6 +13,7 @@ test('collection controls save a revision once and discard old-host or revoked r
   const props = vue.reactive({ serverId: 'one' });
   const initial = {
     enabled: false,
+    passiveNeighbors: false,
     intervalMinutes: 60,
     freshnessMinutes: 15,
     retentionDays: 0,
@@ -78,13 +79,21 @@ test('collection controls save a revision once and discard old-host or revoked r
     await state.load();
     assert.equal(state.policy.value.enabled, false);
     state.draft.value.enabled = true;
+    state.draft.value.passiveNeighbors = true;
     state.draft.value.retentionDays = 30;
     const saving = state.save();
     await state.save();
     assert.equal(calls.length, 1, 'an in-flight save must not be replayed');
     assert.deepEqual(calls[0], [
       'one',
-      { enabled: true, intervalMinutes: 60, freshnessMinutes: 15, retentionDays: 30, revision: 0 },
+      {
+        enabled: true,
+        passiveNeighbors: true,
+        intervalMinutes: 60,
+        freshnessMinutes: 15,
+        retentionDays: 30,
+        revision: 0,
+      },
     ]);
     finishSave({ ...initial, ...calls[0][1], revision: 1 });
     await saving;

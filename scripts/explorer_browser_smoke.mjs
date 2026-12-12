@@ -43,6 +43,18 @@ try {
   const inspection = page.getByRole('region', { name: 'Resource inspection', exact: true });
   // A named section becomes a region in the accessibility tree.
   await inspection.getByRole('heading', { name: unsafeName, exact: true }).waitFor();
+  await inspection.getByText('Infrastructure map', { exact: true }).click();
+  await inspection.getByLabel('Include cross-host address matches', { exact: true }).check();
+  await inspection.getByRole('button', { name: 'Build map', exact: true }).click();
+  await inspection.getByText('2 resources · 1 connection', { exact: true }).waitFor();
+  const mapDownload = page.waitForEvent('download');
+  await inspection.getByRole('button', { name: 'Download report', exact: true }).click();
+  const mapFile = await mapDownload;
+  assert.equal(mapFile.suggestedFilename(), 'infrastructure-map.md');
+  const mapText = await readFile(await mapFile.path(), 'utf8');
+  assert.match(mapText, /observed-dependency/);
+  assert.ok(mapText.includes('\\<img src=x'), 'map report must escape observed markup');
+  assert.doesNotMatch(mapText, /(?<!\\)<img src=x/);
   await inspection.getByRole('button', { name: /observed-dependency/ }).click();
   await inspection.getByText(/observed by services/).waitFor();
   await inspection.getByRole('button', { name: 'Close inspection', exact: true }).click();

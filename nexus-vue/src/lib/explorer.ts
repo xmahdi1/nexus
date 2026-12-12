@@ -30,7 +30,17 @@ export function groupExplorerHosts(
 }
 
 export const explorerLayers: Record<string, readonly string[]> = {
-  network: ['host', 'interface', 'address', 'route', 'gateway_address', 'resolver', 'port'],
+  network: [
+    'host',
+    'interface',
+    'address',
+    'route',
+    'gateway_address',
+    'resolver',
+    'network_neighbor',
+    'port',
+  ],
+  virtualization: ['host', 'proxmox_node', 'proxmox_qemu', 'proxmox_lxc', 'proxmox_storage'],
   runtime: [
     'host',
     'container',
@@ -41,7 +51,7 @@ export const explorerLayers: Record<string, readonly string[]> = {
     'compose_project',
     'port',
   ],
-  storage: ['host', 'block_device', 'mount', 'docker_volume', 'container'],
+  storage: ['host', 'block_device', 'mount', 'docker_volume', 'container', 'proxmox_storage'],
   proxy: ['host', 'proxy_route', 'proxy_upstream', 'tls_certificate', 'port', 'container', 'service'],
   applications: [
     'host',

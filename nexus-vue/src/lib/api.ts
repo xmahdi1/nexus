@@ -548,6 +548,21 @@ export interface InventoryImpactPage {
   collectionStatus: string;
   freshnessMinutes: number;
 }
+export interface InfrastructureMap {
+  root: string;
+  resources: (ImpactResource & { depth: number; serverName: string; facts?: string })[];
+  links: {
+    from: string;
+    to: string;
+    kind: string;
+    source: string;
+    state: string;
+    addressOnly?: boolean;
+  }[];
+  limited: boolean;
+  addressLimited: boolean;
+  markdown?: string;
+}
 export interface ExplorerHost {
   id: string;
   name: string;
@@ -563,7 +578,7 @@ export interface ExplorerViewSettings {
   pinnedOnly?: boolean;
   serverId: string;
   mode: 'table' | 'tree' | 'graph';
-  layer: 'all' | 'network' | 'runtime' | 'storage' | 'proxy' | 'applications';
+  layer: 'all' | 'network' | 'virtualization' | 'runtime' | 'storage' | 'proxy' | 'applications';
   state: 'all' | 'fresh' | 'stale' | 'retired';
   groupBy: 'host' | 'environment' | 'subnet';
   zoom: number;
@@ -636,6 +651,7 @@ export interface InventoryChange {
 }
 export interface InventoryPolicyInput {
   enabled: boolean;
+  passiveNeighbors: boolean;
   intervalMinutes: number;
   freshnessMinutes: number;
   retentionDays: number;
@@ -748,6 +764,26 @@ export interface DeviceSession {
   expiresAt: string;
   deviceLabel: string;
   clientIP: string;
+}
+
+export interface ProxmoxInventoryProfile {
+  configured: boolean;
+  cluster: boolean;
+  customCa: boolean;
+  node?: string;
+  tlsName?: string;
+  revision?: string;
+}
+
+export interface ProxmoxInventoryInput {
+  node: string;
+  cluster: boolean;
+  tlsName: string;
+  caPem: string;
+  keepCa: boolean;
+  tokenId: string;
+  secret: string;
+  revision?: string;
 }
 
 export interface OperationInspection {
@@ -2003,6 +2039,18 @@ export const api = {
     saveSearch: (name: string, query: string) =>
       request<SavedInventorySearch>('POST', '/inventory/searches', { name, query }),
     deleteSearch: (id: string) => request<void>('DELETE', `/inventory/searches/${encodeURIComponent(id)}`),
+    proxmox: (server: string) =>
+      request<ProxmoxInventoryProfile>('GET', `/servers/${encodeURIComponent(server)}/inventory/proxmox`),
+    saveProxmox: (server: string, input: ProxmoxInventoryInput) =>
+      request<ProxmoxInventoryProfile>(
+        'PUT',
+        `/servers/${encodeURIComponent(server)}/inventory/proxmox`,
+        input,
+      ),
+    removeProxmox: (server: string, revision: string) =>
+      request<ProxmoxInventoryProfile>('DELETE', `/servers/${encodeURIComponent(server)}/inventory/proxmox`, {
+        revision,
+      }),
     explorer: (
       options: { serverId?: string; after?: string; hostsAfter?: string; pinnedOnly?: string } = {},
     ) => request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),
@@ -2011,6 +2059,15 @@ export const api = {
         'GET',
         `/servers/${encodeURIComponent(server)}/inventory/resources/${encodeURIComponent(resource)}/impact?${new URLSearchParams({ after, limit: '50' })}`,
       ),
+    map: (server: string, resource: string, depth: number, addresses: boolean, report = false) => {
+      const query = new URLSearchParams({ depth: String(depth) });
+      if (addresses) query.set('addresses', 'true');
+      if (report) query.set('format', 'markdown');
+      return request<InfrastructureMap>(
+        'GET',
+        `/servers/${encodeURIComponent(server)}/inventory/resources/${encodeURIComponent(resource)}/map?${query}`,
+      );
+    },
     annotations: (server: string, resource: string) =>
       request<ResourceAnnotations>(
         'GET',

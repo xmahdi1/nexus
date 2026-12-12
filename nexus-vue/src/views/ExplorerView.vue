@@ -21,6 +21,7 @@ import AppLayout from '@/components/AppLayout.vue';
 import ExplorerAnnotations from '@/components/ExplorerAnnotations.vue';
 import ExplorerSavedViews from '@/components/ExplorerSavedViews.vue';
 import InventoryImpact from '@/components/InventoryImpact.vue';
+import InfrastructureMap from '@/components/InfrastructureMap.vue';
 import InventoryDocumentation from '@/components/InventoryDocumentation.vue';
 import Button from '@/components/ui/Button.vue';
 
@@ -294,6 +295,7 @@ onUnmounted(() => {
             >
               <option value="all">All observations</option>
               <option value="network">L3 network</option>
+              <option value="virtualization">Virtualization</option>
               <option value="runtime">Runtime and services</option>
               <option value="applications">Application dependencies</option>
               <option value="storage">Storage</option>
@@ -647,6 +649,12 @@ onUnmounted(() => {
               </li>
             </ul>
             <InventoryImpact :server-id="inspected.serverId" :resource-id="inspected.id" />
+            <InfrastructureMap
+              v-if="inspected.dataState !== 'retired'"
+              :key="inspected.id"
+              :server-id="inspected.serverId"
+              :resource-id="inspected.id"
+            />
             <ExplorerAnnotations :resource="inspected" @changed="annotationsChanged" />
             <InventoryDocumentation :server-id="inspected.serverId" :resource-id="inspected.id" />
             <RouterLink

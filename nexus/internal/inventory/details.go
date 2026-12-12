@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -69,6 +70,20 @@ var collectorSources = [...]string{
 	nginxSource, caddySource, nginxTLSSource, caddyTLSSource,
 }
 
+func registeredSources(obs Observation) []string {
+	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 {
+		return collectorSources[:]
+	}
+	sources := slices.Clone(collectorSources[:])
+	if obs.Proxmox.Profile != "" {
+		sources = append(sources, proxmoxSources[:]...)
+	}
+	if obs.Neighbors.Revision != 0 {
+		sources = append(sources, neighborSource)
+	}
+	return sources
+}
+
 func collectorAvailable(source string, obs Observation) bool {
 	switch source {
 	case "ssh":
@@ -81,6 +96,8 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.ServicesOK
 	case addressSource:
 		return obs.AddressesOK
+	case neighborSource:
+		return obs.Neighbors.Complete
 	case routes4Source:
 		return obs.Routes4OK
 	case routes6Source:
@@ -105,6 +122,8 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.NginxTLSOK
 	case caddyTLSSource:
 		return obs.CaddyTLSOK
+	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage":
+		return obs.Proxmox.Complete[source]
 	default:
 		return false
 	}
@@ -156,6 +175,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row resolverRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.Resolver, err
+	case "network_neighbor":
+		var row networkNeighborRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.NetworkNeighbor, err
 	case "docker_network":
 		var row dockerNetworkRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
@@ -184,6 +207,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row proxyCertificateRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxyCertificate, err
+	case "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage":
+		var row proxmoxResourceRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.ProxmoxResource, err
 	default:
 		return nil, errors.New("unsupported inventory kind")
 	}
@@ -264,6 +291,15 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 			}
 		}
 	}
+	for _, neighbor := range obs.Neighbors.Rows {
+		from := interfaces[neighbor.InterfaceName]
+		if from == "" {
+			from = host
+		}
+		if err := put(from, resourceID(run.ServerID, "network_neighbor", neighbor.key()), "cached_neighbor", neighborSource); err != nil {
+			return err
+		}
+	}
 	for _, route := range obs.Routes {
 		source := route.source()
 		if !collectorAvailable(source, obs) {
@@ -320,7 +356,24 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 	if err := proxyRelationships(run.ServerID, host, obs, put); err != nil {
 		return err
 	}
-	for _, source := range collectorSources {
+	proxmoxNodes := map[string]string{}
+	for _, resource := range obs.Proxmox.Resources {
+		if resource.ObjectType == "node" {
+			proxmoxNodes[resource.Node] = resourceID(run.ServerID, "proxmox_node", resource.key())
+		}
+	}
+	for _, resource := range obs.Proxmox.Resources {
+		from := host
+		kind := "observed_proxmox"
+		if node := proxmoxNodes[resource.Node]; resource.ObjectType != "node" && node != "" {
+			from = node
+			kind = "contains_proxmox"
+		}
+		if err := put(from, resourceID(run.ServerID, "proxmox_"+resource.ObjectType, resource.key()), kind, resource.source()); err != nil {
+			return err
+		}
+	}
+	for _, source := range registeredSources(obs) {
 		if collectorAvailable(source, obs) {
 			missing := tx.Model(&Relationship{}).Where("server_id=? AND source=? AND data_state='stale'", run.ServerID, source)
 			if !obs.AddressesOK {

@@ -38,6 +38,7 @@ var secretFields = []secretField{
 	{"account_reset_enrollments", "token_hash", "secret_enc", "", "legacy"},
 	{"deployed_apps", "id", "vars_enc", "server_id", "deployment"},
 	{"app_config_revisions", "id", "snapshot_enc", "server_id", "deployment"},
+	{"proxmox_inventory_profiles", "id", "token_enc", "server_id", "proxmox"},
 	{"custom_templates", "id", "definition_enc", "", "template"},
 	{"supervised_runs", "id", "output_enc", "server_id", "job"},
 }
@@ -130,6 +131,10 @@ func validateSecret(field secretField, key []byte, id, extra, value string) erro
 		return err
 	case "deployment":
 		data, err := nexuscrypto.DecryptDeploymentVariables(key, id, extra, value)
+		clear(data)
+		return err
+	case "proxmox":
+		data, err := nexuscrypto.DecryptProxmoxToken(key, id, extra, value)
 		clear(data)
 		return err
 	default:

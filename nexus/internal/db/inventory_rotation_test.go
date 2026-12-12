@@ -59,6 +59,15 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 	if err := database.Create(&run).Error; err != nil {
 		t.Fatal(err)
 	}
+	const pxToken = "PVEAPIToken=test@pve!inventory=01234567-89ab-cdef-0123-456789abcdef"
+	sealedToken, err := nexuscrypto.EncryptProxmoxToken(key, "profile", "fixture", []byte(pxToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO proxmox_inventory_profiles(id,server_id,node,cluster_scope,tls_name,ca_pem,token_enc,created_at)
+		VALUES('profile','fixture','',1,'pve.example.test','',?,CURRENT_TIMESTAMP)`, sealedToken).Error; err != nil {
+		t.Fatal(err)
+	}
 	// Snapshot complete public rows, including provenance and history. The real
 	// rotation copies SQLite/WAL state; this must not be reconstructed from models.
 	queries := []string{
@@ -101,6 +110,15 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 	}
 	rotatedConnection, _ := rotated.DB()
 	defer rotatedConnection.Close()
+	var rotatedToken string
+	if err := rotated.Raw("SELECT token_enc FROM proxmox_inventory_profiles WHERE id='profile'").Scan(&rotatedToken).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err := nexuscrypto.DecryptProxmoxToken(next, "profile", "fixture", rotatedToken)
+	if err != nil || string(token) != pxToken || rotatedToken == sealedToken {
+		t.Fatal("Proxmox token did not survive rotation", err)
+	}
+	clear(token)
 	for i, query := range queries {
 		if !reflect.DeepEqual(before[i], read(rotated, query)) || !reflect.DeepEqual(before[i], read(database, query)) {
 			t.Fatal("rotation altered inventory or source data", query)

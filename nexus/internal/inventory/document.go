@@ -196,6 +196,9 @@ func renderDocument(report Document) string {
 		"docker_network": "Docker networks", "docker_volume": "Docker volumes", "docker_image": "Docker images",
 		"compose_project": "Observed Compose projects",
 		"proxy_route":     "Configured proxy routes", "tls_certificate": "On-disk public certificates",
+		"proxmox_node": "Proxmox nodes", "proxmox_qemu": "Proxmox VMs",
+		"proxmox_lxc": "Proxmox containers", "proxmox_storage": "Proxmox storage",
+		"network_neighbor": "Cached network neighbors",
 	}
 	lastKind := ""
 	for _, item := range report.Resources {
@@ -249,6 +252,8 @@ func documentFacts(facts any) string {
 		return fmt.Sprintf("%s, MTU %d", v.State, v.MTU)
 	case NetworkAddress:
 		return fmt.Sprintf("%s, %s scope", v.InterfaceName, v.Scope)
+	case NetworkNeighbor:
+		return v.InterfaceName + ", cache state " + v.State
 	case GatewayAddress:
 		return fmt.Sprintf("Configured next hop for IPv%d routes, interface %s; reachability unverified", v.RouteFamily, v.InterfaceName)
 	case NetworkRoute:
@@ -282,6 +287,8 @@ func documentFacts(facts any) string {
 		return fmt.Sprintf("%s, %s match, TLS configured: %t, upstreams %s", v.Engine, v.MatchKind, v.TLS, strings.Join(v.Upstreams, ", "))
 	case ProxyUpstream:
 		return v.Engine + " configured destination; backend identity and reachability unverified"
+	case ProxmoxResource:
+		return "Reported by Proxmox on " + v.Node + ", " + v.State
 	case ProxyCertificate:
 		return fmt.Sprintf("%s, issuer %s, name matches: %t, expires %s, SHA-256 %s", v.Engine, v.Issuer,
 			v.NameMatches, v.NotAfter.UTC().Format(time.RFC3339), v.FingerprintSHA256)

@@ -258,6 +258,7 @@ func init() {
 	register("PUT", "/api/servers/{id}/inventory/resources/{resource}/annotations", "server", "servers.read inventory.read inventory.edit")
 	register("PUT", "/api/servers/{id}/inventory/resources/{resource}/pin", "server", "servers.read inventory.read")
 	register("GET", "/api/servers/{id}/inventory/resources/{resource}/impact", "server", "servers.read inventory.read")
+	register("GET", "/api/servers/{id}/inventory/resources/{resource}/map", "server", "servers.read inventory.read")
 	register("GET", "/api/inventory/explorer", "collection", "inventory.read servers.read")
 	register("GET", "/api/inventory/explorer/views", "collection", "inventory.read servers.read")
 	register("POST", "/api/inventory/explorer/views", "collection", "inventory.read servers.read")
@@ -269,6 +270,9 @@ func init() {
 	register("GET", "/api/servers/{id}/inventory", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/policy", "server", "inventory.read")
 	register("PUT", "/api/servers/{id}/inventory/policy", "server", "inventory.read inventory.edit inventory.discover secrets.use")
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		register(method, "/api/servers/{id}/inventory/proxmox", "server", "inventory.read inventory.edit inventory.discover secrets.use secrets.rotate")
+	}
 	register("GET", "/api/servers/{id}/inventory/relationships", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/history", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/documentation", "server", "inventory.read inventory.export")

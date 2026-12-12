@@ -80,6 +80,10 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	if err := a.DB.First(&server, "id=?", serverID).Error; err != nil {
 		return obs, err
 	}
+	var proxmox proxmoxProfile
+	if a.DB.WithContext(ctx).First(&proxmox, "server_id=?", serverID).Error == nil {
+		obs.Proxmox.Profile = proxmox.ID
+	}
 	key, err := nexuscrypto.Decrypt(a.Key, server.PrivateKeyEnc)
 	if err != nil {
 		return obs, err
@@ -149,6 +153,22 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	}
 	collectDocker(ctx, client, &obs)
 	collectProxy(ctx, client, &obs)
+	if policy, err := collectionPolicy(a.DB.WithContext(ctx), serverID); err == nil && policy.PassiveNeighbors {
+		obs.Neighbors.Revision = policy.Revision
+		subctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if raw, err := run(subctx, client, neighborCommand); err == nil {
+			obs.Neighbors.Rows, obs.Neighbors.Complete = parseNeighbors(raw)
+		}
+		cancel()
+	}
+	if obs.Proxmox.Profile != "" {
+		if token, err := nexuscrypto.DecryptProxmoxToken(a.Key, proxmox.ID, serverID, proxmox.TokenEnc); err == nil {
+			defer clear(token)
+			subctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			obs.Proxmox = collectProxmox(subctx, proxmox, token, client.DialContext)
+		}
+	}
 	return obs, nil
 }
 
