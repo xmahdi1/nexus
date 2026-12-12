@@ -9,8 +9,17 @@ import (
 // configurationTransaction backs up owned files/symlinks, validates the edited
 // configuration and restores the previous files on failure. A lost SSH result
 // still requires inspection; this cannot prove the remote process stopped.
-func configurationTransaction(paths []string, change, validate, reload, lockPath, backupPattern string) string {
+type configurationHooks struct {
+	check     string
+	committed string
+}
+
+func configurationTransaction(paths []string, change, validate, reload, lockPath, backupPattern string, hooks ...configurationHooks) string {
 	var backup, restore strings.Builder
+	var hook configurationHooks
+	if len(hooks) != 0 {
+		hook = hooks[0]
+	}
 	for i, p := range paths {
 		quoted := shellQuote(p)
 		fmt.Fprintf(&backup, "if [ -d %s ]; then echo 'managed config path is a directory'; rm -rf -- \"$backup\"; exit 1; fi\n", quoted)
@@ -22,6 +31,7 @@ export PATH="$PATH:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin"
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for safe proxy configuration'; exit 1; }
 ` + "[ ! -L " + shellQuote(lockPath) + " ] || exit 1\nexec 9>" + shellQuote(lockPath) + ` || exit 1
 flock -n 9 || { echo 'proxy configuration is busy'; exit 1; }
+` + hook.check + `
 backup=$(mktemp -d ` + shellQuote(backupPattern) + `) || exit 1
 ` + backup.String() + `
 changed=0
@@ -48,6 +58,7 @@ changed=1
 if ! { ` + validate + `; }; then exit 1; fi
 reload_attempted=1
 if ! { ` + reload + `; }; then exit 1; fi
+` + hook.committed + `
 committed=1
 `
 }

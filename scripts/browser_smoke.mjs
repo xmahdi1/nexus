@@ -2058,6 +2058,50 @@ try {
     '',
   );
   await ownerPage.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const proxyPreviewPath = '**/api/servers/dev/proxy/advanced/preview';
+  const proxyApplyPath = '**/api/servers/dev/proxy/advanced/apply';
+  const proxyReviewToken = '2200000000.' + 'c'.repeat(64);
+  let newProxyRules = 0;
+  await ownerPage.route(proxyPreviewPath, async (route) => {
+    const body = route.request().postDataJSON();
+    assert.equal(body.rule.engine, 'nginx');
+    assert.deepEqual(body.rule.routes[0].upstreams, ['127.0.0.1:8181', '127.0.0.1:8182']);
+    await route.fulfill({
+      json: {
+        id: 'b'.repeat(32),
+        before: '',
+        after: `server_name ${body.rule.domain};`,
+        review: proxyReviewToken,
+      },
+    });
+  });
+  await ownerPage.route(proxyApplyPath, (route) => {
+    const body = route.request().postDataJSON();
+    assert.equal(body.review, proxyReviewToken);
+    assert.equal(body.rule.domain, 'advanced-next.nexus.test');
+    newProxyRules++;
+    return route.fulfill({ json: { id: body.id, domain: body.rule.domain, advanced: true } });
+  });
+  await ownerPage.getByRole('button', { name: 'Add rule', exact: true }).click();
+  await ownerPage.getByRole('button', { name: 'Advanced settings', exact: true }).click();
+  const proxyEditor = ownerPage.getByRole('dialog', { name: 'Advanced proxy settings' });
+  await proxyEditor.getByLabel('Domain', { exact: true }).fill('advanced.nexus.test');
+  await proxyEditor.getByLabel('Upstreams').fill('127.0.0.1:8181\n127.0.0.1:8182');
+  await proxyEditor.getByRole('button', { name: 'Preview configuration' }).click();
+  const proxyDiff = proxyEditor.getByLabel('Proxy configuration diff');
+  assert.match(await proxyDiff.textContent(), /advanced.nexus.test/);
+  await proxyEditor.getByLabel('Domain', { exact: true }).fill('advanced-next.nexus.test');
+  await proxyDiff.waitFor({ state: 'hidden' });
+  await proxyEditor.getByRole('button', { name: 'Preview configuration' }).click();
+  assert.match(await proxyDiff.textContent(), /advanced-next.nexus.test/);
+  await proxyEditor.getByRole('button', { name: 'Apply configuration' }).click();
+  assert.equal(newProxyRules, 0);
+  await ownerPage.getByRole('alertdialog').getByRole('button', { name: 'Apply rule', exact: true }).click();
+  await proxyEditor.waitFor({ state: 'hidden' });
+  assert.equal(newProxyRules, 1);
+  await ownerPage.unroute(proxyPreviewPath);
+  await ownerPage.unroute(proxyApplyPath);
+  console.log('Advanced proxy preview, stale-review invalidation and confirmation passed.');
   // Supervision controls inspect/cancel a known run; they never enqueue a retry.
   const supervisedTask = {
     id: 'fixture-task',

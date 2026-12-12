@@ -15,7 +15,9 @@ import {
   Terminal,
 } from '@lucide/vue';
 import { api } from '@/lib/api';
-import type { ProxyRule } from '@/lib/api';
+import type { AdvancedProxyInput, AdvancedProxyRule, ProxyRule } from '@/lib/api';
+import AdvancedProxyEditor from '@/components/AdvancedProxyEditor.vue';
+import { can } from '@/lib/auth';
 import { useConfirm } from '@/composables/useConfirm';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
@@ -34,6 +36,42 @@ const showForm = ref(false);
 const editingId = ref<string | null>(null);
 const saving = ref(false);
 const formError = ref('');
+const advancedEditor = ref<{
+  initial: AdvancedProxyRule;
+  rule?: ProxyRule;
+  action: AdvancedProxyInput['action'];
+}>();
+
+function openAdvanced(rule?: ProxyRule, remove = false) {
+  const engine = rule?.proxyType || form.value.proxyType || 'nginx';
+  advancedEditor.value = {
+    rule,
+    action: remove ? 'delete' : rule ? 'update' : 'create',
+    initial: {
+      engine,
+      domain: rule?.domain ?? form.value.domain,
+      tls: engine === 'caddy' && (rule || form.value.ssl) ? 'automatic' : 'http',
+      routes: [
+        {
+          path: '/',
+          match: 'prefix',
+          upstreams: [rule?.target ?? form.value.target],
+          balance: 'round_robin',
+          connectTimeout: 5,
+          readTimeout: 30,
+          webSocket: true,
+          headers: {},
+        },
+      ],
+    },
+  };
+}
+
+function appliedAdvanced() {
+  advancedEditor.value = undefined;
+  closeForm();
+  void loadRules();
+}
 const form = ref({
   domain: '',
   target: '',
@@ -91,6 +129,10 @@ function openCreate() {
 }
 
 function openEdit(rule: ProxyRule) {
+  if (rule.advanced) {
+    openAdvanced(rule);
+    return;
+  }
   editingId.value = rule.id;
   form.value = { domain: rule.domain, target: rule.target, proxyType: rule.proxyType, ssl: rule.sslEnabled };
   formError.value = '';
@@ -160,6 +202,10 @@ async function saveRule() {
 }
 
 async function deleteRule(rule: ProxyRule) {
+  if (rule.advanced) {
+    openAdvanced(rule, true);
+    return;
+  }
   const ok = await confirm({
     title: 'Remove proxy rule',
     message: `Remove ${rule.domain} → ${rule.target}? The config will be deleted from the server.`,
@@ -341,6 +387,13 @@ onUnmounted(() => {
         </label>
       </div>
       <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
+      <Button
+        v-if="can('proxy.manage', serverId)"
+        variant="outline"
+        :disabled="saving"
+        @click="openAdvanced(rules.find((rule) => rule.id === editingId))"
+        >Advanced settings</Button
+      >
       <div class="flex flex-col-reverse sm:flex-row gap-2">
         <Button variant="outline" class="sm:w-auto" @click="closeForm">Cancel</Button>
         <Button class="gap-2 sm:w-auto" :disabled="saving" @click="saveRule">
@@ -433,7 +486,7 @@ onUnmounted(() => {
             <td class="px-4 py-3">
               <div class="flex items-center justify-end gap-1">
                 <Button
-                  v-if="!rule.sslEnabled || rule.proxyType === 'nginx'"
+                  v-if="!rule.advanced && (!rule.sslEnabled || rule.proxyType === 'nginx')"
                   size="sm"
                   variant="ghost"
                   class="h-7 gap-1.5 text-xs text-green-600 hover:text-green-600"
@@ -459,6 +512,16 @@ onUnmounted(() => {
       </table>
     </div>
   </div>
+
+  <AdvancedProxyEditor
+    v-if="advancedEditor && can('proxy.manage', serverId) && can('secrets.use', serverId)"
+    :server-id="serverId"
+    :initial="advancedEditor.initial"
+    :rule="advancedEditor.rule"
+    :action="advancedEditor.action"
+    @close="advancedEditor = undefined"
+    @saved="appliedAdvanced"
+  />
 
   <Transition
     enter-active-class="transition-opacity duration-150"
