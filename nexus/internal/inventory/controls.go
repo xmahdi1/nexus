@@ -21,6 +21,7 @@ type Policy struct {
 	ServerID         string     `gorm:"primaryKey" json:"-"`
 	ActorID          string     `json:"actorId"`
 	Enabled          bool       `json:"enabled"`
+	PassiveNeighbors bool       `json:"passiveNeighbors"`
 	IntervalMinutes  int        `json:"intervalMinutes"`
 	FreshnessMinutes int        `json:"freshnessMinutes"`
 	RetentionDays    int        `json:"retentionDays"`
@@ -36,11 +37,12 @@ type Policy struct {
 func (Policy) TableName() string { return "inventory_policies" }
 
 type PolicyInput struct {
-	Enabled          bool `json:"enabled"`
-	IntervalMinutes  int  `json:"intervalMinutes"`
-	FreshnessMinutes int  `json:"freshnessMinutes"`
-	RetentionDays    int  `json:"retentionDays"`
-	Revision         int  `json:"revision"`
+	Enabled          bool  `json:"enabled"`
+	PassiveNeighbors *bool `json:"passiveNeighbors"`
+	IntervalMinutes  int   `json:"intervalMinutes"`
+	FreshnessMinutes int   `json:"freshnessMinutes"`
+	RetentionDays    int   `json:"retentionDays"`
+	Revision         int   `json:"revision"`
 }
 
 type SourceResult struct {
@@ -108,9 +110,12 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 		if err != nil {
 			return err
 		}
-		result = Policy{ServerID: server, ActorID: access.User.ID, Enabled: input.Enabled, IntervalMinutes: input.IntervalMinutes,
+		result = Policy{ServerID: server, ActorID: access.User.ID, Enabled: input.Enabled, PassiveNeighbors: old.PassiveNeighbors, IntervalMinutes: input.IntervalMinutes,
 			FreshnessMinutes: input.FreshnessMinutes, RetentionDays: input.RetentionDays, Revision: old.Revision + 1,
 			UpdatedAt: time.Now().UTC()}
+		if input.PassiveNeighbors != nil {
+			result.PassiveNeighbors = *input.PassiveNeighbors
+		}
 		if !policyAuthority(tx, result) {
 			return authorization.ErrDenied
 		}
@@ -125,6 +130,14 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&result).Error; err != nil {
 			return err
 		}
+		if old.PassiveNeighbors && !result.PassiveNeighbors {
+			for _, model := range []any{&Resource{}, &Relationship{}} {
+				if err := tx.Model(model).Where("server_id=? AND source=? AND data_state='fresh'", server, neighborSource).
+					Update("data_state", "stale").Error; err != nil {
+					return err
+				}
+			}
+		}
 		if err := retainHistory(tx, result, result.UpdatedAt); err != nil {
 			return err
 		}
@@ -135,7 +148,7 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 
 func recordSources(tx *gorm.DB, run Run, obs Observation, now time.Time) error {
 	rows := make([]SourceResult, 0, len(collectorSources))
-	for _, source := range collectorSources {
+	for _, source := range registeredSources(obs) {
 		status := "unavailable"
 		if run.Status == "denied" {
 			status = "denied"

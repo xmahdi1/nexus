@@ -33,6 +33,7 @@ function accept(result: InventoryPolicy) {
   policy.value = result;
   draft.value = {
     enabled: result.enabled,
+    passiveNeighbors: result.passiveNeighbors,
     intervalMinutes: result.intervalMinutes,
     freshnessMinutes: result.freshnessMinutes,
     retentionDays: result.retentionDays,
@@ -102,6 +103,10 @@ onUnmounted(() => {
         <label class="flex items-center gap-2 text-sm"
           ><input v-model="draft.enabled" type="checkbox" />Schedule read-only collection for this host</label
         >
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="draft.passiveNeighbors" type="checkbox" />
+          Include addresses already in this host’s network neighbor cache
+        </label>
         <div class="flex flex-wrap gap-4">
           <label class="text-sm"
             >Interval (minutes)<input

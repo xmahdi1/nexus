@@ -133,15 +133,18 @@ try {
     const password = page.getByLabel('Current password', { exact: true });
     await password.fill(process.env.NEXUS_LAB_PASSWORD);
     await recover.and(page.locator(':enabled')).waitFor();
-    const setupResponse = page.waitForResponse(
-      (response) => response.url() === url + '/api/vault/setup' && response.request().method() === 'POST',
-      { timeout: 45_000 },
-    );
+    const isSetup = (request) => request.url() === url + '/api/vault/setup' && request.method() === 'POST';
+    const setupResponse = Promise.race([
+      page.waitForResponse((response) => isSetup(response.request()), { timeout: 45_000 }),
+      page.waitForEvent('requestfailed', { predicate: isSetup, timeout: 45_000 }).then((request) => {
+        assert.fail(`Vault setup request failed (${request.failure()?.errorText})`);
+      }),
+    ]);
     const [file] = await Promise.all([
       page.waitForEvent('download', { timeout: 45_000 }),
       setupResponse.then(async (response) => {
         if (response.ok()) return;
-        const code = (await response.json()).code;
+        const code = (await response.json().catch(() => ({}))).code ?? 'upstream';
         assert.fail(`Vault setup returned ${response.status()} (${String(code)})`);
       }),
       password.press('Enter'),

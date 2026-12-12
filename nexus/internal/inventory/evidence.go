@@ -59,6 +59,8 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 			link.Evidence.Description = "Configured next-hop address; router identity and reachability are unverified."
 		case "uses_configured_upstream":
 			link.Evidence.Description = "Configured proxy destination; backend identity and reachability are unverified."
+		case "cached_neighbor":
+			link.Evidence.Description = "Address in the kernel neighbor cache. The entry may outlive the connection."
 		}
 		run, ok := byRun[link.ServerID+"\x00"+link.LastRunID]
 		if !ok {
@@ -67,7 +69,7 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 		}
 		evidence := &RelationshipRun{ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
 		link.Evidence.Run = evidence
-		if slices.Contains(collectorSources[:], link.Source) {
+		if slices.Contains(collectorSources[:], link.Source) || slices.Contains(proxmoxSources[:], link.Source) || link.Source == neighborSource {
 			if source, ok := bySource[link.ServerID+"\x00"+run.ID+"\x00"+link.Source]; ok {
 				evidence.SourceStatus = source.Status
 				evidence.CollectedAt = &source.CollectedAt

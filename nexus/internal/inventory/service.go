@@ -59,6 +59,8 @@ type Observation struct {
 	DockerImages                                      []DockerImage
 	ProxyRoutes                                       []ProxyRoute
 	ProxyCertificates                                 []ProxyCertificate
+	Proxmox                                           proxmoxObservation
+	Neighbors                                         neighborObservation
 	NginxOK, CaddyOK, NginxTLSOK, CaddyTLSOK          bool
 	ServicesOK                                        bool
 	HostOK, DockerOK, SocketsOK                       bool
@@ -260,10 +262,25 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 			run.Status = "denied"
 			run.Warning = "Collector authority was revoked."
 		} else if collectErr == nil && observation.HostOK {
+			if observation.Neighbors.Revision != 0 {
+				policy, err := collectionPolicy(tx, server)
+				if err != nil {
+					return err
+				}
+				if !policy.PassiveNeighbors || policy.Revision != observation.Neighbors.Revision {
+					observation.Neighbors = neighborObservation{Revision: observation.Neighbors.Revision}
+				}
+			}
+			if observation.Proxmox.Profile != "" {
+				var count int64
+				if err := tx.Model(&proxmoxProfile{}).Where("id=? AND server_id=?", observation.Proxmox.Profile, server).Count(&count).Error; err != nil || count != 1 {
+					observation.Proxmox = proxmoxObservation{Profile: observation.Proxmox.Profile}
+				}
+			}
 			run.Status = "succeeded"
 			run.Warning = ""
 			var unavailable []string
-			for _, source := range collectorSources {
+			for _, source := range registeredSources(observation) {
 				if !collectorAvailable(source, observation) {
 					unavailable = append(unavailable, source)
 				}
@@ -322,7 +339,8 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.Interfaces) > maxInterfaces || len(obs.Addresses) > maxAddresses || len(obs.Routes) > 2*maxRoutes ||
 		len(obs.BlockDevices) > maxBlockDevices || len(obs.Mounts) > maxMounts || len(obs.Resolvers) > maxResolvers ||
 		len(obs.DockerNetworks) > maxDockerObjects || len(obs.DockerVolumes) > maxDockerObjects || len(obs.DockerImages) > maxDockerObjects ||
-		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates {
+		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates ||
+		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows {
 		return errors.New("observation limit exceeded")
 	}
 	seen := map[string]bool{}
@@ -531,6 +549,20 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 	for _, certificate := range obs.ProxyCertificates {
 		if err := put("tls_certificate", certificate.key(), certificate.name(), certificate.source(), certificate, func(id string) any {
 			return &proxyCertificateRow{ResourceID: id, ProxyCertificate: certificate}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, row := range obs.Neighbors.Rows {
+		if err := put("network_neighbor", row.key(), row.Address, neighborSource, row, func(id string) any {
+			return &networkNeighborRow{ResourceID: id, NetworkNeighbor: row}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, resource := range obs.Proxmox.Resources {
+		if err := put("proxmox_"+resource.ObjectType, resource.key(), resource.label(), resource.source(), resource, func(id string) any {
+			return &proxmoxResourceRow{ResourceID: id, ProxmoxResource: resource}
 		}); err != nil {
 			return err
 		}

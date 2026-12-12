@@ -5,6 +5,7 @@ import { can } from '@/lib/auth';
 import Button from './ui/Button.vue';
 import InventoryDocumentation from './InventoryDocumentation.vue';
 import InventoryControls from './InventoryControls.vue';
+import ProxmoxInventorySettings from './ProxmoxInventorySettings.vue';
 const props = defineProps<{ serverId: string }>();
 type Item = {
   id: string;
@@ -153,6 +154,7 @@ function properties(item: Item) {
     port: ['protocol', 'address', 'port', 'targetPort', 'exposure'],
     interface: ['mtu', 'state'],
     address: ['interfaceName', 'scope'],
+    network_neighbor: ['interfaceName', 'state'],
     route: ['family', 'gateway', 'interfaceName', 'metric', 'type', 'weight', 'nextHopId'],
     block_device: ['type', 'deviceNumber', 'sizeBytes', 'readOnly'],
     mount: ['filesystemType', 'deviceNumber'],
@@ -161,6 +163,10 @@ function properties(item: Item) {
     docker_volume: ['driver', 'scope'],
     docker_image: ['id', 'references'],
     proxy_route: ['engine', 'host', 'port', 'path', 'match', 'tls', 'upstreams'],
+    proxmox_node: ['state', 'cpus', 'memoryBytes'],
+    proxmox_qemu: ['node', 'guestId', 'state', 'cpus', 'memoryBytes', 'capacityBytes'],
+    proxmox_lxc: ['node', 'guestId', 'state', 'cpus', 'memoryBytes', 'capacityBytes'],
+    proxmox_storage: ['node', 'state', 'driver', 'capacityBytes', 'usedBytes', 'shared'],
     tls_certificate: [
       'engine',
       'host',
@@ -222,6 +228,7 @@ onUnmounted(() => {
       Incomplete collectors preserve unconfirmed data.
     </p>
     <InventoryControls :server-id="serverId" @saved="refresh" />
+    <ProxmoxInventorySettings :server-id="serverId" @saved="refresh" />
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <p v-if="!loading && !items.length" class="text-sm">
       No observations yet. An authorized administrator can collect this host's inventory.

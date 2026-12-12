@@ -1747,6 +1747,8 @@ try {
   await ownerPage.getByLabel('Inventory server', { exact: true }).selectOption('dev');
   await ownerPage.getByRole('heading', { name: 'Fixture dev', exact: true }).waitFor();
   const collectionControls = ownerPage.getByRole('region', { name: 'Collection settings', exact: true });
+  const passiveNeighbors = collectionControls.getByLabel(/Include addresses already in this host/);
+  await passiveNeighbors.check();
   await collectionControls.getByLabel('Interval (minutes)', { exact: true }).fill('10');
   await collectionControls.getByLabel('Freshness (minutes)', { exact: true }).fill('30');
   const policySaved = ownerPage.waitForResponse(
@@ -1775,6 +1777,20 @@ try {
     await viewerPage.getByRole('button', { name: 'Save collection settings', exact: true }).count(),
     0,
   );
+  assert.equal(await passiveNeighbors.isChecked(), true);
+  const proxmox = ownerPage.getByRole('region', { name: 'Proxmox collection', exact: true });
+  await proxmox.getByRole('button', { name: 'Proxmox settings', exact: true }).click();
+  await proxmox.getByLabel('Include other nodes in this Proxmox cluster').check();
+  await proxmox.getByLabel('Name on the TLS certificate').fill('pve.example.test');
+  await proxmox.getByLabel('API token ID').fill('nexus@pve!fixture');
+  const proxmoxSecret = proxmox.getByLabel('API token secret');
+  await proxmoxSecret.fill('01234567-89ab-cdef-0123-456789abcdef');
+  await proxmox.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await proxmox.getByRole('button', { name: 'Disconnect', exact: true }).waitFor();
+  assert.equal(await proxmoxSecret.inputValue(), '');
+  ownerPage.once('dialog', (dialog) => dialog.accept());
+  await proxmox.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await proxmox.getByRole('button', { name: 'Save connection', exact: true }).waitFor();
   const infraDocs = ownerPage.getByRole('region', { name: 'Infrastructure documentation' });
   await infraDocs.getByRole('button', { name: 'Generate report', exact: true }).click();
   await infraDocs.getByLabel('Manual notes').fill('Restart only during the maintenance window.');

@@ -71,6 +71,8 @@ var schemaMigrations = []migration{
 	{54, "release_lineage", migrations.ReleaseLineage},
 	{55, "app_config_revisions", migrations.AppConfigRevisions},
 	{56, "advanced_proxy_rules", migrations.AdvancedProxyRules},
+	{57, "proxmox_inventory", migrations.ProxmoxInventory},
+	{58, "passive_network_inventory", migrations.PassiveNetworkInventory},
 }
 
 type schemaMigration struct {

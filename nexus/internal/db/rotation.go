@@ -213,6 +213,13 @@ func rewrapSecret(field secretField, oldKey, newKey []byte, id, extra, value str
 		}
 		defer clear(data)
 		return nexuscrypto.EncryptDeploymentVariables(newKey, id, extra, data)
+	case "proxmox":
+		data, err := nexuscrypto.DecryptProxmoxToken(oldKey, id, extra, value)
+		if err != nil {
+			return "", err
+		}
+		defer clear(data)
+		return nexuscrypto.EncryptProxmoxToken(newKey, id, extra, data)
 	default:
 		data, err := nexuscrypto.Decrypt(oldKey, value)
 		if err != nil {

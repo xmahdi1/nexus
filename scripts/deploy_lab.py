@@ -245,8 +245,17 @@ def first_run(installation, env):
                         ):
                             self.send_error(403)
                             return
+                    # The runtime allows 18 seconds for Vault bootstrap. Give
+                    # the application time to return its actual result.
+                    vault_operation = self.command == "POST" and self.path in {
+                        "/api/vault/setup",
+                        "/api/vault/snapshot",
+                        "/api/vault/restore",
+                    }
                     connection = http.client.HTTPConnection(
-                        "127.0.0.1", int(upstream["HostPort"]), timeout=10
+                        "127.0.0.1",
+                        int(upstream["HostPort"]),
+                        timeout=25 if vault_operation else 10,
                     )
                     headers = {
                         k: v
@@ -265,22 +274,24 @@ def first_run(installation, env):
                         connection.request(self.command, self.path, body or None, headers)
                         response = connection.getresponse()
                         data = response.read()
-                        self.send_response(response.status)
-                        for k, v in response.getheaders():
-                            if k.lower() not in (
-                                "connection",
-                                "transfer-encoding",
-                                "content-length",
-                            ):
-                                self.send_header(k, v)
-                        self.send_header("Content-Length", str(len(data)))
-                        self.end_headers()
-                        try:
-                            self.wfile.write(data)
-                        except (BrokenPipeError, ConnectionResetError):
-                            pass
+                    except TimeoutError:
+                        self.send_error(504, "Fixture upstream timed out")
+                        return
+                    except (OSError, http.client.HTTPException):
+                        self.send_error(502, "Fixture upstream closed the connection")
+                        return
                     finally:
                         connection.close()
+                    self.send_response(response.status)
+                    for k, v in response.getheaders():
+                        if k.lower() not in ("connection", "transfer-encoding", "content-length"):
+                            self.send_header(k, v)
+                    self.send_header("Content-Length", str(len(data)))
+                    try:
+                        self.end_headers()
+                        self.wfile.write(data)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
 
                 do_GET = forward
                 do_POST = forward

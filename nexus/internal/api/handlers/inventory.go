@@ -23,6 +23,43 @@ import (
 type InventoryHandler struct {
 	enabled bool
 	service *inventory.Service
+	key     []byte
+}
+
+func (h *InventoryHandler) InfrastructureMap(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
+		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
+		return
+	}
+	access, ok := auth.FromContext(r.Context())
+	if !ok || !access.AuthorizedNow() {
+		writeErr(w, "Inventory access revoked.", "forbidden", 403)
+		return
+	}
+	query := r.URL.Query()
+	depth, err := strconv.Atoi(query.Get("depth"))
+	addresses, format := query.Get("addresses"), query.Get("format")
+	if err != nil || (addresses != "" && addresses != "true") || (format != "" && format != "markdown") {
+		writeErr(w, "Choose a map depth from 1 to 5.", "bad_request", 400)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	page, err := h.service.InfrastructureMap(ctx, access.User.ID, chi.URLParam(r, "id"), chi.URLParam(r, "resource"),
+		inventory.MapOptions{Depth: depth, FollowIPs: addresses == "true", Report: format == "markdown"})
+	switch {
+	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
+		writeErr(w, "Inventory access revoked.", "forbidden", 403)
+	case errors.Is(err, inventory.ErrPage):
+		writeErr(w, "Choose a map depth from 1 to 5.", "bad_request", 400)
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		writeErr(w, "Inventory resource unavailable.", "not_found", 404)
+	case err != nil:
+		writeErr(w, "Infrastructure map unavailable.", "inventory_unavailable", 503)
+	default:
+		writeJSON(w, page, 200)
+	}
 }
 
 func (h *InventoryHandler) Explorer(w http.ResponseWriter, r *http.Request) {
@@ -206,12 +243,52 @@ func (h *InventoryHandler) page(w http.ResponseWriter, r *http.Request, history 
 func NewInventoryHandler(db *gorm.DB, cfg *config.Config, pool *nexusssh.Pool) *InventoryHandler {
 	return &InventoryHandler{
 		enabled: cfg.InventoryEnabled,
+		key:     cfg.EncryptionKey,
 		service: &inventory.Service{
 			DB: db, Sessions: auth.NewService(db, cfg),
 			EnabledDefault:           &cfg.InventoryEnabled,
 			AutomationEnabledDefault: cfg.AutomationEnabled,
 			Adapter:                  &inventory.SSHAdapter{DB: db, Key: cfg.EncryptionKey, Pool: pool},
 		},
+	}
+}
+func (h *InventoryHandler) Proxmox(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
+		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
+		return
+	}
+	access, _ := auth.FromContext(r.Context())
+	server := chi.URLParam(r, "id")
+	var result inventory.ProxmoxProfileView
+	var err error
+	if r.Method == http.MethodGet {
+		result, err = h.service.ProxmoxProfile(access, server)
+	} else {
+		var input inventory.ProxmoxSettings
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+			writeErr(w, "Invalid Proxmox settings.", "bad_request", 400)
+			return
+		}
+		var edit *inventory.ProxmoxSettings
+		if r.Method == http.MethodPut {
+			edit = &input
+		}
+		result, err = h.service.ChangeProxmox(access, server, edit, h.key, input.Revision)
+	}
+	switch {
+	case errors.Is(err, authorization.ErrDenied):
+		writeErr(w, "Proxmox configuration access is required.", "forbidden", 403)
+	case errors.Is(err, inventory.ErrProxmoxProfile):
+		writeErr(w, "Check the node, TLS name, CA certificate and API token.", "bad_request", 400)
+	case errors.Is(err, inventory.ErrProxmoxChanged):
+		writeErr(w, "Proxmox settings changed. Reload them before saving.", "stale", 409)
+	case err != nil:
+		writeErr(w, "Proxmox settings are unavailable.", "inventory_unavailable", 503)
+	default:
+		writeJSON(w, result, 200)
 	}
 }
 func (h *InventoryHandler) Policy(w http.ResponseWriter, r *http.Request) {
