@@ -19,6 +19,7 @@ import { api } from '@/lib/api';
 import { can } from '@/lib/auth';
 import RunnerSetup from '@/components/RunnerSetup.vue';
 import CodeTextEditor from '@/components/CodeTextEditor.vue';
+import AppConfigSettings from '@/components/AppConfigSettings.vue';
 import type { AppInstall, AppInstallPreview, AppTemplate, TemplateVar, DeployedApp } from '@/lib/api';
 import { textDiff } from '@/lib/text-diff';
 import Button from '@/components/ui/Button.vue';
@@ -27,6 +28,7 @@ import Label from '@/components/ui/Label.vue';
 import { useConfirm } from '@/composables/useConfirm';
 
 const showRunner = ref(false);
+const configuredApp = ref<DeployedApp>();
 const props = defineProps<{ serverId: string; catalog: boolean }>();
 const { confirm } = useConfirm();
 const canDeploy = computed(
@@ -564,7 +566,15 @@ onUnmounted(() => {
               <td class="px-4 py-3 text-xs text-muted-foreground hidden sm:table-cell">
                 {{ new Date(app.deployedAt).toLocaleDateString() }}
               </td>
-              <td class="px-4 py-3 text-right">
+              <td class="px-4 py-3 text-right whitespace-nowrap">
+                <Button
+                  v-if="canAdvanced && app.templateId !== 'vault'"
+                  size="sm"
+                  variant="ghost"
+                  @click="configuredApp = app"
+                >
+                  Settings
+                </Button>
                 <Button
                   v-if="canDeploy"
                   size="icon"
@@ -581,6 +591,14 @@ onUnmounted(() => {
       </div>
     </div>
   </div>
+
+  <AppConfigSettings
+    v-if="configuredApp && canAdvanced"
+    :key="configuredApp.id"
+    :server-id="serverId"
+    :app="configuredApp"
+    @close="configuredApp = undefined"
+  />
 
   <Transition
     enter-active-class="transition-opacity duration-150"

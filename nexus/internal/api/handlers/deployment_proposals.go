@@ -43,6 +43,8 @@ type deploymentPolicy struct {
 	Environment           string                      `json:"environment"`
 	RequireHealth         bool                        `json:"requireHealth"`
 	RequireAttestation    bool                        `json:"requireAttestation"`
+	NeedsConfigReview     bool                        `json:"-"`
+	ConfigDigest          string                      `json:"-"`
 }
 
 type deploymentProposal struct {
@@ -221,13 +223,13 @@ func (h *DeploymentProposalsHandler) Serve(w http.ResponseWriter, r *http.Reques
 				Proposals     []deploymentProposal `json:"proposals"`
 				ReviewerIDs   map[string]string    `json:"userNames"`
 				Pipeline      appPipelineDraft     `json:"pipeline"`
-			}{policy, policy.Revision != 0 && app.ComposePath != policy.ComposePath, proposals, deploymentUserNames(tx, proposals), pipeline}
+			}{policy, policy.NeedsConfigReview || (policy.Revision != 0 && app.ComposePath != policy.ComposePath), proposals, deploymentUserNames(tx, proposals), pipeline}
 			return nil
 		case r.Method == http.MethodPut:
 			if !grants.Check(access.User.ID, "settings.manage", "") {
 				return authorization.ErrDenied
 			}
-			if settings.Revision != policy.Revision || app.ComposePath == "" {
+			if settings.Revision != policy.Revision || app.ComposePath == "" || (policy.NeedsConfigReview && policy.ConfigDigest != settings.ComposeRevision) {
 				return errDeploymentChanged
 			}
 			requireSecond := policy.RequireSecondReviewer
@@ -347,7 +349,7 @@ func submitDeploymentProposal(tx *gorm.DB, app models.DeployedApp, policy deploy
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return proposal, err
 	}
-	if policy.Revision != input.PolicyRevision || app.ComposePath != policy.ComposePath || app.ComposePath == "" {
+	if policy.NeedsConfigReview || policy.Revision != input.PolicyRevision || app.ComposePath != policy.ComposePath || app.ComposePath == "" {
 		return proposal, errDeploymentChanged
 	}
 	repository, digest, ok := strings.Cut(input.Image, "@")

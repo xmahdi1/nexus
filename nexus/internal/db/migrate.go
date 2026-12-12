@@ -69,6 +69,7 @@ var schemaMigrations = []migration{
 	{52, "github_deployment_proposals", migrations.GitHubDeploymentProposals},
 	{53, "app_pipeline_drafts", migrations.AppPipelineDrafts},
 	{54, "release_lineage", migrations.ReleaseLineage},
+	{55, "app_config_revisions", migrations.AppConfigRevisions},
 }
 
 type schemaMigration struct {

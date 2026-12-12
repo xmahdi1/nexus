@@ -69,6 +69,7 @@ func (s *Service) approvedRelease(tx *gorm.DB, server, app, proposal string, req
 	query := tx.Table("deployment_proposals AS p").Select("p.app_id,p.compose_path,p.service,p.compose_revision,p.image,p.approved_at,p.approved_by,p.submitted_by,p.expires_at,p.require_second_reviewer,p.github_run_id,p.github_commit,p.source_kind,p.source_proposal_id,d.repository,p.require_health,p.require_attestation,d.github_repository,d.github_repository_id,d.github_workflow,d.github_branch").
 		Joins("JOIN deployment_policies d ON d.app_id=p.app_id AND d.revision=p.policy_revision AND d.compose_path=p.compose_path AND d.compose_revision=p.compose_revision AND d.service=p.service").
 		Joins("JOIN deployed_apps a ON a.id=p.app_id AND a.server_id=p.server_id AND a.compose_path=p.compose_path").
+		Where("d.needs_config_review=0 AND NOT EXISTS (SELECT 1 FROM app_config_revisions ar WHERE ar.app_id=p.app_id AND ar.state='pending')").
 		Where("p.id=? AND p.server_id=?", proposal, server)
 	if app != "" {
 		query = query.Where("p.app_id=?", app)

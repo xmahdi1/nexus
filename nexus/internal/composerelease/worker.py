@@ -1,6 +1,7 @@
 """Fixed Compose release worker. Only validated release metadata arrives on stdin."""
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -27,6 +28,7 @@ ALTERNATES = (
 )
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 LIMIT = 64 << 10
+project_lock = None
 IMAGE = re.compile(r"[a-z0-9][a-z0-9._:/-]{1,254}@sha256:[a-f0-9]{64}")
 SHA = re.compile(r"sha256:[a-f0-9]{64}")
 SERVICE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}")
@@ -55,6 +57,16 @@ def open_project(directory):
         os.close(descriptor)
 
 
+def lock_project(project):
+    descriptor = os.dup(project)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(descriptor)
+        raise ReleaseError("Compose project is busy") from None
+    return descriptor
+
+
 def read_file(project, name, optional=False):
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=project)
@@ -79,6 +91,7 @@ def docker(args, timeout=20, capture=True):
         text=True,
         stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        pass_fds=() if project_lock is None else (project_lock,),
         timeout=timeout,
     ).stdout
 
@@ -93,7 +106,7 @@ def container(compose, service, directory):
             "--type",
             "container",
             "--format",
-            "{{.Image}} {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} "
+            '{{.Image}} {{.State.Running}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}} '
             '{{index .Config.Labels "com.docker.compose.project.working_dir"}}',
             ids[0],
         ]
@@ -189,7 +202,7 @@ def managed_override(raw):
     return data
 
 
-def write_override(project, data):
+def write_project_file(project, name, data):
     temporary = ".nexus-release-" + os.urandom(8).hex()
     descriptor = os.open(
         temporary,
@@ -202,7 +215,7 @@ def write_override(project, data):
             target.write(data)
             target.flush()
             os.fsync(target.fileno())
-        os.replace(temporary, OVERRIDE, src_dir_fd=project, dst_dir_fd=project)
+        os.replace(temporary, name, src_dir_fd=project, dst_dir_fd=project)
         os.fsync(project)
     finally:
         try:
@@ -313,7 +326,7 @@ def apply(project, request, recipe):
             or read_file(project, OVERRIDE, optional=True) != old_override
         ):
             raise ReleaseError("Compose files changed before saving the override")
-        write_override(project, payload)
+        write_project_file(project, OVERRIDE, payload)
         print(
             "Approved image verified. "
             + (
@@ -325,10 +338,21 @@ def apply(project, request, recipe):
 
 
 def main():
-    request = json.loads(sys.stdin.buffer.read(4096))
+    global project_lock
+    mode = sys.argv[1]
+    request = json.loads(
+        sys.stdin.buffer.read(512 * 1024 if mode.startswith("config-") else 4096)
+    )
     with_project = open_project(request["directory"])
+    lock = None
     try:
+        if mode.startswith("config-") or mode == "apply":
+            lock = lock_project(with_project)
+            project_lock = lock
         recipe = read_file(with_project, RECIPE)
+        if mode.startswith("config-"):
+            config_operation(with_project, request, recipe, mode)
+            return
         if sys.argv[1] == "inspect":
             check_recipe_files(with_project)
             managed_override(read_file(with_project, OVERRIDE, optional=True))
@@ -345,6 +369,9 @@ def main():
         else:
             raise ReleaseError("invalid mode")
     finally:
+        project_lock = None
+        if lock is not None:
+            os.close(lock)
         os.close(with_project)
 
 

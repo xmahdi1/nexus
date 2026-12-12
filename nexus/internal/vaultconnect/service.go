@@ -175,6 +175,13 @@ func (s *Service) attach(ctx context.Context, row models.ManagedVaultConnection,
 	defer s.finish(id)
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var count int64
+		if row.ComposeAppID != "" {
+			if err := tx.Model(&models.DeployedApp{}).
+				Where("id=? AND server_id=? AND status <> 'removing' AND NOT EXISTS (SELECT 1 FROM app_config_revisions WHERE app_id=? AND state='pending')",
+					row.ComposeAppID, row.ServerID, row.ComposeAppID).Count(&count).Error; err != nil || count != 1 {
+				return ErrConflict
+			}
+		}
 		if err := tx.Model(&models.ManagedVaultConnection{}).Where("revoked_at IS NULL").Count(&count).Error; err != nil {
 			return err
 		}

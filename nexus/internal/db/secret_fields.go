@@ -37,6 +37,7 @@ var secretFields = []secretField{
 	{"auth_challenges", "token_hash", "secret_enc", "", "legacy"},
 	{"account_reset_enrollments", "token_hash", "secret_enc", "", "legacy"},
 	{"deployed_apps", "id", "vars_enc", "server_id", "deployment"},
+	{"app_config_revisions", "id", "snapshot_enc", "server_id", "deployment"},
 	{"custom_templates", "id", "definition_enc", "", "template"},
 	{"supervised_runs", "id", "output_enc", "server_id", "job"},
 }

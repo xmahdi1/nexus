@@ -1514,6 +1514,58 @@ try {
   await ownerPage.unroute(installPath);
   console.log('Advanced install preview, redaction, invalidation and confirmation passed.');
 
+  const configPath = '**/api/servers/dev/apps/preview-fixture/config';
+  const configReview = '2200000000.' + 'b'.repeat(64);
+  let savedSettings = 0;
+  await ownerPage.route(configPath, (route) =>
+    route.fulfill({
+      json: {
+        services: ['postgres'],
+        history: savedSettings
+          ? [{ id: 'revision', service: 'postgres', state: 'applied', createdAt: new Date().toISOString() }]
+          : [],
+        pending: null,
+        stored: ['DB_PASSWORD'],
+        bindings: {},
+        canRollback: true,
+      },
+    }),
+  );
+  await ownerPage.route(configPath + '/preview', (route) =>
+    route.fulfill({
+      json: { before: 'mem_limit: original', after: 'mem_limit: 128m', review: configReview },
+    }),
+  );
+  await ownerPage.route(configPath + '/apply', (route) => {
+    const body = route.request().postDataJSON();
+    assert.equal(body.service, 'postgres');
+    assert.equal(body.overrides, 'mem_limit: 128m');
+    assert.equal(body.review, configReview);
+    savedSettings++;
+    return route.fulfill({ json: { id: 'revision', state: 'applied' } });
+  });
+  await ownerPage
+    .getByRole('row', { name: /reviewed-database-next/ })
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  const settings = ownerPage.getByRole('dialog', { name: 'Settings for reviewed-database-next' });
+  const patch = settings.getByRole('textbox', { name: 'Configuration overrides' });
+  await patch.click();
+  await ownerPage.keyboard.insertText('mem_limit: 128m');
+  await settings.getByRole('button', { name: 'Preview changes' }).click();
+  assert.match(await settings.getByLabel('Configuration changes').textContent(), /128m/);
+  await settings.getByRole('button', { name: 'Apply changes' }).click();
+  assert.equal(savedSettings, 0);
+  await ownerPage.getByRole('alertdialog').getByRole('button', { name: 'Apply', exact: true }).click();
+  await settings.getByText('Service configuration applied.', { exact: true }).waitFor();
+  assert.equal(savedSettings, 1);
+  await settings.getByText('Configuration history', { exact: true }).click();
+  await settings.getByRole('button', { name: 'Restore previous' }).click();
+  await settings.getByText(/Restore the configuration before/).waitFor();
+  await settings.getByRole('button', { name: 'Close settings' }).click();
+  for (const route of [configPath, configPath + '/preview', configPath + '/apply'])
+    await ownerPage.unroute(route);
+
   const credentialBudgetStarted = Date.now();
   const invite = await api(owner, '/users/invitations', {
     username: 'viewer',
