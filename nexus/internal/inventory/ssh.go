@@ -84,6 +84,7 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	if a.DB.WithContext(ctx).First(&proxmox, "server_id=?", serverID).Error == nil {
 		obs.Proxmox.Profile = proxmox.ID
 		obs.Proxmox.Topology = proxmox.GuestTopology
+		obs.Proxmox.Snapshots = proxmox.GuestSnapshots
 	}
 	key, err := nexuscrypto.Decrypt(a.Key, server.PrivateKeyEnc)
 	if err != nil {

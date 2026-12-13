@@ -65,6 +65,8 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 			link.Evidence.Description = "Configured in Proxmox. Guest reachability and physical connections are unverified."
 		case "has_proxmox_disk", "configured_proxmox_storage":
 			link.Evidence.Description = "Configured in Proxmox. Storage contents and availability are unverified."
+		case "has_proxmox_snapshot", "proxmox_snapshot_parent":
+			link.Evidence.Description = "Snapshot and ancestry reported by the Proxmox API."
 		}
 		run, ok := byRun[link.ServerID+"\x00"+link.LastRunID]
 		if !ok {
@@ -74,7 +76,7 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 		evidence := &RelationshipRun{ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
 		link.Evidence.Run = evidence
 		if slices.Contains(collectorSources[:], link.Source) || slices.Contains(proxmoxSources[:], link.Source) ||
-			link.Source == neighborSource || link.Source == proxmoxTopologySource {
+			link.Source == neighborSource || link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource {
 			if source, ok := bySource[link.ServerID+"\x00"+run.ID+"\x00"+link.Source]; ok {
 				evidence.SourceStatus = source.Status
 				evidence.CollectedAt = &source.CollectedAt

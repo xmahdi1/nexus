@@ -200,6 +200,7 @@ func renderDocument(report Document) string {
 		"proxmox_lxc": "Proxmox containers", "proxmox_storage": "Proxmox storage",
 		"proxmox_nic": "Proxmox guest NICs", "proxmox_disk": "Proxmox guest drives",
 		"proxmox_bridge":   "Proxmox bridge references",
+		"proxmox_snapshot": "Proxmox guest snapshots",
 		"network_neighbor": "Cached network neighbors",
 	}
 	lastKind := ""
@@ -290,6 +291,22 @@ func documentFacts(facts any) string {
 	case ProxyUpstream:
 		return v.Engine + " configured destination; backend identity and reachability unverified"
 	case ProxmoxResource:
+		if v.ObjectType == "snapshot" {
+			facts := fmt.Sprintf("Guest %d on %s, %s", v.GuestID, v.Node, v.State)
+			if v.SnapshotTime != 0 {
+				facts += ", created " + time.Unix(v.SnapshotTime, 0).UTC().Format(time.RFC3339)
+			}
+			if v.SnapshotParent != "" {
+				facts += ", parent " + v.SnapshotParent
+			}
+			if v.SnapshotBase {
+				facts += ", current guest base"
+			}
+			if v.SnapshotMemory {
+				facts += ", includes VM memory"
+			}
+			return facts
+		}
 		if v.Slot != "" {
 			facts := fmt.Sprintf("Guest %d on %s, slot %s", v.GuestID, v.Node, v.Slot)
 			if v.Target != "" {

@@ -80,6 +80,9 @@ func registeredSources(obs Observation) []string {
 		if obs.Proxmox.Topology {
 			sources = append(sources, proxmoxTopologySource)
 		}
+		if obs.Proxmox.Snapshots {
+			sources = append(sources, proxmoxSnapshotSource)
+		}
 	}
 	if obs.Neighbors.Revision != 0 {
 		sources = append(sources, neighborSource)
@@ -125,7 +128,7 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.NginxTLSOK
 	case caddyTLSSource:
 		return obs.CaddyTLSOK
-	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage", proxmoxTopologySource:
+	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage", proxmoxTopologySource, proxmoxSnapshotSource:
 		return obs.Proxmox.Complete[source]
 	default:
 		return false
@@ -210,7 +213,7 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row proxyCertificateRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxyCertificate, err
-	case "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge":
+	case "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge", "proxmox_snapshot":
 		var row proxmoxResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxmoxResource, err
