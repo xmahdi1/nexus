@@ -159,6 +159,7 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 		text("Proxmox slot", row.Slot)
 		text("Proxmox configured target", row.Target)
 		text("Proxmox snapshot parent", row.SnapshotParent)
+		text("Proxmox guest UID", row.GuestUID)
 		if row.VLAN != 0 {
 			text("Proxmox VLAN", strconv.Itoa(row.VLAN))
 		}

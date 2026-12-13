@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/xmahdi1/nexus/internal/authorization"
 	"github.com/xmahdi1/nexus/internal/config"
 	"github.com/xmahdi1/nexus/internal/crypto"
 	"github.com/xmahdi1/nexus/internal/inventory"
@@ -44,6 +46,54 @@ func TestInfrastructureMapScopeAndExport(t *testing.T) {
 		!strings.Contains(page.Markdown, "host-2") || strings.Contains(result.Body.String(), "prod") {
 		t.Fatal("export scope", result.Code, result.Body.String())
 	}
+}
+
+func TestInfrastructureMapProxmoxMatchesRespectReadAndExportScopes(t *testing.T) {
+	database, _, cookie, actor := rbacFixture(t, "admin", "server", "dev")
+	router := NewRouter(database, &config.Config{InventoryEnabled: true}, nil, nil)
+	root := impactFixtureResource(t, database, 1, "dev", "proxmox_qemu", "fresh")
+	peer := impactFixtureResource(t, database, 2, "prod", "proxmox_qemu", "fresh")
+	for server, id := range map[string]string{"dev": root, "prod": peer} {
+		if err := database.Exec(`INSERT INTO proxmox_inventory_profiles(id,server_id,node,cluster_scope,tls_name,ca_pem,token_enc,created_at)
+			VALUES(?,?, 'pve-one',0,'pve.example.test','','',CURRENT_TIMESTAMP)`, "profile-"+server, server).Error; err != nil {
+			t.Fatal(err)
+		}
+		row := struct {
+			ResourceID string
+			inventory.ProxmoxResource
+		}{ResourceID: id, ProxmoxResource: inventory.ProxmoxResource{
+			Node: "pve-one", ObjectType: "qemu", Name: "fixture", GuestID: 200, State: "running",
+			GuestUID: "abcdefghijklmnopqrst", GuestRegistrationMS: 1760000000123,
+		}}
+		if err := database.Table("inventory_proxmox_resources").Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/api/servers/dev/inventory/resources/" + root + "/map?depth=3"
+	readMap := func(query string, matches bool) {
+		t.Helper()
+		result := policyRequest(router, cookie, "GET", path+query, "")
+		want := 1
+		if matches {
+			want = 2
+		}
+		var page inventory.InfrastructureMap
+		if result.Code != 200 || json.Unmarshal(result.Body.Bytes(), &page) != nil ||
+			len(page.Resources) != want || strings.Contains(result.Body.String(), "name-prod") != matches ||
+			(matches && (len(page.Links) != 1 || !page.Links[0].ProxmoxMatch)) {
+			t.Fatal(result.Code, result.Body.String())
+		}
+	}
+	readMap("&proxmox=true", false)
+	if err := database.Create(&authorization.Grant{
+		ID: "peer-read", PrincipalID: actor, PrincipalKind: "user", RoleID: "viewer",
+		ScopeType: "server", ScopeID: "prod", CreatedBy: "fixture", CreatedAt: time.Now().UTC(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	readMap("", false)
+	readMap("&proxmox=true", true)
+	readMap("&proxmox=true&format=markdown", false)
 }
 
 func TestProxmoxProfileScopeEncryptionAndRevision(t *testing.T) {

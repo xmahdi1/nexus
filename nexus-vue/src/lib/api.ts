@@ -558,6 +558,7 @@ export interface InfrastructureMap {
     source: string;
     state: string;
     addressOnly?: boolean;
+    proxmoxMatch?: boolean;
   }[];
   limited: boolean;
   addressLimited: boolean;
@@ -2063,9 +2064,17 @@ export const api = {
         'GET',
         `/servers/${encodeURIComponent(server)}/inventory/resources/${encodeURIComponent(resource)}/impact?${new URLSearchParams({ after, limit: '50' })}`,
       ),
-    map: (server: string, resource: string, depth: number, addresses: boolean, report = false) => {
+    map: (
+      server: string,
+      resource: string,
+      depth: number,
+      addresses: boolean,
+      report = false,
+      proxmox = false,
+    ) => {
       const query = new URLSearchParams({ depth: String(depth) });
       if (addresses) query.set('addresses', 'true');
+      if (proxmox) query.set('proxmox', 'true');
       if (report) query.set('format', 'markdown');
       return request<InfrastructureMap>(
         'GET',

@@ -39,15 +39,16 @@ func (h *InventoryHandler) InfrastructureMap(w http.ResponseWriter, r *http.Requ
 	}
 	query := r.URL.Query()
 	depth, err := strconv.Atoi(query.Get("depth"))
-	addresses, format := query.Get("addresses"), query.Get("format")
-	if err != nil || (addresses != "" && addresses != "true") || (format != "" && format != "markdown") {
+	addresses, proxmox, format := query.Get("addresses"), query.Get("proxmox"), query.Get("format")
+	if err != nil || (addresses != "" && addresses != "true") || (proxmox != "" && proxmox != "true") ||
+		(format != "" && format != "markdown") {
 		writeErr(w, "Choose a map depth from 1 to 5.", "bad_request", 400)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	page, err := h.service.InfrastructureMap(ctx, access.User.ID, chi.URLParam(r, "id"), chi.URLParam(r, "resource"),
-		inventory.MapOptions{Depth: depth, FollowIPs: addresses == "true", Report: format == "markdown"})
+		inventory.MapOptions{Depth: depth, FollowIPs: addresses == "true", FollowProxmoxIDs: proxmox == "true", Report: format == "markdown"})
 	switch {
 	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
 		writeErr(w, "Inventory access revoked.", "forbidden", 403)

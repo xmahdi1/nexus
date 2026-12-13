@@ -39,7 +39,7 @@ func TestProxmoxClusterUsesOneVerifiedEndpointAndStableGuestIdentity(t *testing.
 		case "node":
 			fmt.Fprint(w, `{"data":[{"type":"node","node":"pve-one","status":"online","maxcpu":12},{"type":"node","node":"pve-two","status":"offline"}]}`)
 		case "vm":
-			fmt.Fprint(w, `{"data":[{"type":"qemu","node":"pve-two","vmid":200,"status":"running","name":"media"},{"type":"lxc","node":"pve-one","vmid":201,"status":"running","name":"`+escaped+`"}]}`)
+			fmt.Fprint(w, `{"data":[{"type":"qemu","node":"pve-two","vmid":200,"status":"running","name":"media","uid":"abcdefghijklmnopqrst","rtime":1760000000123},{"type":"lxc","node":"pve-one","vmid":201,"status":"running","name":"`+escaped+`"},{"type":"lxc","node":"pve-two","vmid":202,"status":"running","name":"legacy","uid":{"invalid":true},"rtime":false}]}`)
 		case "storage":
 			http.Redirect(w, r, "/redirect-forbidden", http.StatusFound)
 		default:
@@ -56,12 +56,16 @@ func TestProxmoxClusterUsesOneVerifiedEndpointAndStableGuestIdentity(t *testing.
 		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 	}
 	result := collectProxmox(context.Background(), profile, []byte(token), dial)
-	if !result.Complete["proxmox-node"] || result.Complete["proxmox-storage"] || result.Complete["proxmox-lxc"] || len(result.Resources) != 3 {
+	if !result.Complete["proxmox-node"] || result.Complete["proxmox-storage"] || result.Complete["proxmox-lxc"] || len(result.Resources) != 4 {
 		t.Fatal("cluster visibility or redaction failed", result)
 	}
 	guest := result.Resources[2]
-	if guest.Node != "pve-two" || guest.GuestID != 200 || guest.Name != "media" {
+	if guest.Node != "pve-two" || guest.GuestID != 200 || guest.Name != "media" ||
+		guest.GuestUID != "abcdefghijklmnopqrst" || guest.GuestRegistrationMS != 1760000000123 {
 		t.Fatal("missing scoped guest", guest)
+	}
+	if legacy := result.Resources[3]; legacy.GuestID != 202 || legacy.GuestUID != "" || legacy.GuestRegistrationMS != 0 {
+		t.Fatal("malformed registration affected guest inventory", legacy)
 	}
 	moved := guest
 	moved.Node = "pve-one"

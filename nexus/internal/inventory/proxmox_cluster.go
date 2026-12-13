@@ -1,24 +1,27 @@
 package inventory
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 )
 
 type proxmoxClusterRow struct {
-	Type     string `json:"type"`
-	Node     string `json:"node"`
-	Name     string `json:"name"`
-	State    string `json:"status"`
-	GuestID  int    `json:"vmid"`
-	CPUs     int    `json:"maxcpu"`
-	Memory   int64  `json:"maxmem"`
-	Capacity int64  `json:"maxdisk"`
-	Used     int64  `json:"disk"`
-	Storage  string `json:"storage"`
-	Driver   string `json:"plugintype"`
-	Shared   int    `json:"shared"`
-	Template int    `json:"template"`
+	Type       string          `json:"type"`
+	Node       string          `json:"node"`
+	Name       string          `json:"name"`
+	State      string          `json:"status"`
+	GuestID    int             `json:"vmid"`
+	CPUs       int             `json:"maxcpu"`
+	Memory     int64           `json:"maxmem"`
+	Capacity   int64           `json:"maxdisk"`
+	Used       int64           `json:"disk"`
+	Storage    string          `json:"storage"`
+	Driver     string          `json:"plugintype"`
+	Shared     int             `json:"shared"`
+	Template   int             `json:"template"`
+	UID        json.RawMessage `json:"uid"`
+	Registered json.RawMessage `json:"rtime"`
 }
 
 // Only import the typed, permission-filtered index. Node or guest names never
@@ -74,6 +77,7 @@ func (row proxmoxClusterRow) resource() (ProxmoxResource, bool) {
 			r.Name = fmt.Sprintf("Guest %d", row.GuestID)
 		}
 		r.GuestID, r.CPUs, r.MemoryBytes, r.CapacityBytes = row.GuestID, row.CPUs, row.Memory, row.Capacity
+		r.readRegistration(row.UID, row.Registered)
 		if row.Template == 1 {
 			r.State = "template"
 		}

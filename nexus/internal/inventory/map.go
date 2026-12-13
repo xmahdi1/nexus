@@ -20,9 +20,10 @@ const (
 )
 
 type MapOptions struct {
-	Depth     int
-	FollowIPs bool
-	Report    bool
+	Depth            int
+	FollowIPs        bool
+	FollowProxmoxIDs bool
+	Report           bool
 }
 
 type MapResource struct {
@@ -33,13 +34,14 @@ type MapResource struct {
 }
 
 type MapLink struct {
-	From        string    `json:"from"`
-	To          string    `json:"to"`
-	Kind        string    `json:"kind"`
-	Source      string    `json:"source"`
-	State       string    `json:"state"`
-	AddressOnly bool      `json:"addressOnly,omitempty"`
-	VerifiedAt  time.Time `json:"verifiedAt"`
+	From         string    `json:"from"`
+	To           string    `json:"to"`
+	Kind         string    `json:"kind"`
+	Source       string    `json:"source"`
+	State        string    `json:"state"`
+	AddressOnly  bool      `json:"addressOnly,omitempty"`
+	ProxmoxMatch bool      `json:"proxmoxMatch,omitempty"`
+	VerifiedAt   time.Time `json:"verifiedAt"`
 }
 
 type InfrastructureMap struct {
@@ -127,6 +129,16 @@ func (s *Service) InfrastructureMap(ctx context.Context, actor, server, id strin
 				return err
 			}
 		}
+		var proxmoxLinks map[string][]MapLink
+		if options.FollowProxmoxIDs {
+			var limited bool
+			var err error
+			proxmoxLinks, limited, err = mapProxmoxRegistrations(tx, allowed(), state)
+			if err != nil {
+				return err
+			}
+			result.Limited = result.Limited || limited
+		}
 		seenLinks := map[MapLink]bool{}
 		frontier := []string{id}
 		for depth := 1; len(frontier) != 0 && depth <= options.Depth; depth++ {
@@ -137,6 +149,7 @@ func (s *Service) InfrastructureMap(ctx context.Context, actor, server, id strin
 			result.Limited = result.Limited || truncated
 			for _, node := range frontier {
 				links = append(links, addressLinks[node]...)
+				links = append(links, proxmoxLinks[node]...)
 			}
 			var next []string
 			for _, link := range links {
@@ -173,7 +186,7 @@ func (s *Service) InfrastructureMap(ctx context.Context, actor, server, id strin
 		for i, link := range result.Links {
 			from, to := byID[link.From], byID[link.To]
 			if from.DataState != "fresh" || to.DataState != "fresh" ||
-				(!link.AddressOnly && link.VerifiedAt.Before(hostCutoffs[from.ServerID])) {
+				(!link.AddressOnly && !link.ProxmoxMatch && link.VerifiedAt.Before(hostCutoffs[from.ServerID])) {
 				result.Links[i].State = "stale"
 			}
 		}
@@ -290,6 +303,12 @@ func mapAddressLinks(tx *gorm.DB, allowed *gorm.DB, state func(Resource) (string
 func renderInfrastructureMap(result InfrastructureMap, nodes map[string]MapResource, depth int) string {
 	var doc strings.Builder
 	fmt.Fprintf(&doc, "# Infrastructure map for %s\n\nUp to %d relationship hops from the selected resource. Address matches are candidates and do not establish reachability.\n\n", markdownText(nodes[result.Root].DisplayName), depth)
+	for _, link := range result.Links {
+		if link.ProxmoxMatch {
+			doc.WriteString("Proxmox registration matches share a guest UID and registration time. Review each connection's record.\n\n")
+			break
+		}
+	}
 	if result.Limited || result.AddressLimited {
 		doc.WriteString("The map hit a collection limit. Some connections may be absent.\n\n")
 	}
