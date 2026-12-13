@@ -79,6 +79,8 @@ func TestSSHAdapterUsesFixedAllowlistedCommandsAndPinnedLoopbackHost(t *testing.
 					switch {
 					case strings.HasPrefix(payload.Command, "printf '%s\\n'"):
 						fmt.Fprint(channel, "fixture-host\n6.fixture\n\"Fixture Linux\"\n")
+					case payload.Command == pfsenseHostCommand:
+						fmt.Fprint(channel, "fixture-fw\n16.0-CURRENT\n")
 					case payload.Command == "ss -H -lntu":
 						fmt.Fprintln(channel, "tcp LISTEN 0 128 127.0.0.1:22 0.0.0.0:*")
 					case payload.Command == serviceCommand:
@@ -89,6 +91,14 @@ func TestSSHAdapterUsesFixedAllowlistedCommandsAndPinnedLoopbackHost(t *testing.
 						fmt.Fprint(channel, `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0"}]`)
 					case payload.Command == routes6Command:
 						fmt.Fprint(channel, `[{"dst":"default","gateway":"fe80::1","dev":"eth0"}]`)
+					case payload.Command == pfsenseIdentityCommand:
+						fmt.Fprintln(channel, "2.9.2-RELEASE")
+					case payload.Command == pfsenseAddressCommand:
+						io.WriteString(channel, pfsenseFixtureAddresses)
+					case payload.Command == pfsenseRoutes4Command:
+						io.WriteString(channel, pfsenseFixtureRoutes4)
+					case payload.Command == pfsenseRoutes6Command:
+						io.WriteString(channel, pfsenseFixtureRoutes6)
 					case payload.Command == blockDevicesCommand:
 						fmt.Fprint(channel, `{"blockdevices":[{"kname":"vda1","size":10737418240,"type":"part","maj:min":"254:1","ro":false}]}`)
 					case payload.Command == mountsCommand:
@@ -169,5 +179,39 @@ func TestSSHAdapterUsesFixedAllowlistedCommandsAndPinnedLoopbackHost(t *testing.
 		case <-ctx.Done():
 			t.Fatal("missing fixed command")
 		}
+	}
+	if err := service.DB.Create(&Policy{ServerID: "dev", Revision: 1, PFSenseNetwork: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	observation, err = adapter.Collect(ctx, "dev")
+	if err != nil || observation.PFSenseRevision != 1 || observation.AddressesOK {
+		t.Fatal("pfSense source ran before a host key was saved", observation, err)
+	}
+	if command := <-commands; command != pfsenseHostCommand || len(commands) != 0 {
+		t.Fatal("unexpected command before host-key verification", command)
+	}
+	if err := service.DB.Model(&models.Server{}).Where("id='dev'").Update("known_host_key", ssh.FingerprintSHA256(signer.PublicKey())).Error; err != nil {
+		t.Fatal(err)
+	}
+	observation, err = adapter.Collect(ctx, "dev")
+	if err != nil || observation.Host.OS != "pfSense 2.9.2-RELEASE" || !observation.AddressesOK || !observation.Routes4OK || !observation.Routes6OK ||
+		len(observation.Interfaces) != 3 || len(observation.Routes) != 9 || observation.DockerOK || observation.ServicesOK {
+		t.Fatal("pfSense discovery through SSH failed", observation, err)
+	}
+	if command := <-commands; command != pfsenseHostCommand {
+		t.Fatal("expected host metadata before the appliance check")
+	}
+	for _, expected := range []string{pfsenseIdentityCommand, pfsenseAddressCommand, pfsenseRoutes4Command, pfsenseRoutes6Command} {
+		select {
+		case command := <-commands:
+			if command != expected {
+				t.Fatalf("expected %q, got %q", expected, command)
+			}
+		case <-ctx.Done():
+			t.Fatal("missing fixed pfSense diagnostic command")
+		}
+	}
+	if len(commands) != 0 {
+		t.Fatal("pfSense collection sent extra commands")
 	}
 }

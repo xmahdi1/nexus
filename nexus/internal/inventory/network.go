@@ -47,25 +47,43 @@ func (a NetworkAddress) cidr() string {
 func (a NetworkAddress) key() string { return a.InterfaceName + " " + a.cidr() }
 
 type NetworkRoute struct {
-	Destination   string `json:"destination"`
-	Gateway       string `json:"gateway"`
-	InterfaceName string `json:"interfaceName"`
-	Family        int    `json:"family"`
-	Metric        uint32 `json:"metric"`
-	Type          string `json:"type"`
-	Weight        uint32 `json:"weight"`
-	NextHopID     uint32 `json:"nextHopId"`
+	Destination     string `json:"destination"`
+	DestinationZone string `json:"destinationZone,omitempty"`
+	Gateway         string `json:"gateway"`
+	InterfaceName   string `json:"interfaceName"`
+	Family          int    `json:"family"`
+	Metric          uint32 `json:"metric"`
+	Type            string `json:"type"`
+	Weight          uint32 `json:"weight"`
+	NextHopID       uint32 `json:"nextHopId"`
 }
 
-func (r NetworkRoute) source() string {
-	if r.Family == 4 {
+func (obs Observation) networkAddressSource() string {
+	if obs.PFSenseRevision != 0 {
+		return pfsenseAddressSource
+	}
+	return addressSource
+}
+
+func (obs Observation) networkRouteSource(family int) string {
+	if obs.PFSenseRevision != 0 {
+		if family == 4 {
+			return pfsenseRoutes4Source
+		}
+		return pfsenseRoutes6Source
+	}
+	if family == 4 {
 		return routes4Source
 	}
 	return routes6Source
 }
 
 func (r NetworkRoute) key() string {
-	return fmt.Sprintf("%s %s %s %s %d %d", r.Destination, r.Type, r.InterfaceName, r.Gateway, r.Metric, r.NextHopID)
+	key := fmt.Sprintf("%s %s %s %s %d %d", r.Destination, r.Type, r.InterfaceName, r.Gateway, r.Metric, r.NextHopID)
+	if r.DestinationZone != "" {
+		key += " " + r.DestinationZone
+	}
+	return key
 }
 
 type interfaceRow struct {

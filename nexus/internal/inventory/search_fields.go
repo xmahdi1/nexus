@@ -107,6 +107,7 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 		ip("destination", row.Destination)
 		ip("gateway", row.Gateway)
 		text("interface", row.InterfaceName)
+		text("destination zone", row.DestinationZone)
 	case BlockDevice:
 		text("device", row.Name, row.DeviceNumber)
 		text("device type", row.Type)

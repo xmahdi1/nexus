@@ -71,11 +71,15 @@ var collectorSources = [...]string{
 }
 
 func registeredSources(obs Observation) []string {
+	base := collectorSources[:]
+	if obs.PFSenseRevision != 0 {
+		base = pfsenseCollectorSources[:]
+	}
 	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" &&
 		obs.PiHole.Revision == "" && obs.AdGuard.Revision == "" && obs.PowerDNS.Revision == "" {
-		return collectorSources[:]
+		return base
 	}
-	sources := slices.Clone(collectorSources[:])
+	sources := slices.Clone(base)
 	if obs.Proxmox.Profile != "" {
 		sources = append(sources, proxmoxSources[:]...)
 		if obs.Proxmox.Topology {
@@ -116,14 +120,14 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.SocketsOK
 	case "systemd":
 		return obs.ServicesOK
-	case addressSource:
-		return obs.AddressesOK
+	case addressSource, pfsenseAddressSource:
+		return source == obs.networkAddressSource() && obs.AddressesOK
 	case neighborSource:
 		return obs.Neighbors.Complete
-	case routes4Source:
-		return obs.Routes4OK
-	case routes6Source:
-		return obs.Routes6OK
+	case routes4Source, pfsenseRoutes4Source:
+		return source == obs.networkRouteSource(4) && obs.Routes4OK
+	case routes6Source, pfsenseRoutes6Source:
+		return source == obs.networkRouteSource(6) && obs.Routes6OK
 	case blockDevicesSource:
 		return obs.BlockDevicesOK
 	case mountsSource:
@@ -291,7 +295,7 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 	put := func(from, to, kind, source string) error {
 		id := hash(run.ServerID + "\x00" + from + "\x00" + kind + "\x00" + to)
 		row := Relationship{ID: id, ServerID: run.ServerID, SourceID: from, TargetID: to, Kind: kind, Source: source, LastRunID: run.ID, FirstSeenAt: now, LastVerifiedAt: now, DataState: "fresh"}
-		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"last_verified_at", "data_state", "last_run_id"})}).Create(&row).Error
+		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"last_verified_at", "data_state", "last_run_id", "source"})}).Create(&row).Error
 	}
 	containers := map[string]bool{}
 	if obs.DockerOK {
@@ -324,16 +328,17 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 	}
 	interfaces := make(map[string]string, len(obs.Interfaces))
 	if obs.AddressesOK {
+		source := obs.networkAddressSource()
 		for _, iface := range obs.Interfaces {
 			id := resourceID(run.ServerID, "interface", iface.Name)
 			interfaces[iface.Name] = id
-			if err := put(host, id, "has_interface", addressSource); err != nil {
+			if err := put(host, id, "has_interface", source); err != nil {
 				return err
 			}
 		}
 		for _, address := range obs.Addresses {
 			if iface := interfaces[address.InterfaceName]; iface != "" {
-				if err := put(iface, resourceID(run.ServerID, "address", address.key()), "has_address", addressSource); err != nil {
+				if err := put(iface, resourceID(run.ServerID, "address", address.key()), "has_address", source); err != nil {
 					return err
 				}
 			}
@@ -349,7 +354,7 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 		}
 	}
 	for _, route := range obs.Routes {
-		source := route.source()
+		source := obs.networkRouteSource(route.Family)
 		if !collectorAvailable(source, obs) {
 			continue
 		}

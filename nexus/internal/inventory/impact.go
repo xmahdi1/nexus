@@ -24,16 +24,16 @@ var impactRules = []impactRule{
 	{"manages", "host", "service", "containment", []string{"systemd"}, true},
 	{"listens", "host", "port", "containment", []string{"ss"}, true},
 	{"exposes", "container", "port", "containment", []string{"docker"}, true},
-	{"has_interface", "host", "interface", "containment", []string{addressSource}, true},
-	{"has_address", "interface", "address", "containment", []string{addressSource}, true},
-	{"has_route", "host", "route", "containment", []string{routes4Source, routes6Source}, true},
+	{"has_interface", "host", "interface", "containment", []string{addressSource, pfsenseAddressSource}, true},
+	{"has_address", "interface", "address", "containment", []string{addressSource, pfsenseAddressSource}, true},
+	{"has_route", "host", "route", "containment", []string{routes4Source, routes6Source, pfsenseRoutes4Source, pfsenseRoutes6Source}, true},
 	{"has_device", "host", "block_device", "containment", []string{blockDevicesSource}, true},
 	{"has_mount", "host", "mount", "containment", []string{mountsSource}, true},
 	{"has_docker_network", "host", "docker_network", "containment", []string{dockerNetworkSource}, true},
 	{"has_docker_volume", "host", "docker_volume", "containment", []string{dockerVolumeSource}, true},
 	{"has_docker_image", "host", "docker_image", "containment", []string{dockerImageSource}, true},
-	{"uses_interface", "route", "interface", "reference", []string{routes4Source, routes6Source}, false},
-	{"uses_gateway", "route", "gateway_address", "reference", []string{routes4Source, routes6Source}, false},
+	{"uses_interface", "route", "interface", "reference", []string{routes4Source, routes6Source, pfsenseRoutes4Source, pfsenseRoutes6Source}, false},
+	{"uses_gateway", "route", "gateway_address", "reference", []string{routes4Source, routes6Source, pfsenseRoutes4Source, pfsenseRoutes6Source}, false},
 	{"uses_configured_upstream", "proxy_route", "proxy_upstream", "reference", []string{nginxSource, caddySource}, false},
 	{"uses_device", "mount", "block_device", "reference", []string{mountsSource}, false},
 	{"attached_to_network", "container", "docker_network", "reference", []string{"docker"}, false},
@@ -88,7 +88,20 @@ func impactRuleSQL(provider string) (string, []any) {
 	return "(" + strings.Join(clauses, " OR ") + ")", args
 }
 
-func impactSources(kind string) []string {
+func impactSources(kind string, sources []SourceResult) []string {
+	for _, source := range sources {
+		if source.Source != pfsenseAddressSource {
+			continue
+		}
+		switch kind {
+		case "host":
+			return pfsenseCollectorSources[:]
+		case "interface":
+			return pfsenseCollectorSources[1:]
+		case "gateway_address":
+			return pfsenseCollectorSources[2:]
+		}
+	}
 	switch kind {
 	case "host":
 		return collectorSources[:]
@@ -149,8 +162,9 @@ func (s *Service) Impact(ctx context.Context, actor, server, id, after string, l
 			return err
 		}
 		page.Resource = impactResource(target, cutoff, annotations[id])
-		page.Supported = len(impactSources(target.Kind)) > 0
 		collection := hosts[0]
+		requiredSources := impactSources(target.Kind, collection.Sources)
+		page.Supported = len(requiredSources) > 0
 		page.CollectionStatus, page.CollectedAt, page.FreshnessMinutes = collection.CollectionStatus, collection.CollectedAt, collection.FreshnessMinutes
 		warn := func(code string) {
 			if !slices.Contains(page.Warnings, code) {
@@ -175,7 +189,7 @@ func (s *Service) Impact(ctx context.Context, actor, server, id, after string, l
 		if collection.CollectionStatus != "succeeded" {
 			warn("collection_incomplete")
 		}
-		for _, required := range impactSources(target.Kind) {
+		for _, required := range requiredSources {
 			found := false
 			for _, source := range collection.Sources {
 				if source.Source != required {

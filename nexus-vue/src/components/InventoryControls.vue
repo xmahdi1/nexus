@@ -34,6 +34,7 @@ function accept(result: InventoryPolicy) {
   draft.value = {
     enabled: result.enabled,
     passiveNeighbors: result.passiveNeighbors,
+    pfsenseNetwork: result.pfsenseNetwork,
     intervalMinutes: result.intervalMinutes,
     freshnessMinutes: result.freshnessMinutes,
     retentionDays: result.retentionDays,
@@ -104,6 +105,10 @@ onUnmounted(() => {
           ><input v-model="draft.enabled" type="checkbox" />Schedule read-only collection for this host</label
         >
         <label class="flex items-center gap-2 text-sm">
+          <input v-model="draft.pfsenseNetwork" type="checkbox" />
+          Collect pfSense interfaces, addresses and routes
+        </label>
+        <label v-if="!draft.pfsenseNetwork" class="flex items-center gap-2 text-sm">
           <input v-model="draft.passiveNeighbors" type="checkbox" />
           Include addresses already in this host’s network neighbor cache
         </label>

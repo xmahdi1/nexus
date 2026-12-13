@@ -39,12 +39,12 @@ func contextRoot(kind string) (string, []documentContextRule) {
 		}
 	case "interface":
 		return "Recorded addresses and routes for this interface, with their configured next-hop addresses. Reachability is unverified.", []documentContextRule{
-			{"has_address", "interface", "address", []string{addressSource}},
-			{"uses_interface", "route", "interface", []string{routes4Source, routes6Source}},
+			{"has_address", "interface", "address", []string{addressSource, pfsenseAddressSource}},
+			{"uses_interface", "route", "interface", []string{routes4Source, routes6Source, pfsenseRoutes4Source, pfsenseRoutes6Source}},
 		}
 	case "gateway_address":
 		return "Routes referring to this configured next hop and their recorded interfaces. Router identity and reachability are unverified.", []documentContextRule{
-			{"uses_gateway", "route", "gateway_address", []string{routes4Source, routes6Source}},
+			{"uses_gateway", "route", "gateway_address", []string{routes4Source, routes6Source, pfsenseRoutes4Source, pfsenseRoutes6Source}},
 		}
 	case "opnsense_appliance":
 		return "Interfaces and routes reported by this appliance, plus configured Unbound address overrides when enabled.", []documentContextRule{
@@ -90,8 +90,8 @@ var contextContainerRules = []documentContextRule{
 }
 
 var contextRouteRules = []documentContextRule{
-	{"uses_gateway", "route", "gateway_address", []string{routes4Source, routes6Source}},
-	{"uses_interface", "route", "interface", []string{routes4Source, routes6Source}},
+	{"uses_gateway", "route", "gateway_address", []string{routes4Source, routes6Source, pfsenseRoutes4Source, pfsenseRoutes6Source}},
+	{"uses_interface", "route", "interface", []string{routes4Source, routes6Source, pfsenseRoutes4Source, pfsenseRoutes6Source}},
 }
 
 // Every endpoint is joined to the authorized report host before filtering or

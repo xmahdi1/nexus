@@ -90,6 +90,15 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	if a.DB.WithContext(ctx).Take(&opnsense, "server_id=?", serverID).Error == nil {
 		obs.OPNsense = opnsenseObservation{Revision: opnsense.ID, UnboundDNS: opnsense.UnboundDNS}
 	}
+	policy, err := collectionPolicy(a.DB.WithContext(ctx), serverID)
+	if err != nil {
+		return obs, err
+	}
+	hostCommand := `printf '%s\n' "$(hostname)" "$(uname -r)" "$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | head -c 512)"`
+	if policy.PFSenseNetwork {
+		obs.PFSenseRevision = policy.Revision
+		hostCommand = pfsenseHostCommand
+	}
 	key, err := nexuscrypto.Decrypt(a.Key, server.PrivateKeyEnc)
 	if err != nil {
 		return obs, err
@@ -99,7 +108,7 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	if err != nil {
 		return obs, err
 	}
-	raw, err := run(ctx, client, `printf '%s\n' "$(hostname)" "$(uname -r)" "$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | head -c 512)"`)
+	raw, err := run(ctx, client, hostCommand)
 	if err != nil {
 		return obs, err
 	}
@@ -112,60 +121,14 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 		obs.Host.OS = clean(lines[2])
 	}
 	obs.HostOK = obs.Host.Hostname != "" && obs.Host.Kernel != ""
-	if raw, err := run(ctx, client, "ss -H -lntu"); err == nil {
-		ports, parseErr := parseSockets(raw)
-		if parseErr == nil {
-			obs.Ports = ports
-			obs.SocketsOK = true
+	if policy.PFSenseNetwork {
+		if server.KnownHostKey != "" {
+			collectPFSenseNetwork(ctx, &obs, func(ctx context.Context, command string) (string, error) {
+				return run(ctx, client, command)
+			})
 		}
-	}
-	if raw, err := run(ctx, client, serviceCommand); err == nil {
-		if units, err := parseServices(raw); err == nil {
-			obs.Services = units
-			obs.ServicesOK = true
-		}
-	}
-	if raw, err := run(ctx, client, addressCommand); err == nil {
-		if interfaces, addresses, err := parseAddresses(raw); err == nil {
-			obs.Interfaces, obs.Addresses, obs.AddressesOK = interfaces, addresses, true
-		}
-	}
-	for _, source := range []struct {
-		family  int
-		command string
-		ok      *bool
-	}{{4, routes4Command, &obs.Routes4OK}, {6, routes6Command, &obs.Routes6OK}} {
-		if raw, err := run(ctx, client, source.command); err == nil {
-			if routes, err := parseRoutes(raw, source.family); err == nil {
-				obs.Routes = append(obs.Routes, routes...)
-				*source.ok = true
-			}
-		}
-	}
-	if raw, err := run(ctx, client, blockDevicesCommand); err == nil {
-		if devices, err := parseBlockDevices(raw); err == nil {
-			obs.BlockDevices, obs.BlockDevicesOK = devices, true
-		}
-	}
-	if raw, err := run(ctx, client, mountsCommand); err == nil {
-		if mounts, err := parseMounts(raw); err == nil {
-			obs.Mounts, obs.MountsOK = mounts, true
-		}
-	}
-	if raw, err := run(ctx, client, resolversCommand); err == nil {
-		if resolvers, err := parseResolvers(raw); err == nil {
-			obs.Resolvers, obs.ResolversOK = resolvers, true
-		}
-	}
-	collectDocker(ctx, client, &obs)
-	collectProxy(ctx, client, &obs)
-	if policy, err := collectionPolicy(a.DB.WithContext(ctx), serverID); err == nil && policy.PassiveNeighbors {
-		obs.Neighbors.Revision = policy.Revision
-		subctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		if raw, err := run(subctx, client, neighborCommand); err == nil {
-			obs.Neighbors.Rows, obs.Neighbors.Complete = parseNeighbors(raw)
-		}
-		cancel()
+	} else {
+		collectLinuxHost(ctx, client, policy, &obs)
 	}
 	var pihole dnsApplianceProfile
 	if a.DB.WithContext(ctx).Table(piholeProfileTable).Take(&pihole, "server_id=?", serverID).Error == nil {
@@ -226,6 +189,64 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	}
 	appliances.Wait()
 	return obs, nil
+}
+
+func collectLinuxHost(ctx context.Context, client *ssh.Client, policy Policy, obs *Observation) {
+	if raw, err := run(ctx, client, "ss -H -lntu"); err == nil {
+		ports, parseErr := parseSockets(raw)
+		if parseErr == nil {
+			obs.Ports = ports
+			obs.SocketsOK = true
+		}
+	}
+	if raw, err := run(ctx, client, serviceCommand); err == nil {
+		if units, err := parseServices(raw); err == nil {
+			obs.Services = units
+			obs.ServicesOK = true
+		}
+	}
+	if raw, err := run(ctx, client, addressCommand); err == nil {
+		if interfaces, addresses, err := parseAddresses(raw); err == nil {
+			obs.Interfaces, obs.Addresses, obs.AddressesOK = interfaces, addresses, true
+		}
+	}
+	for _, source := range []struct {
+		family  int
+		command string
+		ok      *bool
+	}{{4, routes4Command, &obs.Routes4OK}, {6, routes6Command, &obs.Routes6OK}} {
+		if raw, err := run(ctx, client, source.command); err == nil {
+			if routes, err := parseRoutes(raw, source.family); err == nil {
+				obs.Routes = append(obs.Routes, routes...)
+				*source.ok = true
+			}
+		}
+	}
+	if raw, err := run(ctx, client, blockDevicesCommand); err == nil {
+		if devices, err := parseBlockDevices(raw); err == nil {
+			obs.BlockDevices, obs.BlockDevicesOK = devices, true
+		}
+	}
+	if raw, err := run(ctx, client, mountsCommand); err == nil {
+		if mounts, err := parseMounts(raw); err == nil {
+			obs.Mounts, obs.MountsOK = mounts, true
+		}
+	}
+	if raw, err := run(ctx, client, resolversCommand); err == nil {
+		if resolvers, err := parseResolvers(raw); err == nil {
+			obs.Resolvers, obs.ResolversOK = resolvers, true
+		}
+	}
+	collectDocker(ctx, client, obs)
+	collectProxy(ctx, client, obs)
+	if policy.PassiveNeighbors {
+		obs.Neighbors.Revision = policy.Revision
+		subctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if raw, err := run(subctx, client, neighborCommand); err == nil {
+			obs.Neighbors.Rows, obs.Neighbors.Complete = parseNeighbors(raw)
+		}
+		cancel()
+	}
 }
 
 var containerID = regexp.MustCompile(`^[a-fA-F0-9]{12,64}$`)

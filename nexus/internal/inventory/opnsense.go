@@ -25,7 +25,7 @@ const (
 var (
 	opnsenseSources = [...]string{opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource}
 	opnsenseDevice  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
-	opnsenseLink    = regexp.MustCompile(`^link#[0-9]{1,10}$`)
+	bsdLinkName     = regexp.MustCompile(`^link#[0-9]{1,10}$`)
 )
 
 type OPNsenseResource struct {
@@ -272,7 +272,7 @@ func normalizeOPNsenseGateway(raw, device string, v4 bool) string {
 	if addr := opnsenseIP(raw, device, v4); addr.IsValid() {
 		return addr.String()
 	}
-	if opnsenseLink.MatchString(raw) {
+	if bsdLinkName.MatchString(raw) {
 		return raw
 	}
 	if hardware, err := net.ParseMAC(raw); err == nil && len(hardware) == 6 {
