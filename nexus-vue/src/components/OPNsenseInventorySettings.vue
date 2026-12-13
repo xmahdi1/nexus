@@ -27,6 +27,8 @@ const caPem = ref('');
 const apiKey = ref('');
 const apiSecret = ref('');
 const unboundDns = ref(false);
+const keaIpv4 = ref(false);
+const keaIpv6 = ref(false);
 let request = 0;
 
 function clearCredentials() {
@@ -67,6 +69,8 @@ async function run(action: 'load' | 'save' | 'disconnect') {
         apiKey: apiKey.value.trim(),
         apiSecret: apiSecret.value.trim(),
         unboundDns: unboundDns.value,
+        keaIpv4: keaIpv4.value,
+        keaIpv6: keaIpv6.value,
       };
       clearCredentials();
       next = await api.inventory.saveOPNsense(server, input);
@@ -82,6 +86,8 @@ async function run(action: 'load' | 'save' | 'disconnect') {
     tlsName.value = next.tlsName;
     caPem.value = '';
     unboundDns.value = next.unboundDns;
+    keaIpv4.value = next.keaIpv4;
+    keaIpv6.value = next.keaIpv6;
     if (action !== 'load') emit('saved');
   } catch (cause) {
     if (version === request && allowed.value)
@@ -173,6 +179,12 @@ onUnmounted(close);
         </label>
         <label class="flex items-center gap-2 text-sm md:col-span-2">
           <input v-model="unboundDns" type="checkbox" /> Include Unbound address overrides
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="keaIpv4" type="checkbox" /> Include Kea DHCPv4 leases
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="keaIpv6" type="checkbox" /> Include Kea DHCPv6 leases
         </label>
       </fieldset>
       <div class="flex flex-wrap gap-2">

@@ -29,6 +29,8 @@ type opnsenseProfile struct {
 	CAPEM         string `gorm:"column:ca_pem"`
 	CredentialEnc string
 	UnboundDNS    bool
+	KeaIPv4       bool `gorm:"column:kea_ipv4"`
+	KeaIPv6       bool `gorm:"column:kea_ipv6"`
 }
 
 func (opnsenseProfile) TableName() string { return "opnsense_inventory_profiles" }
@@ -49,6 +51,8 @@ type OPNsenseProfileView struct {
 	TLSName    string `json:"tlsName"`
 	CustomCA   bool   `json:"customCa"`
 	UnboundDNS bool   `json:"unboundDns"`
+	KeaIPv4    bool   `json:"keaIpv4"`
+	KeaIPv6    bool   `json:"keaIpv6"`
 }
 
 type OPNsenseSettings struct {
@@ -61,11 +65,14 @@ type OPNsenseSettings struct {
 	APIKey     string `json:"apiKey"`
 	APISecret  string `json:"apiSecret"`
 	UnboundDNS bool   `json:"unboundDns"`
+	KeaIPv4    *bool  `json:"keaIpv4"`
+	KeaIPv6    *bool  `json:"keaIpv6"`
 }
 
 func (profile opnsenseProfile) view() OPNsenseProfileView {
 	return OPNsenseProfileView{Configured: profile.ID != "", Revision: profile.ID, Address: profile.Address,
-		Port: profile.Port, TLSName: profile.TLSName, CustomCA: profile.CAPEM != "", UnboundDNS: profile.UnboundDNS}
+		Port: profile.Port, TLSName: profile.TLSName, CustomCA: profile.CAPEM != "", UnboundDNS: profile.UnboundDNS,
+		KeaIPv4: profile.KeaIPv4, KeaIPv6: profile.KeaIPv6}
 }
 
 func (s *Service) OPNsenseProfile(access *auth.Access, server string) (OPNsenseProfileView, error) {
@@ -130,6 +137,13 @@ func (s *Service) ChangeOPNsense(access *auth.Access, server string, input *OPNs
 			}
 		}
 		if input != nil {
+			profile.KeaIPv4, profile.KeaIPv6 = current.KeaIPv4, current.KeaIPv6
+			if input.KeaIPv4 != nil {
+				profile.KeaIPv4 = *input.KeaIPv4
+			}
+			if input.KeaIPv6 != nil {
+				profile.KeaIPv6 = *input.KeaIPv6
+			}
 			if err := tx.Create(&profile).Error; err != nil {
 				return err
 			}

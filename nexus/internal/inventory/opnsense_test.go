@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/xmahdi1/nexus/internal/authorization"
 )
@@ -22,6 +24,8 @@ func TestOPNsenseDiscoveryThroughPinnedEndpoint(t *testing.T) {
 	apiKey, secret := strings.Repeat("K", 32), strings.Repeat("S", 32)
 	var routesDenied, echoCredential atomic.Bool
 	var requests, dnsReads atomic.Int32
+	var keaStage, keaReads atomic.Int32
+	expires := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
 	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		key, password, ok := r.BasicAuth()
@@ -52,6 +56,28 @@ func TestOPNsenseDiscoveryThroughPinnedEndpoint(t *testing.T) {
 			fmt.Fprint(w, `{"total":3,"rows":[{"hostname":"media","domain":"example.test","rr":"A","enabled":"1","server":"192.0.2.22"},
 				{"hostname":"disabled","domain":"example.test","rr":"A","enabled":"0","server":"192.0.2.23"},
 				{"hostname":"dkim","domain":"example.test","rr":"TXT","enabled":"1","txtdata":"PRIVATE-TEXT"}]}`)
+		case "/api/kea/leases4/search":
+			keaReads.Add(1)
+			switch keaStage.Load() {
+			case 1:
+				io.WriteString(w, `{"current":1,"rowCount":0,"total":0,"rows":[],"stats":{"total":0}}`)
+			case 2:
+				fmt.Fprintf(w, `{"current":1,"rowCount":1,"total":1,"stats":{"total":1},"rows":[{"address":"192.0.2.45","expire":%d,"state":3}]}`, expires.Unix())
+			default:
+				fmt.Fprintf(w, `{"current":1,"rowCount":3,"total":3,"stats":{"total":3},"rows":[
+					{"address":"192.0.2.45","expire":%d,"state":0,"hostname":"private-client.example.test","hwaddr":"02:51:6e:11:50:01","client_id":"private-client-id"},
+					{"address":"192.0.2.46","expire":%d,"state":0},
+					{"address":"192.0.2.47","expire":%d,"state":1}]}`, expires.Unix(), expires.Add(-2*time.Hour).Unix(), expires.Unix())
+			}
+		case "/api/kea/leases6/search":
+			keaReads.Add(1)
+			if keaStage.Load() == 2 {
+				fmt.Fprintf(w, `{"current":1,"rowCount":1,"total":2,"stats":{"total":2},"rows":[{"address":"2001:db8:20::125","expire":%d,"type":"IA_NA","state":0}]}`, expires.Unix())
+				return
+			}
+			fmt.Fprintf(w, `{"current":1,"rowCount":2,"total":2,"stats":{"total":2},"rows":[
+				{"address":"2001:db8:20::123","type":"IA_NA","prefix_len":128,"expire":%d,"state":0,"duid":"private-identifier"},
+				{"address":"2001:db8:300::","type":"IA_PD","prefix_len":56,"expire":%d,"state":0}]}`, expires.Unix(), expires.Unix())
 		default:
 			t.Error("unexpected OPNsense route")
 			w.WriteHeader(http.StatusNotFound)
@@ -127,6 +153,59 @@ func TestOPNsenseDiscoveryThroughPinnedEndpoint(t *testing.T) {
 		t.Fatal("credential reached an unverified endpoint")
 	}
 	profile.TLSName = "example.com"
+	if keaReads.Load() != 0 {
+		t.Fatal("collector queried Kea before opt-in")
+	}
+	routesDenied.Store(false)
+	profile.KeaIPv4 = true
+	collect("succeeded")
+	if keaReads.Load() != 1 {
+		t.Fatal("IPv4 opt-in also queried IPv6")
+	}
+	profile.KeaIPv6 = true
+	collect("succeeded")
+	result, err = s.InfrastructureMap(ctx, actor, "dev", root, MapOptions{Depth: 3, Report: true, FollowIPs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"192.0.2.45", "2001:db8:20::123", "2001:db8:300::/56", expires.Format(time.RFC3339)} {
+		if !strings.Contains(result.Markdown, value) {
+			t.Fatalf("expected %q in Kea report", value)
+		}
+	}
+	for _, value := range []string{"private-client", "private-identifier", "02:51:6e:11:50:01", "192.0.2.46", "192.0.2.47"} {
+		if strings.Contains(string(exported), value) {
+			t.Fatalf("unexpected %q in Kea export", value)
+		}
+	}
+	search, err = s.Search(ctx, actor, SearchOptions{Query: "2001:db8:300::/56", ServerID: "dev", Limit: 20})
+	if err != nil || !slices.ContainsFunc(search.Items, func(item SearchItem) bool {
+		return item.Kind == "opnsense_dhcp_lease" && item.DisplayName == "2001:db8:300::/56"
+	}) {
+		t.Fatal("delegated prefix missing from search", search, err)
+	}
+	keaStage.Store(1)
+	collect("partial")
+	lease := func(address, state string) bool {
+		t.Helper()
+		var count int64
+		if err := s.DB.Model(&Resource{}).Where("server_id='dev' AND kind='opnsense_dhcp_lease' AND display_name=? AND data_state=?", address, state).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		return count == 1
+	}
+	if !lease("192.0.2.45", "stale") || !lease("2001:db8:20::123", "fresh") {
+		t.Fatal("empty IPv4 grid retired previous leases or affected good IPv6 evidence")
+	}
+	keaStage.Store(2)
+	collect("partial")
+	if !lease("192.0.2.45", "retired") || !lease("2001:db8:20::123", "stale") || lease("2001:db8:20::125", "fresh") {
+		t.Fatal("complete and truncated snapshots were treated the same")
+	}
 	profile.ID = "superseded-profile"
 	collect("partial")
 	var count int64
