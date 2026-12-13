@@ -231,7 +231,7 @@ func mapLocalLinks(tx *gorm.DB, allowed *gorm.DB, frontier []string) ([]MapLink,
 func mapAddressLinks(tx *gorm.DB, allowed *gorm.DB, state func(Resource) (string, error)) (map[string][]MapLink, bool, error) {
 	var resources []Resource
 	if err := tx.Where("server_id IN (?) AND data_state='fresh' AND kind IN ?", allowed,
-		[]string{"address", "gateway_address", "proxy_upstream", "resolver", "network_neighbor", "opnsense_address", "opnsense_dns_record"}).
+		[]string{"address", "gateway_address", "proxy_upstream", "resolver", "network_neighbor", "opnsense_address", "opnsense_dns_record", "pihole_dns_record"}).
 		Order("id").Limit(mapAddressLimit + 1).Find(&resources).Error; err != nil {
 		return nil, false, err
 	}
@@ -264,6 +264,10 @@ func mapAddressLinks(tx *gorm.DB, allowed *gorm.DB, state func(Resource) (string
 			address = fact.Address
 		case OPNsenseResource:
 			address, _, _ = strings.Cut(fact.Address, "/")
+		case PiHoleResource:
+			if fact.RecordType == "A" || fact.RecordType == "AAAA" {
+				address = fact.Value
+			}
 		case ProxyUpstream:
 			if parsed, err := url.Parse(fact.Address); err == nil {
 				address = parsed.Hostname()

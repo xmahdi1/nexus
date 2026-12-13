@@ -45,6 +45,8 @@ export const explorerLayers: Record<string, readonly string[]> = {
     'opnsense_address',
     'opnsense_route',
     'opnsense_dns_record',
+    'pihole_appliance',
+    'pihole_dns_record',
     'port',
   ],
   virtualization: [

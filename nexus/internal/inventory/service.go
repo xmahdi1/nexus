@@ -61,6 +61,7 @@ type Observation struct {
 	ProxyCertificates                                 []ProxyCertificate
 	Proxmox                                           proxmoxObservation
 	OPNsense                                          opnsenseObservation
+	PiHole                                            piholeObservation
 	Neighbors                                         neighborObservation
 	NginxOK, CaddyOK, NginxTLSOK, CaddyTLSOK          bool
 	ServicesOK                                        bool
@@ -285,6 +286,12 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 					observation.OPNsense = opnsenseObservation{Revision: observation.OPNsense.Revision, UnboundDNS: observation.OPNsense.UnboundDNS}
 				}
 			}
+			if observation.PiHole.Revision != "" {
+				var count int64
+				if err := tx.Model(&piholeProfile{}).Where("id=? AND server_id=?", observation.PiHole.Revision, server).Count(&count).Error; err != nil || count != 1 {
+					observation.PiHole = piholeObservation{Revision: observation.PiHole.Revision}
+				}
+			}
 			run.Status = "succeeded"
 			run.Warning = ""
 			var unavailable []string
@@ -348,7 +355,8 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.BlockDevices) > maxBlockDevices || len(obs.Mounts) > maxMounts || len(obs.Resolvers) > maxResolvers ||
 		len(obs.DockerNetworks) > maxDockerObjects || len(obs.DockerVolumes) > maxDockerObjects || len(obs.DockerImages) > maxDockerObjects ||
 		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates ||
-		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+4*maxOPNsenseRows {
+		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+4*maxOPNsenseRows ||
+		len(obs.PiHole.Records) > 2*maxPiHoleRows {
 		return errors.New("observation limit exceeded")
 	}
 	seen := map[string]bool{}
@@ -578,6 +586,20 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 	for _, fact := range obs.OPNsense.Facts {
 		if err := put(fact.Kind, fact.Key, fact.Name, fact.Source, fact.Details, func(id string) any {
 			return &opnsenseResourceRow{ResourceID: id, OPNsenseResource: fact.Details}
+		}); err != nil {
+			return err
+		}
+	}
+	if root := obs.PiHole.Root; root != nil {
+		if err := put("pihole_appliance", obs.PiHole.Appliance, "Pi-hole · "+root.Appliance, piholeApplianceSource, *root, func(id string) any {
+			return &piholeResourceRow{ResourceID: id, PiHoleResource: *root}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, record := range obs.PiHole.Records {
+		if err := put("pihole_dns_record", record.key(obs.PiHole.Appliance), record.DNSName+" · "+record.RecordType, record.Source, record.PiHoleResource, func(id string) any {
+			return &piholeResourceRow{ResourceID: id, PiHoleResource: record.PiHoleResource}
 		}); err != nil {
 			return err
 		}

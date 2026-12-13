@@ -7,6 +7,7 @@ import InventoryDocumentation from './InventoryDocumentation.vue';
 import InventoryControls from './InventoryControls.vue';
 import ProxmoxInventorySettings from './ProxmoxInventorySettings.vue';
 import OPNsenseInventorySettings from './OPNsenseInventorySettings.vue';
+import PiHoleInventorySettings from './PiHoleInventorySettings.vue';
 const props = defineProps<{ serverId: string }>();
 type Item = {
   id: string;
@@ -188,6 +189,8 @@ function properties(item: Item) {
     opnsense_address: ['appliance', 'device', 'address'],
     opnsense_route: ['appliance', 'destination', 'gateway', 'device'],
     opnsense_dns_record: ['appliance', 'dnsName', 'recordType', 'address'],
+    pihole_appliance: ['value'],
+    pihole_dns_record: ['appliance', 'dnsName', 'recordType', 'value', 'ttl'],
     tls_certificate: [
       'engine',
       'host',
@@ -251,6 +254,7 @@ onUnmounted(() => {
     <InventoryControls :server-id="serverId" @saved="refresh" />
     <ProxmoxInventorySettings :server-id="serverId" @saved="refresh" />
     <OPNsenseInventorySettings :server-id="serverId" @saved="refresh" />
+    <PiHoleInventorySettings :server-id="serverId" @saved="refresh" />
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <p v-if="!loading && !items.length" class="text-sm">
       No observations yet. An authorized administrator can collect this host's inventory.

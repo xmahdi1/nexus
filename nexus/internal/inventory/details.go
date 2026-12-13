@@ -71,7 +71,7 @@ var collectorSources = [...]string{
 }
 
 func registeredSources(obs Observation) []string {
-	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" {
+	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" && obs.PiHole.Revision == "" {
 		return collectorSources[:]
 	}
 	sources := slices.Clone(collectorSources[:])
@@ -92,6 +92,9 @@ func registeredSources(obs Observation) []string {
 		if obs.OPNsense.UnboundDNS {
 			sources = append(sources, opnsenseDNSSource)
 		}
+	}
+	if obs.PiHole.Revision != "" {
+		sources = append(sources, piholeSources[:]...)
 	}
 	return sources
 }
@@ -138,6 +141,8 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.Proxmox.Complete[source]
 	case opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource:
 		return obs.OPNsense.Complete[source]
+	case piholeApplianceSource, piholeAddressSource, piholeAliasSource:
+		return obs.PiHole.Complete[source]
 	default:
 		return false
 	}
@@ -229,6 +234,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row opnsenseResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.OPNsenseResource, err
+	case "pihole_appliance", "pihole_dns_record":
+		var row piholeResourceRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.PiHoleResource, err
 	default:
 		return nil, errors.New("unsupported inventory kind")
 	}
@@ -380,6 +389,9 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 	if err := opnsenseRelationships(run.ServerID, host, obs.OPNsense, put); err != nil {
 		return err
 	}
+	if err := piholeRelationships(run.ServerID, host, obs.PiHole, put); err != nil {
+		return err
+	}
 	for _, source := range registeredSources(obs) {
 		if collectorAvailable(source, obs) {
 			missing := tx.Model(&Relationship{}).Where("server_id=? AND source=? AND data_state='stale'", run.ServerID, source)
@@ -394,6 +406,9 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 			}
 			if source == opnsenseRouteSource && !obs.OPNsense.Complete[opnsenseInterfaceSource] {
 				missing = missing.Where("kind != ?", "opnsense_route_interface")
+			}
+			if source == piholeAliasSource && !obs.PiHole.Complete[piholeAddressSource] {
+				missing = missing.Where("kind != ?", "pihole_alias_target")
 			}
 			if source == "docker" {
 				if !obs.DockerNetworksOK {

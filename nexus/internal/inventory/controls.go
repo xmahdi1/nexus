@@ -79,6 +79,10 @@ func (s *Service) inventoryConnectionAllowed(db *gorm.DB, access *auth.Access, s
 		grants.All(access.User.ID, server, "inventory.read", "inventory.edit", "inventory.discover", "secrets.use", "secrets.rotate")
 }
 
+func (s *Service) applianceSettingsAllowed(db *gorm.DB, access *auth.Access, server string) bool {
+	return s.inventoryConnectionAllowed(db, access, server) && authorization.New(db).All(access.User.ID, server, "servers.read")
+}
+
 func (s *Service) Policy(actor, server string) (Policy, error) {
 	var p Policy
 	err := s.DB.Transaction(func(tx *gorm.DB) error {

@@ -205,7 +205,8 @@ func renderDocument(report Document) string {
 		"opnsense_appliance": "OPNsense appliances", "opnsense_interface": "OPNsense interfaces",
 		"opnsense_address": "OPNsense addresses", "opnsense_route": "OPNsense active routes",
 		"opnsense_dns_record": "Configured Unbound address overrides",
-		"network_neighbor":    "Cached network neighbors",
+		"pihole_appliance":    "Pi-hole appliances", "pihole_dns_record": "Configured Pi-hole local records",
+		"network_neighbor": "Cached network neighbors",
 	}
 	lastKind := ""
 	for _, item := range report.Resources {
@@ -297,6 +298,15 @@ func documentFacts(facts any) string {
 	case OPNsenseResource:
 		parts := []string{v.Appliance, v.Device, v.State, v.Address, v.Destination, v.Gateway, v.RecordType}
 		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
+	case PiHoleResource:
+		if v.RecordType == "" {
+			return "Management address " + v.Value
+		}
+		facts := v.RecordType + " " + v.Value + " on " + v.Appliance
+		if v.TTL != nil {
+			facts += fmt.Sprintf(", configured TTL %d seconds", *v.TTL)
+		}
+		return facts
 	case ProxmoxResource:
 		if v.ObjectType == "snapshot" {
 			facts := fmt.Sprintf("Guest %d on %s, %s", v.GuestID, v.Node, v.State)
