@@ -806,6 +806,7 @@ export type OPNsenseInventoryProfile = ApplianceInventoryProfile & {
   unboundDns: boolean;
   keaIpv4: boolean;
   keaIpv6: boolean;
+  firewallRules: boolean;
 };
 
 export type OPNsenseInventoryInput = Omit<OPNsenseInventoryProfile, 'configured' | 'customCa'> & {

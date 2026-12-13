@@ -103,6 +103,9 @@ func registeredSources(obs Observation) []string {
 		if obs.OPNsense.KeaIPv6 {
 			sources = append(sources, opnsenseKea6Source)
 		}
+		if obs.OPNsense.FirewallEnabled {
+			sources = append(sources, opnsenseFirewallSource)
+		}
 	}
 	if obs.PiHole.Revision != "" {
 		sources = append(sources, piholeSources[:]...)
@@ -156,7 +159,7 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.CaddyTLSOK
 	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage", proxmoxTopologySource, proxmoxSnapshotSource:
 		return obs.Proxmox.Complete[source]
-	case opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source:
+	case opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source, opnsenseFirewallSource:
 		return obs.OPNsense.Complete[source]
 	case piholeApplianceSource, piholeAddressSource, piholeAliasSource:
 		return obs.PiHole.Complete[source]
@@ -255,6 +258,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row opnsenseResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.OPNsenseResource, err
+	case "opnsense_firewall_rule":
+		var row opnsenseFirewallRuleRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.OPNsenseFirewallRule, err
 	case "pihole_appliance", "pihole_dns_record":
 		var row piholeResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error

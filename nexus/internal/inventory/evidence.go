@@ -75,6 +75,8 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 			link.Evidence.Description = "Configured Unbound address override. DNS responses were not queried."
 		case "opnsense_reports_dhcp_lease":
 			link.Evidence.Description = "Lease reported by Kea. Client identity and reachability are unverified."
+		case "opnsense_has_configured_rule":
+			link.Evidence.Description = "Configured OPNsense firewall rule. The running packet filter is unverified."
 		case "collects_pihole_inventory":
 			link.Evidence.Description = "Nexus reads this Pi-hole through the registered SSH host."
 		case "pihole_configures_dns", "pihole_alias_target":

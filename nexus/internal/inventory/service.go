@@ -295,6 +295,7 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 				var count int64
 				if err := tx.Model(&opnsenseProfile{}).Where("id=? AND server_id=?", observation.OPNsense.Revision, server).Count(&count).Error; err != nil || count != 1 {
 					observation.OPNsense.Facts, observation.OPNsense.Complete = nil, nil
+					observation.OPNsense.FirewallRules = nil
 				}
 			}
 			for _, profile := range []struct {
@@ -378,6 +379,7 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.DockerNetworks) > maxDockerObjects || len(obs.DockerVolumes) > maxDockerObjects || len(obs.DockerImages) > maxDockerObjects ||
 		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates ||
 		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+6*maxOPNsenseRows ||
+		len(obs.OPNsense.FirewallRules) > maxOPNsenseRows ||
 		len(obs.PiHole.Records) > 2*maxPiHoleRows || len(obs.AdGuard.Records) > maxAdGuardRewrites ||
 		len(obs.PowerDNS.Zones) > maxPowerDNSZones || len(obs.PowerDNS.Records) > maxPowerDNSRecords {
 		return errors.New("observation limit exceeded")
@@ -611,6 +613,13 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 	for _, fact := range obs.OPNsense.Facts {
 		if err := put(fact.Kind, fact.Key, fact.Name, fact.Source, fact.Details, func(id string) any {
 			return &opnsenseResourceRow{ResourceID: id, OPNsenseResource: fact.Details}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, rule := range obs.OPNsense.FirewallRules {
+		if err := put("opnsense_firewall_rule", obs.OPNsense.Appliance+":"+rule.RuleID, rule.name(), opnsenseFirewallSource, rule, func(id string) any {
+			return &opnsenseFirewallRuleRow{ResourceID: id, OPNsenseFirewallRule: rule}
 		}); err != nil {
 			return err
 		}

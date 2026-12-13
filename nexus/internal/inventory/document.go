@@ -204,9 +204,10 @@ func renderDocument(report Document) string {
 		"proxmox_snapshot":   "Proxmox guest snapshots",
 		"opnsense_appliance": "OPNsense appliances", "opnsense_interface": "OPNsense interfaces",
 		"opnsense_address": "OPNsense addresses", "opnsense_route": "OPNsense active routes",
-		"opnsense_dns_record": "Configured Unbound address overrides",
-		"opnsense_dhcp_lease": "OPNsense Kea DHCP leases",
-		"pihole_appliance":    "Pi-hole appliances", "pihole_dns_record": "Configured Pi-hole local records",
+		"opnsense_dns_record":    "Configured Unbound address overrides",
+		"opnsense_dhcp_lease":    "OPNsense Kea DHCP leases",
+		"opnsense_firewall_rule": "Configured OPNsense firewall rules",
+		"pihole_appliance":       "Pi-hole appliances", "pihole_dns_record": "Configured Pi-hole local records",
 		"adguard_appliance": "AdGuard Home appliances", "adguard_dns_rewrite": "Configured AdGuard Home DNS rewrites",
 		"powerdns_appliance": "PowerDNS appliances", "powerdns_zone": "PowerDNS authoritative zones",
 		"powerdns_dns_record": "Configured PowerDNS records",
@@ -309,6 +310,29 @@ func documentFacts(facts any) string {
 		}
 		parts := []string{v.Appliance, v.Device, v.State, v.Address, v.Destination, v.Gateway, v.RecordType}
 		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
+	case OPNsenseFirewallRule:
+		state := "disabled"
+		if v.Enabled {
+			state = "enabled"
+		}
+		interfaces := "all interfaces"
+		if v.Interfaces != "" {
+			interfaces = v.Interfaces
+			if v.InterfaceNegated {
+				interfaces = "interfaces except " + interfaces
+			}
+		}
+		operand := func(network, port string, negated bool) string {
+			if negated {
+				network = "except " + network
+			}
+			if port != "" {
+				network += " port " + port
+			}
+			return network
+		}
+		return fmt.Sprintf("%s, %s %s %s, %s, from %s to %s", state, v.Direction, v.Family, v.Protocol, interfaces,
+			operand(v.SourceNetwork, v.SourcePort, v.SourceNegated), operand(v.DestinationNetwork, v.DestinationPort, v.DestinationNegated))
 	case DNSResource:
 		if v.RecordType == "" {
 			if v.Zone != "" {

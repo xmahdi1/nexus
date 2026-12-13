@@ -1815,11 +1815,14 @@ try {
   const dnsOverrides = opnsense.getByLabel('Include Unbound address overrides', { exact: true });
   const keaIpv4 = opnsense.getByLabel('Include Kea DHCPv4 leases', { exact: true });
   const keaIpv6 = opnsense.getByLabel('Include Kea DHCPv6 leases', { exact: true });
+  const firewallRules = opnsense.getByLabel('Include configured firewall rules', { exact: true });
   assert.equal(await dnsOverrides.isChecked(), false);
   assert.equal(await keaIpv4.isChecked(), false);
   assert.equal(await keaIpv6.isChecked(), false);
+  assert.equal(await firewallRules.isChecked(), false);
   await dnsOverrides.check();
   await keaIpv4.check();
+  await firewallRules.check();
   await opnsense.getByLabel('OPNsense API key', { exact: true }).fill('K'.repeat(32));
   const opnsenseSecret = opnsense.getByLabel('OPNsense API secret', { exact: true });
   await opnsenseSecret.fill('S'.repeat(32));
@@ -1833,6 +1836,7 @@ try {
   assert.equal(await dnsOverrides.isChecked(), true);
   assert.equal(await keaIpv4.isChecked(), true);
   assert.equal(await keaIpv6.isChecked(), false);
+  assert.equal(await firewallRules.isChecked(), true);
   assert.equal(await viewerPage.getByRole('region', { name: 'OPNsense collection', exact: true }).count(), 0);
   ownerPage.once('dialog', (dialog) => dialog.accept());
   await disconnectOPNsense.click();

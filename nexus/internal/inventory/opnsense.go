@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -24,7 +25,7 @@ const (
 )
 
 var (
-	opnsenseSources = [...]string{opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source}
+	opnsenseSources = [...]string{opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source, opnsenseFirewallSource}
 	opnsenseDevice  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
 	bsdLinkName     = regexp.MustCompile(`^link#[0-9]{1,10}$`)
 )
@@ -58,13 +59,15 @@ type opnsenseObservation struct {
 	Revision, Appliance string
 	UnboundDNS          bool
 	KeaIPv4, KeaIPv6    bool
+	FirewallEnabled     bool
 	Facts               []opnsenseFact
+	FirewallRules       []OPNsenseFirewallRule
 	Complete            map[string]bool
 }
 
 func (profile opnsenseProfile) observation() opnsenseObservation {
 	return opnsenseObservation{Revision: profile.ID, Appliance: profile.applianceKey(), UnboundDNS: profile.UnboundDNS,
-		KeaIPv4: profile.KeaIPv4, KeaIPv6: profile.KeaIPv6}
+		KeaIPv4: profile.KeaIPv4, KeaIPv6: profile.KeaIPv6, FirewallEnabled: profile.FirewallRules}
 }
 
 func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []byte, dial func(context.Context, string, string) (net.Conn, error)) opnsenseObservation {
@@ -80,7 +83,7 @@ func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []
 	}
 	defer client.CloseIdleConnections()
 	var authenticatedResponse bool
-	read := func(path string, out any) bool {
+	read := func(path string, parse func([]byte, string) bool) bool {
 		target := url.URL{Scheme: "https", Host: net.JoinHostPort(profile.TLSName, strconv.Itoa(profile.Port)), Path: path}
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 		if err != nil {
@@ -102,7 +105,10 @@ func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []
 			strings.Contains(string(data), request.Header.Get("Authorization")[len("Basic "):]) {
 			return false
 		}
-		return json.Unmarshal(data, out) == nil
+		return parse(data, response.Header.Get("Content-Type"))
+	}
+	readJSON := func(path string, out any) bool {
+		return read(path, func(data []byte, _ string) bool { return json.Unmarshal(data, out) == nil })
 	}
 	// Inspect decoded fields before any resource, label or report can use them.
 	containsCredential := func(values ...string) bool {
@@ -124,18 +130,18 @@ func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []
 		obs.Facts = append(obs.Facts, opnsenseFact{kind, obs.Appliance + ":" + nativeKey, name, source, details})
 	}
 	var interfaces opnsenseGrid[opnsenseInterface]
-	if read("/api/interfaces/overview/interfaces_info", &interfaces) && interfaces.valid() {
+	if readJSON("/api/interfaces/overview/interfaces_info", &interfaces) && interfaces.valid() {
 		authenticatedResponse = true
 		obs.Complete[opnsenseInterfaceSource] = appendOPNsenseInterfaces(interfaces.Rows, containsCredential, add)
 	}
 	var routes []opnsenseRoute
-	if read("/api/diagnostics/interface/get_routes", &routes) && routes != nil && len(routes) <= maxOPNsenseRows {
+	if readJSON("/api/diagnostics/interface/get_routes", &routes) && routes != nil && len(routes) <= maxOPNsenseRows {
 		authenticatedResponse = true
 		obs.Complete[opnsenseRouteSource] = appendOPNsenseRoutes(routes, containsCredential, add)
 	}
 	if profile.UnboundDNS {
 		var overrides opnsenseGrid[opnsenseOverride]
-		if read("/api/unbound/settings/search_host_override", &overrides) && overrides.valid() {
+		if readJSON("/api/unbound/settings/search_host_override", &overrides) && overrides.valid() {
 			authenticatedResponse = true
 			obs.Complete[opnsenseDNSSource] = appendOPNsenseDNS(overrides.Rows, containsCredential, add)
 		}
@@ -152,7 +158,7 @@ func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []
 			continue
 		}
 		var grid opnsenseKeaGrid
-		if !read(family.path, &grid) {
+		if !readJSON(family.path, &grid) {
 			continue
 		}
 		leases, ok := grid.active(family.source == opnsenseKea4Source, time.Now(), containsCredential)
@@ -164,6 +170,18 @@ func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []
 		for _, lease := range leases {
 			add("opnsense_dhcp_lease", lease.RecordType+":"+lease.Address, lease.Address, family.source, lease)
 		}
+	}
+	if profile.FirewallRules && read(opnsenseFirewallPath, func(data []byte, contentType string) bool {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		if err != nil || mediaType != "text/csv" {
+			return false
+		}
+		var valid bool
+		obs.FirewallRules, valid = parseOPNsenseFirewall(data, profile.TLSName, containsCredential)
+		return valid
+	}) {
+		authenticatedResponse = true
+		obs.Complete[opnsenseFirewallSource] = true
 	}
 	if authenticatedResponse {
 		obs.Complete[opnsenseApplianceSource] = true
@@ -398,6 +416,12 @@ func opnsenseRelationships(server, host string, obs opnsenseObservation, put fun
 			err = put(appliance, id, "opnsense_reports_dhcp_lease", fact.Source)
 		}
 		if err != nil {
+			return err
+		}
+	}
+	for _, rule := range obs.FirewallRules {
+		id := resourceID(server, "opnsense_firewall_rule", obs.Appliance+":"+rule.RuleID)
+		if err := put(appliance, id, "opnsense_has_configured_rule", opnsenseFirewallSource); err != nil {
 			return err
 		}
 	}

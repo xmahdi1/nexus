@@ -164,6 +164,9 @@ function properties(item: Item) {
   if (item.kind === 'opnsense_dhcp_lease' && typeof d.leaseExpiresAt === 'string') {
     return `${d.recordType} · Expiry ${new Date(d.leaseExpiresAt).toLocaleString()}`;
   }
+  if (item.kind === 'opnsense_firewall_rule') {
+    return [d.enabled ? 'Enabled' : 'Disabled', d.direction, d.family, d.protocol].join(' · ');
+  }
   const fields: Record<string, string[]> = {
     host: ['hostname', 'os', 'kernel'],
     container: ['image', 'imageId', 'state', 'health', 'composeProject'],
