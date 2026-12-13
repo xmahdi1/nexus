@@ -1153,6 +1153,7 @@ try {
   });
   await ownerPage.getByRole('link', { name: 'Open apps', exact: true }).click();
   await ownerPage.waitForURL(url + '/apps?server=dev');
+  await ownerPage.getByRole('button', { name: 'Manage GitHub runners', exact: true }).waitFor();
   await ownerPage.getByText('GitHub Actions Runner', { exact: true }).click();
   const runnerPanel = ownerPage.getByRole('region', { name: 'GitHub runner setup', exact: true });
   await runnerPanel
@@ -1802,6 +1803,28 @@ try {
   ownerPage.once('dialog', (dialog) => dialog.accept());
   await proxmox.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await proxmox.getByRole('button', { name: 'Save connection', exact: true }).waitFor();
+  const opnsense = ownerPage.getByRole('region', { name: 'OPNsense collection', exact: true });
+  await opnsense.getByRole('button', { name: 'OPNsense settings', exact: true }).click();
+  await opnsense.getByLabel('Appliance IP address', { exact: true }).fill('192.0.2.21');
+  await opnsense.getByLabel('Name on the TLS certificate', { exact: true }).fill('firewall.example.test');
+  const dnsOverrides = opnsense.getByLabel('Include Unbound address overrides', { exact: true });
+  assert.equal(await dnsOverrides.isChecked(), false);
+  await dnsOverrides.check();
+  await opnsense.getByLabel('OPNsense API key', { exact: true }).fill('K'.repeat(32));
+  const opnsenseSecret = opnsense.getByLabel('OPNsense API secret', { exact: true });
+  await opnsenseSecret.fill('S'.repeat(32));
+  await opnsense.getByRole('button', { name: 'Save OPNsense connection', exact: true }).click();
+  const disconnectOPNsense = opnsense.getByRole('button', { name: 'Disconnect OPNsense', exact: true });
+  await disconnectOPNsense.waitFor();
+  assert.equal(await opnsenseSecret.inputValue(), '');
+  await opnsense.getByRole('button', { name: 'Close OPNsense settings', exact: true }).click();
+  await opnsense.getByRole('button', { name: 'OPNsense settings', exact: true }).click();
+  await disconnectOPNsense.waitFor();
+  assert.equal(await dnsOverrides.isChecked(), true);
+  assert.equal(await viewerPage.getByRole('region', { name: 'OPNsense collection', exact: true }).count(), 0);
+  ownerPage.once('dialog', (dialog) => dialog.accept());
+  await disconnectOPNsense.click();
+  await disconnectOPNsense.waitFor({ state: 'hidden' });
   const infraDocs = ownerPage.getByRole('region', { name: 'Infrastructure documentation' });
   await infraDocs.getByRole('button', { name: 'Generate report', exact: true }).click();
   await infraDocs.getByLabel('Manual notes').fill('Restart only during the maintenance window.');

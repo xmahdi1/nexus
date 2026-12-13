@@ -69,6 +69,16 @@ func freshnessCutoff(tx *gorm.DB, server string) (time.Time, error) {
 	return time.Now().UTC().Add(-time.Duration(p.FreshnessMinutes) * time.Minute), err
 }
 
+func (s *Service) inventoryConnectionAllowed(db *gorm.DB, access *auth.Access, server string) bool {
+	if !access.AuthorizedNow() || !s.enabledNow(db) {
+		return false
+	}
+	grants := authorization.New(db)
+	protected, err := grants.Protected(server)
+	return err == nil && (!protected || access.RecentMFA()) &&
+		grants.All(access.User.ID, server, "inventory.read", "inventory.edit", "inventory.discover", "secrets.use", "secrets.rotate")
+}
+
 func (s *Service) Policy(actor, server string) (Policy, error) {
 	var p Policy
 	err := s.DB.Transaction(func(tx *gorm.DB) error {

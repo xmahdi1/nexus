@@ -67,6 +67,12 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 			link.Evidence.Description = "Configured in Proxmox. Storage contents and availability are unverified."
 		case "has_proxmox_snapshot", "proxmox_snapshot_parent":
 			link.Evidence.Description = "Snapshot and ancestry reported by the Proxmox API."
+		case "collects_opnsense_inventory":
+			link.Evidence.Description = "Nexus reads this appliance through the registered SSH host."
+		case "opnsense_has_interface", "opnsense_interface_address", "opnsense_has_route", "opnsense_route_interface":
+			link.Evidence.Description = "Reported by the appliance API. The link describes the collected interface or route."
+		case "opnsense_configures_dns":
+			link.Evidence.Description = "Configured Unbound address override. DNS responses were not queried."
 		}
 		run, ok := byRun[link.ServerID+"\x00"+link.LastRunID]
 		if !ok {
@@ -76,7 +82,8 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 		evidence := &RelationshipRun{ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
 		link.Evidence.Run = evidence
 		if slices.Contains(collectorSources[:], link.Source) || slices.Contains(proxmoxSources[:], link.Source) ||
-			link.Source == neighborSource || link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource {
+			slices.Contains(opnsenseSources[:], link.Source) || link.Source == neighborSource ||
+			link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource {
 			if source, ok := bySource[link.ServerID+"\x00"+run.ID+"\x00"+link.Source]; ok {
 				evidence.SourceStatus = source.Status
 				evidence.CollectedAt = &source.CollectedAt

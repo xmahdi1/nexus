@@ -86,6 +86,10 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 		obs.Proxmox.Topology = proxmox.GuestTopology
 		obs.Proxmox.Snapshots = proxmox.GuestSnapshots
 	}
+	var opnsense opnsenseProfile
+	if a.DB.WithContext(ctx).Take(&opnsense, "server_id=?", serverID).Error == nil {
+		obs.OPNsense = opnsenseObservation{Revision: opnsense.ID, UnboundDNS: opnsense.UnboundDNS}
+	}
 	key, err := nexuscrypto.Decrypt(a.Key, server.PrivateKeyEnc)
 	if err != nil {
 		return obs, err
@@ -169,6 +173,14 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 			subctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			obs.Proxmox = collectProxmox(subctx, proxmox, token, client.DialContext)
+		}
+	}
+	if obs.OPNsense.Revision != "" && server.KnownHostKey != "" {
+		if credential, err := nexuscrypto.DecryptOPNsenseCredential(a.Key, opnsense.ID, serverID, opnsense.CredentialEnc); err == nil {
+			defer clear(credential)
+			subctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			obs.OPNsense = collectOPNsense(subctx, opnsense, credential, client.DialContext)
 		}
 	}
 	return obs, nil

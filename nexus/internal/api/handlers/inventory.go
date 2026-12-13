@@ -292,6 +292,46 @@ func (h *InventoryHandler) Proxmox(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, result, 200)
 	}
 }
+func (h *InventoryHandler) OPNsense(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
+		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
+		return
+	}
+	access, _ := auth.FromContext(r.Context())
+	server := chi.URLParam(r, "id")
+	var result inventory.OPNsenseProfileView
+	var err error
+	if r.Method == http.MethodGet {
+		result, err = h.service.OPNsenseProfile(access, server)
+	} else {
+		var input inventory.OPNsenseSettings
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+			writeErr(w, "Invalid OPNsense settings.", "bad_request", 400)
+			return
+		}
+		var edit *inventory.OPNsenseSettings
+		if r.Method == http.MethodPut {
+			edit = &input
+		}
+		result, err = h.service.ChangeOPNsense(access, server, edit, h.key, input.Revision)
+	}
+	switch {
+	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
+		writeErr(w, "OPNsense configuration access is required.", "forbidden", 403)
+	case errors.Is(err, inventory.ErrOPNsenseProfile):
+		writeErr(w, "Check the appliance IP, HTTPS port, certificate and API credentials.", "bad_request", 400)
+	case errors.Is(err, inventory.ErrOPNsenseChanged):
+		writeErr(w, "OPNsense settings changed. Reload them before saving.", "stale", 409)
+	case err != nil:
+		writeErr(w, "OPNsense settings are unavailable.", "inventory_unavailable", 503)
+	default:
+		writeJSON(w, result, 200)
+	}
+}
+
 func (h *InventoryHandler) Policy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {

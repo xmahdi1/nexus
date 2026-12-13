@@ -152,6 +152,13 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 		ip("domain", row.Host)
 		port("port", row.Port)
 		text("certificate fingerprint", row.FingerprintSHA256)
+	case OPNsenseResource:
+		text("OPNsense appliance", row.Appliance)
+		text("interface", row.InterfaceName, row.Device)
+		text("DNS name", row.DNSName, row.RecordType)
+		ip("address", row.Address)
+		ip("route destination", row.Destination)
+		ip("gateway", row.Gateway)
 	case ProxmoxResource:
 		text("Proxmox node", row.Node)
 		text("Proxmox name", row.Name)
@@ -172,7 +179,8 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 
 func searchableKind(kind string) bool {
 	switch kind {
-	case "host", "container", "port", "service", "interface", "address", "route", "gateway_address", "block_device", "mount", "resolver", "network_neighbor", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "proxy_upstream", "tls_certificate", "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge", "proxmox_snapshot":
+	case "host", "container", "port", "service", "interface", "address", "route", "gateway_address", "block_device", "mount", "resolver", "network_neighbor", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "proxy_upstream", "tls_certificate", "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge", "proxmox_snapshot",
+		"opnsense_appliance", "opnsense_interface", "opnsense_address", "opnsense_route", "opnsense_dns_record":
 		return true
 	default:
 		return false
