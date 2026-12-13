@@ -71,7 +71,7 @@ var collectorSources = [...]string{
 }
 
 func registeredSources(obs Observation) []string {
-	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" && obs.PiHole.Revision == "" {
+	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" && obs.PiHole.Revision == "" && obs.AdGuard.Revision == "" {
 		return collectorSources[:]
 	}
 	sources := slices.Clone(collectorSources[:])
@@ -95,6 +95,9 @@ func registeredSources(obs Observation) []string {
 	}
 	if obs.PiHole.Revision != "" {
 		sources = append(sources, piholeSources[:]...)
+	}
+	if obs.AdGuard.Revision != "" {
+		sources = append(sources, adguardSources[:]...)
 	}
 	return sources
 }
@@ -143,6 +146,8 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.OPNsense.Complete[source]
 	case piholeApplianceSource, piholeAddressSource, piholeAliasSource:
 		return obs.PiHole.Complete[source]
+	case adguardSettingsSource, adguardRewriteSource:
+		return obs.AdGuard.Complete[source]
 	default:
 		return false
 	}
@@ -237,7 +242,12 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 	case "pihole_appliance", "pihole_dns_record":
 		var row piholeResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
-		return row.PiHoleResource, err
+		return row.DNSResource, err
+	case "adguard_appliance", "adguard_dns_rewrite":
+		var row adguardResourceRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		row.State, row.RuleState = row.RewriteState, row.RuleStatus
+		return row.DNSResource, err
 	default:
 		return nil, errors.New("unsupported inventory kind")
 	}
@@ -390,6 +400,9 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 		return err
 	}
 	if err := piholeRelationships(run.ServerID, host, obs.PiHole, put); err != nil {
+		return err
+	}
+	if err := adguardRelationships(run.ServerID, host, obs.AdGuard, put); err != nil {
 		return err
 	}
 	for _, source := range registeredSources(obs) {

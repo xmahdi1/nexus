@@ -234,6 +234,13 @@ func rewrapSecret(field secretField, oldKey, newKey []byte, id, extra, value str
 		}
 		defer clear(data)
 		return nexuscrypto.EncryptPiHoleCredential(newKey, id, extra, data)
+	case "adguard":
+		data, err := nexuscrypto.DecryptAdGuardCredential(oldKey, id, extra, value)
+		if err != nil {
+			return "", err
+		}
+		defer clear(data)
+		return nexuscrypto.EncryptAdGuardCredential(newKey, id, extra, data)
 	default:
 		data, err := nexuscrypto.Decrypt(oldKey, value)
 		if err != nil {

@@ -61,7 +61,8 @@ type Observation struct {
 	ProxyCertificates                                 []ProxyCertificate
 	Proxmox                                           proxmoxObservation
 	OPNsense                                          opnsenseObservation
-	PiHole                                            piholeObservation
+	PiHole                                            dnsApplianceObservation
+	AdGuard                                           dnsApplianceObservation
 	Neighbors                                         neighborObservation
 	NginxOK, CaddyOK, NginxTLSOK, CaddyTLSOK          bool
 	ServicesOK                                        bool
@@ -286,10 +287,17 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 					observation.OPNsense = opnsenseObservation{Revision: observation.OPNsense.Revision, UnboundDNS: observation.OPNsense.UnboundDNS}
 				}
 			}
-			if observation.PiHole.Revision != "" {
+			for _, profile := range []struct {
+				table       string
+				observation *dnsApplianceObservation
+			}{{piholeProfileTable, &observation.PiHole}, {adguardProfileTable, &observation.AdGuard}} {
+				id := profile.observation.Revision
+				if id == "" {
+					continue
+				}
 				var count int64
-				if err := tx.Model(&piholeProfile{}).Where("id=? AND server_id=?", observation.PiHole.Revision, server).Count(&count).Error; err != nil || count != 1 {
-					observation.PiHole = piholeObservation{Revision: observation.PiHole.Revision}
+				if err := tx.Table(profile.table).Where("id=? AND server_id=?", id, server).Count(&count).Error; err != nil || count != 1 {
+					*profile.observation = dnsApplianceObservation{Revision: id}
 				}
 			}
 			run.Status = "succeeded"
@@ -356,7 +364,7 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.DockerNetworks) > maxDockerObjects || len(obs.DockerVolumes) > maxDockerObjects || len(obs.DockerImages) > maxDockerObjects ||
 		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates ||
 		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+4*maxOPNsenseRows ||
-		len(obs.PiHole.Records) > 2*maxPiHoleRows {
+		len(obs.PiHole.Records) > 2*maxPiHoleRows || len(obs.AdGuard.Records) > maxAdGuardRewrites {
 		return errors.New("observation limit exceeded")
 	}
 	seen := map[string]bool{}
@@ -592,14 +600,28 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 	}
 	if root := obs.PiHole.Root; root != nil {
 		if err := put("pihole_appliance", obs.PiHole.Appliance, "Pi-hole · "+root.Appliance, piholeApplianceSource, *root, func(id string) any {
-			return &piholeResourceRow{ResourceID: id, PiHoleResource: *root}
+			return &piholeResourceRow{ResourceID: id, DNSResource: *root}
 		}); err != nil {
 			return err
 		}
 	}
 	for _, record := range obs.PiHole.Records {
-		if err := put("pihole_dns_record", record.key(obs.PiHole.Appliance), record.DNSName+" · "+record.RecordType, record.Source, record.PiHoleResource, func(id string) any {
-			return &piholeResourceRow{ResourceID: id, PiHoleResource: record.PiHoleResource}
+		if err := put("pihole_dns_record", record.key(obs.PiHole.Appliance), record.DNSName+" · "+record.RecordType, record.Source, record.DNSResource, func(id string) any {
+			return &piholeResourceRow{ResourceID: id, DNSResource: record.DNSResource}
+		}); err != nil {
+			return err
+		}
+	}
+	if root := obs.AdGuard.Root; root != nil {
+		if err := put("adguard_appliance", obs.AdGuard.Appliance, "AdGuard Home · "+root.Appliance, adguardSettingsSource, *root, func(id string) any {
+			return &adguardResourceRow{ResourceID: id, DNSResource: *root, RewriteState: root.State}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, record := range obs.AdGuard.Records {
+		if err := put("adguard_dns_rewrite", record.key(obs.AdGuard.Appliance), record.DNSName+" · "+record.RecordType, record.Source, record.DNSResource, func(id string) any {
+			return &adguardResourceRow{ResourceID: id, DNSResource: record.DNSResource, RewriteState: record.State, RuleStatus: record.RuleState}
 		}); err != nil {
 			return err
 		}

@@ -26,39 +26,15 @@ const (
 var piholeSources = [...]string{piholeApplianceSource, piholeAddressSource, piholeAliasSource}
 var piholeSID = regexp.MustCompile(`^[A-Za-z0-9+/_=-]{16,128}$`)
 
-type PiHoleResource struct {
-	Appliance  string  `json:"appliance"`
-	DNSName    string  `json:"dnsName,omitempty"`
-	RecordType string  `json:"recordType,omitempty"`
-	Value      string  `json:"value"`
-	TTL        *uint32 `json:"ttl,omitempty"`
-}
-
 type piholeResourceRow struct {
 	ResourceID string
-	PiHoleResource
+	DNSResource
 }
 
 func (piholeResourceRow) TableName() string { return "inventory_pihole_resources" }
 
-type piholeRecord struct {
-	PiHoleResource
-	Source string
-}
-
-func (record piholeRecord) key(appliance string) string {
-	return appliance + ":" + record.DNSName + ":" + record.RecordType + ":" + record.Value
-}
-
-type piholeObservation struct {
-	Revision, Appliance string
-	Root                *PiHoleResource
-	Records             []piholeRecord
-	Complete            map[string]bool
-}
-
-func collectPiHole(ctx context.Context, profile piholeProfile, password []byte, dial func(context.Context, string, string) (net.Conn, error)) (obs piholeObservation) {
-	obs = piholeObservation{Revision: profile.ID, Appliance: profile.applianceKey(), Complete: map[string]bool{}}
+func collectPiHole(ctx context.Context, profile dnsApplianceProfile, password []byte, dial func(context.Context, string, string) (net.Conn, error)) (obs dnsApplianceObservation) {
+	obs = dnsApplianceObservation{Revision: profile.ID, Appliance: profile.applianceKey(), Complete: map[string]bool{}}
 	plain := string(password)
 	if !validPiHolePassword(plain) {
 		return obs
@@ -124,7 +100,7 @@ func collectPiHole(ctx context.Context, profile piholeProfile, password []byte, 
 		defer cancel()
 		obs.Complete[piholeApplianceSource] = call(cleanupCtx, http.MethodDelete, "/api/auth", nil, nil)
 	}()
-	obs.Root = &PiHoleResource{Appliance: profile.TLSName, Value: profile.Address}
+	obs.Root = &DNSResource{Appliance: profile.TLSName, Value: profile.Address}
 	lowerPassword, lowerSID, lowerCSRF := strings.ToLower(plain), strings.ToLower(sid), strings.ToLower(csrf)
 	sensitive := func(value string) bool {
 		lower := strings.ToLower(value)
@@ -151,8 +127,8 @@ func collectPiHole(ctx context.Context, profile piholeProfile, password []byte, 
 	return obs
 }
 
-func parsePiHoleRecords(rows []string, source, appliance string, sensitive func(string) bool) ([]piholeRecord, bool) {
-	records := make([]piholeRecord, 0, len(rows))
+func parsePiHoleRecords(rows []string, source, appliance string, sensitive func(string) bool) ([]dnsRecord, bool) {
+	records := make([]dnsRecord, 0, len(rows))
 	complete := true
 	for _, row := range rows {
 		if len(row) > 1024 || sensitive(row) {
@@ -184,7 +160,7 @@ func parsePiHoleRecords(rows []string, source, appliance string, sensitive func(
 				if len(records) == maxPiHoleRows {
 					return records, false
 				}
-				records = append(records, piholeRecord{PiHoleResource{Appliance: appliance, DNSName: name, RecordType: kind, Value: address.String()}, source})
+				records = append(records, dnsRecord{DNSResource{Appliance: appliance, DNSName: name, RecordType: kind, Value: address.String()}, source})
 			}
 			continue
 		}
@@ -197,13 +173,13 @@ func parsePiHoleRecords(rows []string, source, appliance string, sensitive func(
 			return records, false
 		}
 		for _, record := range aliases {
-			records = append(records, piholeRecord{record, source})
+			records = append(records, dnsRecord{record, source})
 		}
 	}
 	return records, complete
 }
 
-func piHoleAliases(row, appliance string) ([]PiHoleResource, bool) {
+func piHoleAliases(row, appliance string) ([]DNSResource, bool) {
 	fields := strings.Split(row, ",")
 	if len(fields) < 2 {
 		return nil, false
@@ -225,18 +201,18 @@ func piHoleAliases(row, appliance string) ([]PiHoleResource, bool) {
 	if target == "" || strings.HasPrefix(target, "*.") {
 		return nil, false
 	}
-	records := make([]PiHoleResource, 0, len(fields)-1)
+	records := make([]DNSResource, 0, len(fields)-1)
 	for _, field := range fields[:len(fields)-1] {
 		name := normalizedInventoryDNSName(field)
 		if name == "" {
 			return nil, false
 		}
-		records = append(records, PiHoleResource{Appliance: appliance, DNSName: name, RecordType: "CNAME", Value: target, TTL: ttl})
+		records = append(records, DNSResource{Appliance: appliance, DNSName: name, RecordType: "CNAME", Value: target, TTL: ttl})
 	}
 	return records, true
 }
 
-func piholeRelationships(server, host string, obs piholeObservation, put func(string, string, string, string) error) error {
+func piholeRelationships(server, host string, obs dnsApplianceObservation, put func(string, string, string, string) error) error {
 	if obs.Root == nil {
 		return nil
 	}

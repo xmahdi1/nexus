@@ -333,6 +333,14 @@ func (h *InventoryHandler) OPNsense(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *InventoryHandler) PiHole(w http.ResponseWriter, r *http.Request) {
+	h.dnsAppliance(w, r, inventory.PiHoleDNS, "Pi-hole", "application password")
+}
+
+func (h *InventoryHandler) AdGuard(w http.ResponseWriter, r *http.Request) {
+	h.dnsAppliance(w, r, inventory.AdGuardDNS, "AdGuard Home", "sign-in credentials")
+}
+
+func (h *InventoryHandler) dnsAppliance(w http.ResponseWriter, r *http.Request, provider inventory.DNSAppliance, name, credentialLabel string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
 		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
@@ -340,33 +348,33 @@ func (h *InventoryHandler) PiHole(w http.ResponseWriter, r *http.Request) {
 	}
 	access, _ := auth.FromContext(r.Context())
 	server := chi.URLParam(r, "id")
-	var result inventory.PiHoleProfileView
+	var result inventory.DNSApplianceProfileView
 	var err error
 	if r.Method == http.MethodGet {
-		result, err = h.service.PiHoleProfile(access, server)
+		result, err = h.service.DNSApplianceProfile(access, server, provider)
 	} else {
-		var input inventory.PiHoleSettings
+		var input inventory.DNSApplianceSettings
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
-			writeErr(w, "Invalid Pi-hole settings.", "bad_request", 400)
+			writeErr(w, "Invalid "+name+" settings.", "bad_request", 400)
 			return
 		}
-		var edit *inventory.PiHoleSettings
+		var edit *inventory.DNSApplianceSettings
 		if r.Method == http.MethodPut {
 			edit = &input
 		}
-		result, err = h.service.ChangePiHole(access, server, edit, h.key, input.Revision)
+		result, err = h.service.ChangeDNSAppliance(access, server, provider, edit, h.key, input.Revision)
 	}
 	switch {
 	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
-		writeErr(w, "Pi-hole configuration access is required.", "forbidden", 403)
-	case errors.Is(err, inventory.ErrPiHoleProfile):
-		writeErr(w, "Check the appliance IP, HTTPS port, certificate and application password.", "bad_request", 400)
-	case errors.Is(err, inventory.ErrPiHoleChanged):
-		writeErr(w, "Pi-hole settings changed. Reload them before saving.", "stale", 409)
+		writeErr(w, name+" configuration access is required.", "forbidden", 403)
+	case errors.Is(err, inventory.ErrDNSApplianceProfile):
+		writeErr(w, "Check the appliance IP, HTTPS port, certificate and "+credentialLabel+".", "bad_request", 400)
+	case errors.Is(err, inventory.ErrDNSApplianceChanged):
+		writeErr(w, name+" settings changed. Reload them before saving.", "stale", 409)
 	case err != nil:
-		writeErr(w, "Pi-hole settings are unavailable.", "inventory_unavailable", 503)
+		writeErr(w, name+" settings are unavailable.", "inventory_unavailable", 503)
 	default:
 		writeJSON(w, result, 200)
 	}

@@ -1843,6 +1843,26 @@ try {
   ownerPage.once('dialog', (dialog) => dialog.accept());
   await disconnectPiHole.click();
   await disconnectPiHole.waitFor({ state: 'hidden' });
+  const adguard = ownerPage.getByRole('region', { name: 'AdGuard Home collection', exact: true });
+  await adguard.getByRole('button', { name: 'AdGuard Home settings', exact: true }).click();
+  await adguard.getByLabel('Appliance IP address', { exact: true }).fill('192.0.2.160');
+  await adguard.getByLabel('Name on the TLS certificate', { exact: true }).fill('adguard.example.test');
+  const adguardUsername = adguard.getByLabel('AdGuard Home username', { exact: true });
+  const adguardPassword = adguard.getByLabel('AdGuard Home password', { exact: true });
+  await adguardUsername.fill('fixture-owner');
+  await adguardPassword.fill('Disposable AdGuard Home password');
+  await adguard.getByRole('button', { name: 'Save AdGuard Home connection', exact: true }).click();
+  const disconnectAdGuard = adguard.getByRole('button', { name: 'Disconnect AdGuard Home', exact: true });
+  await disconnectAdGuard.waitFor();
+  assert.equal(await adguardUsername.inputValue(), '');
+  assert.equal(await adguardPassword.inputValue(), '');
+  assert.equal(
+    await viewerPage.getByRole('region', { name: 'AdGuard Home collection', exact: true }).count(),
+    0,
+  );
+  ownerPage.once('dialog', (dialog) => dialog.accept());
+  await disconnectAdGuard.click();
+  await disconnectAdGuard.waitFor({ state: 'hidden' });
   const infraDocs = ownerPage.getByRole('region', { name: 'Infrastructure documentation' });
   await infraDocs.getByRole('button', { name: 'Generate report', exact: true }).click();
   await infraDocs.getByLabel('Manual notes').fill('Restart only during the maintenance window.');

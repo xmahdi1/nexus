@@ -167,9 +167,13 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 		}
 		cancel()
 	}
-	var pihole piholeProfile
-	if a.DB.WithContext(ctx).Take(&pihole, "server_id=?", serverID).Error == nil {
+	var pihole dnsApplianceProfile
+	if a.DB.WithContext(ctx).Table(piholeProfileTable).Take(&pihole, "server_id=?", serverID).Error == nil {
 		obs.PiHole.Revision = pihole.ID
+	}
+	var adguard dnsApplianceProfile
+	if a.DB.WithContext(ctx).Table(adguardProfileTable).Take(&adguard, "server_id=?", serverID).Error == nil {
+		obs.AdGuard.Revision = adguard.ID
 	}
 	// Each approved appliance has independent requests. Share the time budget
 	// so a slow appliance does not delay the rest of the host observation.
@@ -197,6 +201,14 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 			appliances.Go(func() {
 				defer clear(password)
 				obs.PiHole = collectPiHole(subctx, pihole, password, client.DialContext)
+			})
+		}
+	}
+	if obs.AdGuard.Revision != "" && server.KnownHostKey != "" {
+		if credential, err := nexuscrypto.DecryptAdGuardCredential(a.Key, adguard.ID, serverID, adguard.CredentialEnc); err == nil {
+			appliances.Go(func() {
+				defer clear(credential)
+				obs.AdGuard = collectAdGuard(subctx, adguard, credential, client.DialContext)
 			})
 		}
 	}
