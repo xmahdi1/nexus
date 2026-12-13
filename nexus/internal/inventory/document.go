@@ -205,6 +205,7 @@ func renderDocument(report Document) string {
 		"opnsense_appliance": "OPNsense appliances", "opnsense_interface": "OPNsense interfaces",
 		"opnsense_address": "OPNsense addresses", "opnsense_route": "OPNsense active routes",
 		"opnsense_dns_record": "Configured Unbound address overrides",
+		"opnsense_dhcp_lease": "OPNsense Kea DHCP leases",
 		"pihole_appliance":    "Pi-hole appliances", "pihole_dns_record": "Configured Pi-hole local records",
 		"adguard_appliance": "AdGuard Home appliances", "adguard_dns_rewrite": "Configured AdGuard Home DNS rewrites",
 		"powerdns_appliance": "PowerDNS appliances", "powerdns_zone": "PowerDNS authoritative zones",
@@ -303,6 +304,9 @@ func documentFacts(facts any) string {
 	case ProxyUpstream:
 		return v.Engine + " configured destination; backend identity and reachability unverified"
 	case OPNsenseResource:
+		if v.LeaseExpiresAt != nil {
+			return fmt.Sprintf("%s on %s, expiry %s", v.RecordType, v.Appliance, v.LeaseExpiresAt.Format(time.RFC3339))
+		}
 		parts := []string{v.Appliance, v.Device, v.State, v.Address, v.Destination, v.Gateway, v.RecordType}
 		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
 	case DNSResource:

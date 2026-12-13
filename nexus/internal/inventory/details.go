@@ -97,6 +97,12 @@ func registeredSources(obs Observation) []string {
 		if obs.OPNsense.UnboundDNS {
 			sources = append(sources, opnsenseDNSSource)
 		}
+		if obs.OPNsense.KeaIPv4 {
+			sources = append(sources, opnsenseKea4Source)
+		}
+		if obs.OPNsense.KeaIPv6 {
+			sources = append(sources, opnsenseKea6Source)
+		}
 	}
 	if obs.PiHole.Revision != "" {
 		sources = append(sources, piholeSources[:]...)
@@ -150,7 +156,7 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.CaddyTLSOK
 	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage", proxmoxTopologySource, proxmoxSnapshotSource:
 		return obs.Proxmox.Complete[source]
-	case opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource:
+	case opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source:
 		return obs.OPNsense.Complete[source]
 	case piholeApplianceSource, piholeAddressSource, piholeAliasSource:
 		return obs.PiHole.Complete[source]
@@ -245,7 +251,7 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row proxmoxResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxmoxResource, err
-	case "opnsense_appliance", "opnsense_interface", "opnsense_address", "opnsense_route", "opnsense_dns_record":
+	case "opnsense_appliance", "opnsense_interface", "opnsense_address", "opnsense_route", "opnsense_dns_record", "opnsense_dhcp_lease":
 		var row opnsenseResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.OPNsenseResource, err

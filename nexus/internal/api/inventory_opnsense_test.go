@@ -17,10 +17,10 @@ func TestOPNsenseSettingsScopeAndCredentialBinding(t *testing.T) {
 	router := NewRouter(database, &config.Config{InventoryEnabled: true, EncryptionKey: key}, nil, nil)
 	const path = "/api/servers/dev/inventory/opnsense"
 	apiKey, secret := strings.Repeat("J", 32), strings.Repeat("V", 32)
-	input := `{"address":"192.0.2.10","port":443,"tlsName":"firewall.example.test","apiKey":"` + apiKey + `","apiSecret":"` + secret + `","unboundDns":true}`
+	input := `{"address":"192.0.2.10","port":443,"tlsName":"firewall.example.test","apiKey":"` + apiKey + `","apiSecret":"` + secret + `","unboundDns":true,"keaIpv4":true,"keaIpv6":false}`
 	result := policyRequest(router, cookie, "PUT", path, input)
 	var profile inventory.OPNsenseProfileView
-	if result.Code != 200 || json.Unmarshal(result.Body.Bytes(), &profile) != nil || !profile.Configured || !profile.UnboundDNS ||
+	if result.Code != 200 || json.Unmarshal(result.Body.Bytes(), &profile) != nil || !profile.Configured || !profile.UnboundDNS || !profile.KeaIPv4 || profile.KeaIPv6 ||
 		result.Header().Get("Cache-Control") != "no-store" || strings.Contains(result.Body.String(), secret) {
 		t.Fatal("could not save scoped settings", result.Code)
 	}
@@ -35,6 +35,11 @@ func TestOPNsenseSettingsScopeAndCredentialBinding(t *testing.T) {
 	}
 	if _, err := crypto.DecryptOPNsenseCredential(key, profile.Revision, "prod", sealed); err == nil {
 		t.Fatal("credentials were accepted under another gateway")
+	}
+	legacyInput := strings.Replace(input, `,"keaIpv4":true,"keaIpv6":false`, `,"revision":"`+profile.Revision+`"`, 1)
+	result = policyRequest(router, cookie, "PUT", path, legacyInput)
+	if result.Code != 200 || json.Unmarshal(result.Body.Bytes(), &profile) != nil || !profile.KeaIPv4 || profile.KeaIPv6 {
+		t.Fatal("updating with an earlier payload changed Kea settings", result.Code)
 	}
 	for _, check := range []struct {
 		method, path, body string

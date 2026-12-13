@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -23,21 +24,22 @@ const (
 )
 
 var (
-	opnsenseSources = [...]string{opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource}
+	opnsenseSources = [...]string{opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source}
 	opnsenseDevice  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
 	bsdLinkName     = regexp.MustCompile(`^link#[0-9]{1,10}$`)
 )
 
 type OPNsenseResource struct {
-	Appliance     string `json:"appliance"`
-	Device        string `json:"device,omitempty"`
-	InterfaceName string `json:"interfaceName,omitempty"`
-	State         string `json:"state,omitempty"`
-	Address       string `json:"address,omitempty"`
-	Destination   string `json:"destination,omitempty"`
-	Gateway       string `json:"gateway,omitempty"`
-	DNSName       string `json:"dnsName,omitempty"`
-	RecordType    string `json:"recordType,omitempty"`
+	Appliance      string     `json:"appliance"`
+	Device         string     `json:"device,omitempty"`
+	InterfaceName  string     `json:"interfaceName,omitempty"`
+	State          string     `json:"state,omitempty"`
+	Address        string     `json:"address,omitempty"`
+	Destination    string     `json:"destination,omitempty"`
+	Gateway        string     `json:"gateway,omitempty"`
+	DNSName        string     `json:"dnsName,omitempty"`
+	RecordType     string     `json:"recordType,omitempty"`
+	LeaseExpiresAt *time.Time `json:"leaseExpiresAt,omitempty"`
 }
 
 type opnsenseResourceRow struct {
@@ -55,12 +57,19 @@ type opnsenseFact struct {
 type opnsenseObservation struct {
 	Revision, Appliance string
 	UnboundDNS          bool
+	KeaIPv4, KeaIPv6    bool
 	Facts               []opnsenseFact
 	Complete            map[string]bool
 }
 
+func (profile opnsenseProfile) observation() opnsenseObservation {
+	return opnsenseObservation{Revision: profile.ID, Appliance: profile.applianceKey(), UnboundDNS: profile.UnboundDNS,
+		KeaIPv4: profile.KeaIPv4, KeaIPv6: profile.KeaIPv6}
+}
+
 func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []byte, dial func(context.Context, string, string) (net.Conn, error)) opnsenseObservation {
-	obs := opnsenseObservation{Revision: profile.ID, Appliance: profile.applianceKey(), UnboundDNS: profile.UnboundDNS, Complete: map[string]bool{}}
+	obs := profile.observation()
+	obs.Complete = map[string]bool{}
 	key, secret, valid := strings.Cut(string(credential), ":")
 	if !valid || !opnsenseCredential.MatchString(key) || !opnsenseCredential.MatchString(secret) {
 		return obs
@@ -129,6 +138,31 @@ func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []
 		if read("/api/unbound/settings/search_host_override", &overrides) && overrides.valid() {
 			authenticatedResponse = true
 			obs.Complete[opnsenseDNSSource] = appendOPNsenseDNS(overrides.Rows, containsCredential, add)
+		}
+	}
+	for _, family := range []struct {
+		enabled bool
+		source  string
+		path    string
+	}{
+		{profile.KeaIPv4, opnsenseKea4Source, "/api/kea/leases4/search"},
+		{profile.KeaIPv6, opnsenseKea6Source, "/api/kea/leases6/search"},
+	} {
+		if !family.enabled {
+			continue
+		}
+		var grid opnsenseKeaGrid
+		if !read(family.path, &grid) {
+			continue
+		}
+		leases, ok := grid.active(family.source == opnsenseKea4Source, time.Now(), containsCredential)
+		if !ok {
+			continue
+		}
+		authenticatedResponse = true
+		obs.Complete[family.source] = true
+		for _, lease := range leases {
+			add("opnsense_dhcp_lease", lease.RecordType+":"+lease.Address, lease.Address, family.source, lease)
 		}
 	}
 	if authenticatedResponse {
@@ -360,6 +394,8 @@ func opnsenseRelationships(server, host string, obs opnsenseObservation, put fun
 			}
 		case "opnsense_dns_record":
 			err = put(appliance, id, "opnsense_configures_dns", fact.Source)
+		case "opnsense_dhcp_lease":
+			err = put(appliance, id, "opnsense_reports_dhcp_lease", fact.Source)
 		}
 		if err != nil {
 			return err

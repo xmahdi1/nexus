@@ -88,7 +88,7 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	}
 	var opnsense opnsenseProfile
 	if a.DB.WithContext(ctx).Take(&opnsense, "server_id=?", serverID).Error == nil {
-		obs.OPNsense = opnsenseObservation{Revision: opnsense.ID, UnboundDNS: opnsense.UnboundDNS}
+		obs.OPNsense = opnsense.observation()
 	}
 	policy, err := collectionPolicy(a.DB.WithContext(ctx), serverID)
 	if err != nil {

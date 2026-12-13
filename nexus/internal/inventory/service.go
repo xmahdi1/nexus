@@ -294,7 +294,7 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 			if observation.OPNsense.Revision != "" {
 				var count int64
 				if err := tx.Model(&opnsenseProfile{}).Where("id=? AND server_id=?", observation.OPNsense.Revision, server).Count(&count).Error; err != nil || count != 1 {
-					observation.OPNsense = opnsenseObservation{Revision: observation.OPNsense.Revision, UnboundDNS: observation.OPNsense.UnboundDNS}
+					observation.OPNsense.Facts, observation.OPNsense.Complete = nil, nil
 				}
 			}
 			for _, profile := range []struct {
@@ -377,7 +377,7 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.BlockDevices) > maxBlockDevices || len(obs.Mounts) > maxMounts || len(obs.Resolvers) > maxResolvers ||
 		len(obs.DockerNetworks) > maxDockerObjects || len(obs.DockerVolumes) > maxDockerObjects || len(obs.DockerImages) > maxDockerObjects ||
 		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates ||
-		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+4*maxOPNsenseRows ||
+		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+6*maxOPNsenseRows ||
 		len(obs.PiHole.Records) > 2*maxPiHoleRows || len(obs.AdGuard.Records) > maxAdGuardRewrites ||
 		len(obs.PowerDNS.Zones) > maxPowerDNSZones || len(obs.PowerDNS.Records) > maxPowerDNSRecords {
 		return errors.New("observation limit exceeded")

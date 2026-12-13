@@ -802,7 +802,11 @@ interface ApplianceInventoryProfile {
   customCa: boolean;
 }
 
-export type OPNsenseInventoryProfile = ApplianceInventoryProfile & { unboundDns: boolean };
+export type OPNsenseInventoryProfile = ApplianceInventoryProfile & {
+  unboundDns: boolean;
+  keaIpv4: boolean;
+  keaIpv6: boolean;
+};
 
 export type OPNsenseInventoryInput = Omit<OPNsenseInventoryProfile, 'configured' | 'customCa'> & {
   caPem: string;
