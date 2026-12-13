@@ -207,7 +207,9 @@ func renderDocument(report Document) string {
 		"opnsense_dns_record": "Configured Unbound address overrides",
 		"pihole_appliance":    "Pi-hole appliances", "pihole_dns_record": "Configured Pi-hole local records",
 		"adguard_appliance": "AdGuard Home appliances", "adguard_dns_rewrite": "Configured AdGuard Home DNS rewrites",
-		"network_neighbor": "Cached network neighbors",
+		"powerdns_appliance": "PowerDNS appliances", "powerdns_zone": "PowerDNS authoritative zones",
+		"powerdns_dns_record": "Configured PowerDNS records",
+		"network_neighbor":    "Cached network neighbors",
 	}
 	lastKind := ""
 	for _, item := range report.Resources {
@@ -301,6 +303,9 @@ func documentFacts(facts any) string {
 		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
 	case DNSResource:
 		if v.RecordType == "" {
+			if v.Zone != "" {
+				return v.Value + " zone on " + v.Appliance
+			}
 			facts := "Management address " + v.Value
 			if v.State != "" {
 				facts += ", rewrites " + v.State
@@ -308,8 +313,13 @@ func documentFacts(facts any) string {
 			return facts
 		}
 		facts := v.RecordType + " " + v.Value + " on " + v.Appliance
-		if v.State != "" {
+		if v.Zone != "" {
+			facts += ", zone " + v.Zone
+		}
+		if v.RuleState != "" {
 			facts += ", rule " + v.RuleState + ", effective state " + v.State
+		} else if v.State != "" {
+			facts += ", " + v.State
 		}
 		if v.TTL != nil {
 			facts += fmt.Sprintf(", configured TTL %d seconds", *v.TTL)

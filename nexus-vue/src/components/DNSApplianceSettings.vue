@@ -6,7 +6,28 @@ import Button from './ui/Button.vue';
 
 const props = defineProps<{ serverId: string; provider: DNSApplianceProvider }>();
 const isAdGuard = computed(() => props.provider === 'adguard');
-const name = computed(() => (isAdGuard.value ? 'AdGuard Home' : 'Pi-hole'));
+const isPowerDNS = computed(() => props.provider === 'powerdns');
+const providers = {
+  pihole: {
+    name: 'Pi-hole',
+    credential: 'Pi-hole application password',
+    description:
+      'Nexus reads local DNS records through this SSH host. Verify its host key and use a Pi-hole v6 application password without configuration write access.',
+  },
+  adguard: {
+    name: 'AdGuard Home',
+    credential: 'AdGuard Home password',
+    description:
+      'Nexus reads DNS rewrites through this SSH host. Verify its host key and use the AdGuard Home sign-in credentials.',
+  },
+  powerdns: {
+    name: 'PowerDNS',
+    credential: 'PowerDNS API key',
+    description: 'Nexus reads selected authoritative zones through this SSH host. Verify its host key first.',
+  },
+};
+const details = computed(() => providers[props.provider]);
+const name = computed(() => details.value.name);
 const emit = defineEmits<{ saved: [] }>();
 const allowed = computed(() =>
   [
@@ -28,6 +49,7 @@ const tlsName = ref('');
 const caPem = ref('');
 const password = ref('');
 const username = ref('');
+const zoneNames = ref('');
 let request = 0;
 
 function clearCredentials() {
@@ -42,6 +64,7 @@ function close() {
   profile.value = undefined;
   error.value = '';
   caPem.value = '';
+  zoneNames.value = '';
   clearCredentials();
 }
 
@@ -70,6 +93,12 @@ async function run(action: 'load' | 'save' | 'disconnect') {
         keepCa: !!profile.value?.customCa && !caPem.value.trim(),
         password: password.value,
         username: isAdGuard.value ? username.value : undefined,
+        zones: isPowerDNS.value
+          ? zoneNames.value
+              .split('\n')
+              .map((zone) => zone.trim())
+              .filter(Boolean)
+          : undefined,
       };
       clearCredentials();
       next = await api.inventory.saveDNSAppliance(server, provider, input);
@@ -83,6 +112,7 @@ async function run(action: 'load' | 'save' | 'disconnect') {
     address.value = next.address;
     port.value = next.port || 443;
     tlsName.value = next.tlsName;
+    zoneNames.value = next.zones?.join('\n') ?? '';
     caPem.value = '';
     if (action !== 'load') emit('saved');
   } catch (cause) {
@@ -107,11 +137,7 @@ onUnmounted(close);
     <Button v-if="open && error" variant="outline" @click="run('load')">Reload {{ name }} settings</Button>
     <form v-if="open && profile" class="space-y-3" @submit.prevent="run('save')">
       <p class="text-sm text-muted-foreground">
-        {{
-          isAdGuard
-            ? 'Nexus reads DNS rewrites through this SSH host. Verify its host key and use the AdGuard Home sign-in credentials.'
-            : 'Nexus reads local DNS records through this SSH host. Verify its host key and use a Pi-hole v6 application password without configuration write access.'
-        }}
+        {{ details.description }}
       </p>
       <fieldset :disabled="busy" class="grid gap-3 md:grid-cols-2">
         <label class="text-sm">
@@ -166,7 +192,7 @@ onUnmounted(close);
           />
         </label>
         <label class="text-sm" :class="{ 'md:col-span-2': !isAdGuard }">
-          {{ isAdGuard ? 'AdGuard Home password' : 'Pi-hole application password' }}
+          {{ details.credential }}
           <input
             v-model="password"
             type="password"
@@ -175,6 +201,18 @@ onUnmounted(close);
             required
             autocomplete="new-password"
           />
+        </label>
+        <label v-if="isPowerDNS" class="text-sm md:col-span-2">
+          Authoritative zones
+          <textarea
+            v-model="zoneNames"
+            aria-label="Authoritative zones"
+            class="block w-full rounded border bg-background p-2"
+            rows="3"
+            maxlength="2048"
+            required
+          />
+          <span class="text-muted-foreground">Enter up to eight zone names, one per line.</span>
         </label>
       </fieldset>
       <div class="flex flex-wrap gap-2">

@@ -63,6 +63,7 @@ type Observation struct {
 	OPNsense                                          opnsenseObservation
 	PiHole                                            dnsApplianceObservation
 	AdGuard                                           dnsApplianceObservation
+	PowerDNS                                          dnsApplianceObservation
 	Neighbors                                         neighborObservation
 	NginxOK, CaddyOK, NginxTLSOK, CaddyTLSOK          bool
 	ServicesOK                                        bool
@@ -290,7 +291,11 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 			for _, profile := range []struct {
 				table       string
 				observation *dnsApplianceObservation
-			}{{piholeProfileTable, &observation.PiHole}, {adguardProfileTable, &observation.AdGuard}} {
+			}{
+				{piholeProfileTable, &observation.PiHole},
+				{adguardProfileTable, &observation.AdGuard},
+				{powerDNSProfileTable, &observation.PowerDNS},
+			} {
 				id := profile.observation.Revision
 				if id == "" {
 					continue
@@ -364,7 +369,8 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.DockerNetworks) > maxDockerObjects || len(obs.DockerVolumes) > maxDockerObjects || len(obs.DockerImages) > maxDockerObjects ||
 		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates ||
 		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+4*maxOPNsenseRows ||
-		len(obs.PiHole.Records) > 2*maxPiHoleRows || len(obs.AdGuard.Records) > maxAdGuardRewrites {
+		len(obs.PiHole.Records) > 2*maxPiHoleRows || len(obs.AdGuard.Records) > maxAdGuardRewrites ||
+		len(obs.PowerDNS.Zones) > maxPowerDNSZones || len(obs.PowerDNS.Records) > maxPowerDNSRecords {
 		return errors.New("observation limit exceeded")
 	}
 	seen := map[string]bool{}
@@ -622,6 +628,28 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 	for _, record := range obs.AdGuard.Records {
 		if err := put("adguard_dns_rewrite", record.key(obs.AdGuard.Appliance), record.DNSName+" · "+record.RecordType, record.Source, record.DNSResource, func(id string) any {
 			return &adguardResourceRow{ResourceID: id, DNSResource: record.DNSResource, RewriteState: record.State, RuleStatus: record.RuleState}
+		}); err != nil {
+			return err
+		}
+	}
+	if root := obs.PowerDNS.Root; root != nil {
+		if err := put("powerdns_appliance", obs.PowerDNS.Appliance, "PowerDNS · "+root.Appliance, powerDNSZoneSource, *root, func(id string) any {
+			return &powerDNSResourceRow{ResourceID: id, DNSResource: *root}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, zone := range obs.PowerDNS.Zones {
+		if err := put("powerdns_zone", obs.PowerDNS.Appliance+":"+zone.Zone, zone.Zone, powerDNSZoneSource, zone, func(id string) any {
+			return &powerDNSResourceRow{ResourceID: id, DNSResource: zone, ZoneName: zone.Zone}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, record := range obs.PowerDNS.Records {
+		zoneKey := obs.PowerDNS.Appliance + ":" + record.Zone
+		if err := put("powerdns_dns_record", record.key(zoneKey), record.DNSName+" · "+record.RecordType, record.Source, record.DNSResource, func(id string) any {
+			return &powerDNSResourceRow{ResourceID: id, DNSResource: record.DNSResource, RecordState: record.State, ZoneName: record.Zone}
 		}); err != nil {
 			return err
 		}

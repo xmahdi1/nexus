@@ -193,6 +193,9 @@ function properties(item: Item) {
     pihole_dns_record: ['appliance', 'dnsName', 'recordType', 'value', 'ttl'],
     adguard_appliance: ['value', 'state'],
     adguard_dns_rewrite: ['appliance', 'dnsName', 'recordType', 'value', 'ruleState', 'state'],
+    powerdns_appliance: ['value'],
+    powerdns_zone: ['appliance', 'zone', 'value'],
+    powerdns_dns_record: ['zone', 'dnsName', 'recordType', 'value', 'ttl', 'state'],
     tls_certificate: [
       'engine',
       'host',
@@ -258,6 +261,7 @@ onUnmounted(() => {
     <OPNsenseInventorySettings :server-id="serverId" @saved="refresh" />
     <DNSApplianceSettings :server-id="serverId" provider="pihole" @saved="refresh" />
     <DNSApplianceSettings :server-id="serverId" provider="adguard" @saved="refresh" />
+    <DNSApplianceSettings :server-id="serverId" provider="powerdns" @saved="refresh" />
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <p v-if="!loading && !items.length" class="text-sm">
       No observations yet. An authorized administrator can collect this host's inventory.

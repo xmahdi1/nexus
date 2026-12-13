@@ -175,6 +175,10 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	if a.DB.WithContext(ctx).Table(adguardProfileTable).Take(&adguard, "server_id=?", serverID).Error == nil {
 		obs.AdGuard.Revision = adguard.ID
 	}
+	var powerDNS dnsApplianceProfile
+	if a.DB.WithContext(ctx).Table(powerDNSProfileTable).Take(&powerDNS, "server_id=?", serverID).Error == nil {
+		obs.PowerDNS.Revision = powerDNS.ID
+	}
 	// Each approved appliance has independent requests. Share the time budget
 	// so a slow appliance does not delay the rest of the host observation.
 	subctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -209,6 +213,14 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 			appliances.Go(func() {
 				defer clear(credential)
 				obs.AdGuard = collectAdGuard(subctx, adguard, credential, client.DialContext)
+			})
+		}
+	}
+	if obs.PowerDNS.Revision != "" && server.KnownHostKey != "" {
+		if credential, err := nexuscrypto.DecryptPowerDNSCredential(a.Key, powerDNS.ID, serverID, powerDNS.CredentialEnc); err == nil {
+			appliances.Go(func() {
+				defer clear(credential)
+				obs.PowerDNS = collectPowerDNS(subctx, powerDNS, credential, client.DialContext)
 			})
 		}
 	}

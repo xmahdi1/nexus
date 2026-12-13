@@ -49,6 +49,9 @@ export const explorerLayers: Record<string, readonly string[]> = {
     'pihole_dns_record',
     'adguard_appliance',
     'adguard_dns_rewrite',
+    'powerdns_appliance',
+    'powerdns_zone',
+    'powerdns_dns_record',
     'port',
   ],
   virtualization: [

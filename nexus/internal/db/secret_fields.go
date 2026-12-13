@@ -42,6 +42,7 @@ var secretFields = []secretField{
 	{"opnsense_inventory_profiles", "id", "credential_enc", "server_id", "opnsense"},
 	{"pihole_inventory_profiles", "id", "credential_enc", "server_id", "pihole"},
 	{"adguard_inventory_profiles", "id", "credential_enc", "server_id", "adguard"},
+	{"powerdns_inventory_profiles", "id", "credential_enc", "server_id", "powerdns"},
 	{"custom_templates", "id", "definition_enc", "", "template"},
 	{"supervised_runs", "id", "output_enc", "server_id", "job"},
 }
@@ -150,6 +151,10 @@ func validateSecret(field secretField, key []byte, id, extra, value string) erro
 		return err
 	case "adguard":
 		data, err := nexuscrypto.DecryptAdGuardCredential(key, id, extra, value)
+		clear(data)
+		return err
+	case "powerdns":
+		data, err := nexuscrypto.DecryptPowerDNSCredential(key, id, extra, value)
 		clear(data)
 		return err
 	default:

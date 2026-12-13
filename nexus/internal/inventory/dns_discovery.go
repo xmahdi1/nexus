@@ -8,6 +8,7 @@ type DNSResource struct {
 	TTL        *uint32 `json:"ttl,omitempty"`
 	State      string  `json:"state,omitempty" gorm:"-"`
 	RuleState  string  `json:"ruleState,omitempty" gorm:"-"`
+	Zone       string  `json:"zone,omitempty" gorm:"-"`
 }
 
 type dnsRecord struct {
@@ -23,5 +24,6 @@ type dnsApplianceObservation struct {
 	Revision, Appliance string
 	Root                *DNSResource
 	Records             []dnsRecord
+	Zones               []DNSResource
 	Complete            map[string]bool
 }

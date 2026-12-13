@@ -101,6 +101,18 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 		VALUES('adguard-fixture','fixture','192.0.2.12',443,'adguard.example.test','',?)`, sealedAdGuard).Error; err != nil {
 		t.Fatal(err)
 	}
+	powerDNSKey := []byte("DisposablePowerDNSKey")
+	defer clear(powerDNSKey)
+	sealedPowerDNS, err := nexuscrypto.EncryptPowerDNSCredential(key, "powerdns-fixture", "fixture", powerDNSKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const selectedZones = `["example.test","child.example.test"]`
+	if err := database.Exec(`INSERT INTO powerdns_inventory_profiles
+		(id,server_id,address,port,tls_name,ca_pem,credential_enc,zones_json)
+		VALUES('powerdns-fixture','fixture','192.0.2.13',443,'powerdns.example.test','',?,?)`, sealedPowerDNS, selectedZones).Error; err != nil {
+		t.Fatal(err)
+	}
 	// Snapshot complete public rows, including provenance and history. The real
 	// rotation copies SQLite/WAL state; this must not be reconstructed from models.
 	queries := []string{
@@ -110,6 +122,7 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 		"SELECT * FROM inventory_relationships ORDER BY id",
 		"SELECT * FROM inventory_changes ORDER BY id",
 		"SELECT * FROM discovery_runs ORDER BY id",
+		"SELECT zones_json FROM powerdns_inventory_profiles ORDER BY id",
 	}
 	read := func(db *gorm.DB, query string) []map[string]any {
 		t.Helper()
@@ -178,6 +191,15 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 	defer clear(adguardPlain)
 	if err != nil || !bytes.Equal(adguardPlain, adguardCredential) || rotatedAdGuard == sealedAdGuard {
 		t.Fatal("AdGuard Home credential did not survive rotation", err)
+	}
+	var rotatedPowerDNS string
+	if err := rotated.Raw("SELECT credential_enc FROM powerdns_inventory_profiles WHERE id='powerdns-fixture'").Scan(&rotatedPowerDNS).Error; err != nil {
+		t.Fatal(err)
+	}
+	powerDNSPlain, err := nexuscrypto.DecryptPowerDNSCredential(next, "powerdns-fixture", "fixture", rotatedPowerDNS)
+	defer clear(powerDNSPlain)
+	if err != nil || !bytes.Equal(powerDNSPlain, powerDNSKey) || rotatedPowerDNS == sealedPowerDNS {
+		t.Fatal("PowerDNS credential did not survive rotation", err)
 	}
 	for i, query := range queries {
 		if !reflect.DeepEqual(before[i], read(rotated, query)) || !reflect.DeepEqual(before[i], read(database, query)) {
