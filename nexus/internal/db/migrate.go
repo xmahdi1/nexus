@@ -74,6 +74,7 @@ var schemaMigrations = []migration{
 	{57, "proxmox_inventory", migrations.ProxmoxInventory},
 	{58, "passive_network_inventory", migrations.PassiveNetworkInventory},
 	{59, "proxmox_guest_topology", migrations.ProxmoxGuestTopology},
+	{60, "proxmox_snapshots", migrations.ProxmoxSnapshots},
 }
 
 type schemaMigration struct {

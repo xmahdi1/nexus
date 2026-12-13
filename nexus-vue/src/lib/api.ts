@@ -770,6 +770,7 @@ export interface ProxmoxInventoryProfile {
   configured: boolean;
   cluster: boolean;
   guestTopology: boolean;
+  guestSnapshots: boolean;
   customCa: boolean;
   node?: string;
   tlsName?: string;
@@ -780,6 +781,7 @@ export interface ProxmoxInventoryInput {
   node: string;
   cluster: boolean;
   guestTopology: boolean;
+  guestSnapshots: boolean;
   tlsName: string;
   caPem: string;
   keepCa: boolean;

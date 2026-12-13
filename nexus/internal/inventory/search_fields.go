@@ -158,6 +158,7 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 		text("Proxmox type", row.ObjectType, row.Driver)
 		text("Proxmox slot", row.Slot)
 		text("Proxmox configured target", row.Target)
+		text("Proxmox snapshot parent", row.SnapshotParent)
 		if row.VLAN != 0 {
 			text("Proxmox VLAN", strconv.Itoa(row.VLAN))
 		}
@@ -170,7 +171,7 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 
 func searchableKind(kind string) bool {
 	switch kind {
-	case "host", "container", "port", "service", "interface", "address", "route", "gateway_address", "block_device", "mount", "resolver", "network_neighbor", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "proxy_upstream", "tls_certificate", "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge":
+	case "host", "container", "port", "service", "interface", "address", "route", "gateway_address", "block_device", "mount", "resolver", "network_neighbor", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "proxy_upstream", "tls_certificate", "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge", "proxmox_snapshot":
 		return true
 	default:
 		return false

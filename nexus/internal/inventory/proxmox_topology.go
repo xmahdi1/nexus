@@ -1,14 +1,11 @@
 package inventory
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 const (
@@ -107,42 +104,12 @@ func proxmoxGuestSlots(guest ProxmoxResource, config map[string]json.RawMessage,
 	return slots, complete
 }
 
-func readProxmoxTopology(ctx context.Context, result *proxmoxObservation, read func(string, string, any) bool, hasCredential func(string) bool) {
-	var guests []ProxmoxResource
-	for _, resource := range result.Resources {
-		if resource.ObjectType == "qemu" || resource.ObjectType == "lxc" {
-			guests = append(guests, resource)
-		}
-	}
-	type configResult struct {
-		slots    []ProxmoxResource
-		complete bool
-	}
-	configs := make([]configResult, len(guests))
-	workers := min(4, len(guests))
-	var group sync.WaitGroup
-	for offset := range workers {
-		group.Go(func() {
-			for i := offset; i < len(guests) && ctx.Err() == nil; i += workers {
-				guest := guests[i]
-				path := fmt.Sprintf("nodes/%s/%s/%d/config", guest.Node, guest.ObjectType, guest.GuestID)
-				var fields map[string]json.RawMessage
-				if read(path, "current=1", &fields) && fields != nil {
-					configs[i].slots, configs[i].complete = proxmoxGuestSlots(guest, fields, hasCredential)
-				}
-				for _, field := range fields {
-					clear(field)
-				}
-			}
-		})
-	}
-	group.Wait()
-
+func appendProxmoxTopology(result *proxmoxObservation, details []proxmoxGuestDetails) {
 	complete := result.Complete["proxmox-qemu"] && result.Complete["proxmox-lxc"]
 	bridges := map[string]bool{}
 	total := 0
-	for _, config := range configs {
-		complete = complete && config.complete
+	for _, config := range details {
+		complete = complete && config.configRead
 		if total+len(config.slots) > maxProxmoxAttachments {
 			complete = false
 			break
@@ -163,19 +130,33 @@ func readProxmoxTopology(ctx context.Context, result *proxmoxObservation, read f
 }
 
 func proxmoxRelationships(server, host string, resources []ProxmoxResource, put func(string, string, string, string) error) error {
-	nodes, storage := map[string]string{}, map[string]string{}
+	nodes, storage, snapshots := map[string]string{}, map[string]string{}, map[string]string{}
 	for _, resource := range resources {
 		switch resource.ObjectType {
 		case "node":
 			nodes[resource.Node] = resourceID(server, "proxmox_node", resource.key())
 		case "storage":
 			storage[resource.key()] = resourceID(server, "proxmox_storage", resource.key())
+		case "snapshot":
+			snapshots[resource.key()] = resourceID(server, "proxmox_snapshot", resource.key())
 		}
 	}
 	for _, resource := range resources {
 		id := resourceID(server, "proxmox_"+resource.ObjectType, resource.key())
 		source := resource.source()
 		switch resource.ObjectType {
+		case "snapshot":
+			guest := resourceID(server, "proxmox_"+resource.GuestType, strconv.Itoa(resource.GuestID))
+			if err := put(guest, id, "has_proxmox_snapshot", source); err != nil {
+				return err
+			}
+			parent := resource
+			parent.Name = resource.SnapshotParent
+			if parentID := snapshots[parent.key()]; parentID != "" {
+				if err := put(id, parentID, "proxmox_snapshot_parent", source); err != nil {
+					return err
+				}
+			}
 		case "nic", "disk":
 			guest := resourceID(server, "proxmox_"+resource.GuestType, strconv.Itoa(resource.GuestID))
 			if err := put(guest, id, "has_proxmox_"+resource.ObjectType, source); err != nil {

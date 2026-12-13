@@ -51,6 +51,7 @@ export const explorerLayers: Record<string, readonly string[]> = {
     'proxmox_nic',
     'proxmox_disk',
     'proxmox_bridge',
+    'proxmox_snapshot',
   ],
   runtime: [
     'host',

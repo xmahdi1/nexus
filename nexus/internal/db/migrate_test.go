@@ -168,6 +168,36 @@ func TestProxmoxGuestTopologyUpgradePreservesConnectionAndGuest(t *testing.T) {
 	}
 }
 
+func TestProxmoxSnapshotUpgradePreservesExistingProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "schema59.db")
+	database := openFixture(t, path)
+	if err := migrate(database, schemaMigrations[:59], func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{9}, 32)
+	sealed, err := nexuscrypto.EncryptProxmoxToken(key, "profile", "fixture", []byte("existing fixture token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO proxmox_inventory_profiles(id,server_id,node,cluster_scope,guest_topology,tls_name,ca_pem,token_enc,created_at)
+		VALUES('profile','fixture','one',0,1,'pve.example.test','',?,CURRENT_TIMESTAMP)`, sealed).Error; err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Init(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, _ := upgraded.DB()
+	defer connection.Close()
+
+	var topology, snapshots bool
+	var current string
+	if err := upgraded.Raw("SELECT guest_topology, guest_snapshots, token_enc FROM proxmox_inventory_profiles WHERE id='profile'").
+		Row().Scan(&topology, &snapshots, &current); err != nil || !topology || snapshots || current != sealed {
+		t.Fatal("upgrade changed the existing profile opt-ins or credential", err)
+	}
+}
+
 func TestAdoptLegacyDatabaseAndRestore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	legacy := openFixture(t, path)

@@ -147,6 +147,18 @@ async function discover() {
 function properties(item: Item) {
   const d = item.details as Record<string, unknown>;
   if (!d || typeof d !== 'object') return '';
+  if (item.kind === 'proxmox_snapshot') {
+    return [
+      `Guest ${d.guestId} on ${d.node}`,
+      typeof d.snapshotTime === 'number' && new Date(d.snapshotTime * 1000).toLocaleString(),
+      d.snapshotParent && `Parent ${d.snapshotParent}`,
+      d.snapshotBase && 'Current guest base',
+      d.snapshotMemory && 'Includes VM memory',
+      d.state,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
   const fields: Record<string, string[]> = {
     host: ['hostname', 'os', 'kernel'],
     container: ['image', 'imageId', 'state', 'health', 'composeProject'],
