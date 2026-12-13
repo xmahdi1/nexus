@@ -2,7 +2,6 @@ package inventory
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net"
@@ -12,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const (
@@ -28,7 +26,6 @@ var (
 	opnsenseSources = [...]string{opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource}
 	opnsenseDevice  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
 	opnsenseLink    = regexp.MustCompile(`^link#[0-9]{1,10}$`)
-	opnsenseDNSName = regexp.MustCompile(`^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 type OPNsenseResource struct {
@@ -64,22 +61,13 @@ type opnsenseObservation struct {
 
 func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []byte, dial func(context.Context, string, string) (net.Conn, error)) opnsenseObservation {
 	obs := opnsenseObservation{Revision: profile.ID, Appliance: profile.applianceKey(), UnboundDNS: profile.UnboundDNS, Complete: map[string]bool{}}
-	roots, err := inventoryTLSRoots(profile.CAPEM)
 	key, secret, valid := strings.Cut(string(credential), ":")
-	if err != nil || !valid || !opnsenseCredential.MatchString(key) || !opnsenseCredential.MatchString(secret) {
+	if !valid || !opnsenseCredential.MatchString(key) || !opnsenseCredential.MatchString(secret) {
 		return obs
 	}
-	client := &http.Client{
-		Timeout: 3 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: profile.TLSName},
-			DisableKeepAlives: true, TLSHandshakeTimeout: 2 * time.Second, ResponseHeaderTimeout: 2 * time.Second,
-			MaxResponseHeaderBytes: 16 << 10,
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dial(ctx, "tcp", profile.endpoint())
-			},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	client, err := inventoryHTTPSClient(profile.CAPEM, profile.TLSName, profile.endpoint(), dial)
+	if err != nil {
+		return obs
 	}
 	defer client.CloseIdleConnections()
 	var authenticatedResponse bool
@@ -323,7 +311,8 @@ func appendOPNsenseDNS(rows []opnsenseOverride, sensitive func(...string) bool, 
 		if row.Hostname != "" {
 			name = strings.ToLower(row.Hostname) + "." + name
 		}
-		if row.Enabled != "1" || len(name) > 253 || !opnsenseDNSName.MatchString(name) ||
+		name = normalizedInventoryDNSName(name)
+		if row.Enabled != "1" || name == "" ||
 			sensitive(row.Hostname, row.Domain, row.Server) {
 			complete = false
 			continue

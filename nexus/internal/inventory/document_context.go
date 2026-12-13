@@ -57,6 +57,14 @@ func contextRoot(kind string) (string, []documentContextRule) {
 			{"opnsense_interface_address", "opnsense_interface", "opnsense_address", []string{opnsenseInterfaceSource}},
 			{"opnsense_route_interface", "opnsense_route", "opnsense_interface", []string{opnsenseRouteSource}},
 		}
+	case "pihole_appliance":
+		return "Local address and alias records configured on this Pi-hole.", []documentContextRule{
+			{"pihole_configures_dns", "pihole_appliance", "pihole_dns_record", []string{piholeAddressSource, piholeAliasSource}},
+		}
+	case "pihole_dns_record":
+		return "Local alias targets with a recorded match in this Pi-hole configuration.", []documentContextRule{
+			{"pihole_alias_target", "pihole_dns_record", "pihole_dns_record", []string{piholeAliasSource}},
+		}
 	}
 	return "", nil
 }

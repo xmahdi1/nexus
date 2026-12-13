@@ -79,6 +79,17 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 		VALUES('opnsense-fixture','fixture','192.0.2.10',443,'firewall.example.test','',?,1)`, sealedOPN).Error; err != nil {
 		t.Fatal(err)
 	}
+	piholePassword := []byte("Disposable Pi-hole application password")
+	defer clear(piholePassword)
+	sealedPiHole, err := nexuscrypto.EncryptPiHoleCredential(key, "pihole-fixture", "fixture", piholePassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO pihole_inventory_profiles
+		(id,server_id,address,port,tls_name,ca_pem,credential_enc)
+		VALUES('pihole-fixture','fixture','192.0.2.11',443,'dns.example.test','',?)`, sealedPiHole).Error; err != nil {
+		t.Fatal(err)
+	}
 	// Snapshot complete public rows, including provenance and history. The real
 	// rotation copies SQLite/WAL state; this must not be reconstructed from models.
 	queries := []string{
@@ -138,6 +149,15 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 	defer clear(opnPlain)
 	if err != nil || !bytes.Equal(opnPlain, opnCredential) || rotatedOPN == sealedOPN {
 		t.Fatal("OPNsense credential did not survive rotation", err)
+	}
+	var rotatedPiHole string
+	if err := rotated.Raw("SELECT credential_enc FROM pihole_inventory_profiles WHERE id='pihole-fixture'").Scan(&rotatedPiHole).Error; err != nil {
+		t.Fatal(err)
+	}
+	piholePlain, err := nexuscrypto.DecryptPiHoleCredential(next, "pihole-fixture", "fixture", rotatedPiHole)
+	defer clear(piholePlain)
+	if err != nil || !bytes.Equal(piholePlain, piholePassword) || rotatedPiHole == sealedPiHole {
+		t.Fatal("Pi-hole application password did not survive rotation", err)
 	}
 	for i, query := range queries {
 		if !reflect.DeepEqual(before[i], read(rotated, query)) || !reflect.DeepEqual(before[i], read(database, query)) {

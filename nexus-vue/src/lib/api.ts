@@ -791,21 +791,30 @@ export interface ProxmoxInventoryInput {
   revision?: string;
 }
 
-export interface OPNsenseInventoryProfile {
+interface ApplianceInventoryProfile {
   configured: boolean;
   revision: string;
   address: string;
   port: number;
   tlsName: string;
   customCa: boolean;
-  unboundDns: boolean;
 }
+
+export type OPNsenseInventoryProfile = ApplianceInventoryProfile & { unboundDns: boolean };
 
 export type OPNsenseInventoryInput = Omit<OPNsenseInventoryProfile, 'configured' | 'customCa'> & {
   caPem: string;
   keepCa: boolean;
   apiKey: string;
   apiSecret: string;
+};
+
+export type PiHoleInventoryProfile = ApplianceInventoryProfile;
+
+export type PiHoleInventoryInput = Omit<PiHoleInventoryProfile, 'configured' | 'customCa'> & {
+  caPem: string;
+  keepCa: boolean;
+  password: string;
 };
 
 export interface OperationInspection {
@@ -2089,6 +2098,18 @@ export const api = {
           revision,
         },
       ),
+    pihole: (server: string) =>
+      request<PiHoleInventoryProfile>('GET', `/servers/${encodeURIComponent(server)}/inventory/pihole`),
+    savePiHole: (server: string, input: PiHoleInventoryInput) =>
+      request<PiHoleInventoryProfile>(
+        'PUT',
+        `/servers/${encodeURIComponent(server)}/inventory/pihole`,
+        input,
+      ),
+    removePiHole: (server: string, revision: string) =>
+      request<PiHoleInventoryProfile>('DELETE', `/servers/${encodeURIComponent(server)}/inventory/pihole`, {
+        revision,
+      }),
     explorer: (
       options: { serverId?: string; after?: string; hostsAfter?: string; pinnedOnly?: string } = {},
     ) => request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),

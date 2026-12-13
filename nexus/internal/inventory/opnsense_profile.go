@@ -3,7 +3,6 @@ package inventory
 import (
 	"errors"
 	"net"
-	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,14 +68,10 @@ func (profile opnsenseProfile) view() OPNsenseProfileView {
 		Port: profile.Port, TLSName: profile.TLSName, CustomCA: profile.CAPEM != "", UnboundDNS: profile.UnboundDNS}
 }
 
-func (s *Service) opnsenseAllowed(db *gorm.DB, access *auth.Access, server string) bool {
-	return s.inventoryConnectionAllowed(db, access, server) && authorization.New(db).All(access.User.ID, server, "servers.read")
-}
-
 func (s *Service) OPNsenseProfile(access *auth.Access, server string) (OPNsenseProfileView, error) {
 	var profile opnsenseProfile
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
-		if !s.opnsenseAllowed(tx, access, server) {
+		if !s.applianceSettingsAllowed(tx, access, server) {
 			return authorization.ErrDenied
 		}
 		err := tx.Take(&profile, "server_id=?", server).Error
@@ -89,22 +84,14 @@ func (s *Service) OPNsenseProfile(access *auth.Access, server string) (OPNsenseP
 }
 
 func (s *Service) ChangeOPNsense(access *auth.Access, server string, input *OPNsenseSettings, key []byte, revision string) (OPNsenseProfileView, error) {
-	if !s.opnsenseAllowed(s.DB, access, server) || len(key) != 32 {
+	if !s.applianceSettingsAllowed(s.DB, access, server) || len(key) != 32 {
 		return OPNsenseProfileView{}, authorization.ErrDenied
 	}
 	var profile opnsenseProfile
 	if input != nil {
-		ip, err := netip.ParseAddr(input.Address)
-		if err != nil || ip.Zone() != "" || !ip.IsGlobalUnicast() || input.Port < 1 || input.Port > 65535 ||
-			(!inventoryTLSName.MatchString(input.TLSName) && net.ParseIP(input.TLSName) == nil) ||
-			!opnsenseCredential.MatchString(input.APIKey) || !opnsenseCredential.MatchString(input.APISecret) ||
-			(input.KeepCA && input.CAPEM != "") {
-			return OPNsenseProfileView{}, ErrOPNsenseProfile
-		}
-		if strings.Contains(input.TLSName, input.APIKey) || strings.Contains(input.TLSName, input.APISecret) {
-			return OPNsenseProfileView{}, ErrOPNsenseProfile
-		}
-		if _, err := inventoryTLSRoots(input.CAPEM); err != nil {
+		ip, valid := validInventoryEndpoint(input.Address, input.Port, input.TLSName, input.CAPEM, input.KeepCA)
+		if !valid || !opnsenseCredential.MatchString(input.APIKey) || !opnsenseCredential.MatchString(input.APISecret) ||
+			strings.Contains(input.TLSName, input.APIKey) || strings.Contains(input.TLSName, input.APISecret) {
 			return OPNsenseProfileView{}, ErrOPNsenseProfile
 		}
 		id, err := audit.NewID()
@@ -121,7 +108,7 @@ func (s *Service) ChangeOPNsense(access *auth.Access, server string, input *OPNs
 			TLSName: strings.ToLower(input.TLSName), CAPEM: input.CAPEM, CredentialEnc: sealed, UnboundDNS: input.UnboundDNS}
 	}
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
-		if !s.opnsenseAllowed(tx, access, server) {
+		if !s.applianceSettingsAllowed(tx, access, server) {
 			return authorization.ErrDenied
 		}
 		var current opnsenseProfile

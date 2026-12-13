@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { api } from '@/lib/api';
 import { can } from '@/lib/auth';
 import AppLayout from '@/components/AppLayout.vue';
@@ -12,11 +12,24 @@ const mfa = ref(false);
 const loading = ref(true);
 const error = ref('');
 const steps = ['Administrator', 'Secure access', 'Choose tools', 'Connect a server'];
+let mounted = true;
+
+async function loadAccount<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (cause) {
+    if (!(cause instanceof TypeError)) throw cause;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    if (!mounted) throw cause;
+    return read();
+  }
+}
+
 async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const [me, status] = await Promise.all([api.auth.me(), api.auth.mfaStatus()]);
+    const [me, status] = await Promise.all([loadAccount(api.auth.me), loadAccount(api.auth.mfaStatus)]);
     account.value = me;
     mfa.value = status.enabled;
   } catch (cause) {
@@ -27,6 +40,9 @@ async function load() {
   }
 }
 onMounted(load);
+onUnmounted(() => {
+  mounted = false;
+});
 </script>
 
 <template>

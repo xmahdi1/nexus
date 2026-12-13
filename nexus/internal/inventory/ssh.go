@@ -167,22 +167,40 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 		}
 		cancel()
 	}
+	var pihole piholeProfile
+	if a.DB.WithContext(ctx).Take(&pihole, "server_id=?", serverID).Error == nil {
+		obs.PiHole.Revision = pihole.ID
+	}
+	// Each approved appliance has independent requests. Share the time budget
+	// so a slow appliance does not delay the rest of the host observation.
+	subctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var appliances sync.WaitGroup
 	if obs.Proxmox.Profile != "" {
 		if token, err := nexuscrypto.DecryptProxmoxToken(a.Key, proxmox.ID, serverID, proxmox.TokenEnc); err == nil {
-			defer clear(token)
-			subctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			obs.Proxmox = collectProxmox(subctx, proxmox, token, client.DialContext)
+			appliances.Go(func() {
+				defer clear(token)
+				obs.Proxmox = collectProxmox(subctx, proxmox, token, client.DialContext)
+			})
 		}
 	}
 	if obs.OPNsense.Revision != "" && server.KnownHostKey != "" {
 		if credential, err := nexuscrypto.DecryptOPNsenseCredential(a.Key, opnsense.ID, serverID, opnsense.CredentialEnc); err == nil {
-			defer clear(credential)
-			subctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			obs.OPNsense = collectOPNsense(subctx, opnsense, credential, client.DialContext)
+			appliances.Go(func() {
+				defer clear(credential)
+				obs.OPNsense = collectOPNsense(subctx, opnsense, credential, client.DialContext)
+			})
 		}
 	}
+	if obs.PiHole.Revision != "" && server.KnownHostKey != "" {
+		if password, err := nexuscrypto.DecryptPiHoleCredential(a.Key, pihole.ID, serverID, pihole.CredentialEnc); err == nil {
+			appliances.Go(func() {
+				defer clear(password)
+				obs.PiHole = collectPiHole(subctx, pihole, password, client.DialContext)
+			})
+		}
+	}
+	appliances.Wait()
 	return obs, nil
 }
 

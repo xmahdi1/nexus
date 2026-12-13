@@ -35,7 +35,13 @@ try {
   });
   page.on('requestfailed', (request) => {
     const path = new URL(request.url()).pathname;
-    if (path === '/api/features' || path.startsWith('/api/settings/tools') || path === '/api/vault/setup')
+    if (
+      path === '/api/auth/me' ||
+      path === '/api/auth/mfa/status' ||
+      path === '/api/features' ||
+      path.startsWith('/api/settings/tools') ||
+      path === '/api/vault/setup'
+    )
       record({ failed: request.failure()?.errorText, method: request.method(), path });
   });
   page.on('framenavigated', (frame) => {
@@ -79,8 +85,19 @@ try {
     const bounds = workspace.getBoundingClientRect();
     return top >= bounds.top && top < bounds.bottom;
   });
+  const mfaStatus = '**/api/auth/mfa/status';
+  let interrupted = false;
+  await page.route(mfaStatus, (route) => {
+    if (new URL(page.url()).pathname === '/welcome' && !interrupted) {
+      interrupted = true;
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
   await page.getByRole('link', { name: 'Getting started', exact: true }).click();
   await page.getByRole('button', { name: 'Step 3 Choose tools' }).click();
+  await page.unroute(mfaStatus);
+  assert.equal(interrupted, true, 'Welcome did not recover from the interrupted MFA status read');
   const inventory = page.getByLabel('Enable Server inventory', { exact: true });
   await inventory.waitFor({ state: 'visible' });
   await page.waitForFunction(
