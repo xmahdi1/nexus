@@ -45,7 +45,13 @@ try {
   await inspection.getByRole('heading', { name: unsafeName, exact: true }).waitFor();
   await inspection.getByText('Infrastructure map', { exact: true }).click();
   await inspection.getByLabel('Include cross-host address matches', { exact: true }).check();
+  await inspection.getByLabel('Include Proxmox guest matches', { exact: true }).check();
+  const mapResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/map') && url.searchParams.get('proxmox') === 'true';
+  });
   await inspection.getByRole('button', { name: 'Build map', exact: true }).click();
+  assert.ok((await mapResponse).ok());
   await inspection.getByText('2 resources · 1 connection', { exact: true }).waitFor();
   const mapDownload = page.waitForEvent('download');
   await inspection.getByRole('button', { name: 'Download report', exact: true }).click();

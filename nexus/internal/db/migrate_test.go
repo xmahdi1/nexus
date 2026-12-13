@@ -198,6 +198,32 @@ func TestProxmoxSnapshotUpgradePreservesExistingProfile(t *testing.T) {
 	}
 }
 
+func TestProxmoxRegistrationUpgradePreservesExistingGuest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "schema60.db")
+	database := openFixture(t, path)
+	if err := migrate(database, schemaMigrations[:60], func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO inventory_proxmox_resources
+		(resource_id,node,object_type,name,guest_id,state,cpus,memory_bytes,capacity_bytes,used_bytes,driver,shared)
+		VALUES('guest','pve-one','qemu','web',200,'running',2,0,0,0,'',0)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Init(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, _ := upgraded.DB()
+	defer connection.Close()
+
+	var name, uid string
+	var registered int64
+	if err := upgraded.Raw("SELECT name, guest_uid, guest_registration_ms FROM inventory_proxmox_resources WHERE resource_id='guest'").
+		Row().Scan(&name, &uid, &registered); err != nil || name != "web" || uid != "" || registered != 0 {
+		t.Fatal("upgrade changed the existing guest or assigned a registration", err)
+	}
+}
+
 func TestAdoptLegacyDatabaseAndRestore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	legacy := openFixture(t, path)

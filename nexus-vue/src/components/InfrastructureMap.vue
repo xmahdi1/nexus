@@ -7,6 +7,7 @@ import Button from './ui/Button.vue';
 const props = defineProps<{ serverId: string; resourceId: string }>();
 const depth = ref(3);
 const addresses = ref(false);
+const proxmox = ref(false);
 const result = ref<InfrastructureMap>();
 const busy = ref(false);
 const error = ref('');
@@ -40,6 +41,7 @@ async function build(exportReport = false) {
       depth.value,
       addresses.value,
       exportReport,
+      proxmox.value,
     );
     if (version !== request || !map.resources.every(({ serverId }) => allowed(serverId, exportReport)))
       return;
@@ -64,7 +66,7 @@ async function build(exportReport = false) {
     if (version === request) busy.value = false;
   }
 }
-watch([depth, addresses], clear);
+watch([depth, addresses, proxmox], clear);
 watch(
   visible,
   (allowed) => {
@@ -91,6 +93,9 @@ onUnmounted(clear);
       <label class="flex items-center gap-2 text-sm">
         <input v-model="addresses" type="checkbox" :disabled="busy" /> Include cross-host address matches
       </label>
+      <label class="flex items-center gap-2 text-sm">
+        <input v-model="proxmox" type="checkbox" :disabled="busy" /> Include Proxmox guest matches
+      </label>
       <Button type="submit" :disabled="busy">Build map</Button>
     </form>
     <p v-if="error" class="text-sm text-destructive" role="alert">{{ error }}</p>
@@ -105,6 +110,9 @@ onUnmounted(clear);
       <p v-if="result.links.some((link) => link.addressOnly)" class="text-sm text-muted-foreground">
         Address matches are candidates. They do not verify reachability.
       </p>
+      <p v-if="result.links.some((link) => link.proxmoxMatch)" class="text-sm text-muted-foreground">
+        These guests share a Proxmox UID and registration time. Review each connection's record.
+      </p>
       <ul class="max-h-64 space-y-1 overflow-y-auto text-sm" aria-label="Mapped resources">
         <li v-for="item in result.resources" :key="item.id">
           {{ item.displayName }} · {{ item.serverName }} · {{ item.kind }} · {{ item.dataState }}
@@ -112,7 +120,8 @@ onUnmounted(clear);
       </ul>
       <ul class="max-h-64 space-y-1 overflow-y-auto text-sm" aria-label="Mapped connections">
         <li v-for="link in result.links" :key="`${link.from}:${link.to}:${link.kind}:${link.source}`">
-          {{ labels.get(link.from) }} → {{ labels.get(link.to) }} · {{ link.kind.replaceAll('_', ' ') }} ·
+          {{ labels.get(link.from) }} → {{ labels.get(link.to) }} ·
+          {{ link.proxmoxMatch ? 'Proxmox guest match' : link.kind.replaceAll('_', ' ') }} ·
           {{ link.state }}
         </li>
       </ul>

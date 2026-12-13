@@ -32,10 +32,11 @@ var ErrProxmoxProfile = errors.New("invalid Proxmox settings")
 var ErrProxmoxChanged = errors.New("Proxmox settings changed")
 
 var (
-	proxmoxNode    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
-	proxmoxTLSName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
-	proxmoxTokenID = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}@[a-zA-Z0-9._-]{1,32}![a-zA-Z0-9._-]{1,64}$`)
-	proxmoxSecret  = regexp.MustCompile(`^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`)
+	proxmoxNode     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
+	proxmoxTLSName  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
+	proxmoxTokenID  = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}@[a-zA-Z0-9._-]{1,32}![a-zA-Z0-9._-]{1,64}$`)
+	proxmoxSecret   = regexp.MustCompile(`^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`)
+	proxmoxGuestUID = regexp.MustCompile(`^[a-z2-7]{20}$`)
 )
 
 type proxmoxProfile struct {
@@ -217,25 +218,42 @@ func (s *Service) ChangeProxmox(access *auth.Access, server string, input *Proxm
 }
 
 type ProxmoxResource struct {
-	Node           string `json:"node"`
-	ObjectType     string `json:"objectType"`
-	Name           string `json:"name"`
-	GuestID        int    `json:"guestId,omitempty"`
-	GuestType      string `json:"guestType,omitempty"`
-	Slot           string `json:"slot,omitempty"`
-	Target         string `json:"target,omitempty"`
-	VLAN           int    `json:"vlan,omitempty"`
-	State          string `json:"state"`
-	CPUs           int    `json:"cpus,omitempty"`
-	MemoryBytes    int64  `json:"memoryBytes,omitempty"`
-	CapacityBytes  int64  `json:"capacityBytes,omitempty"`
-	UsedBytes      int64  `json:"usedBytes,omitempty"`
-	Driver         string `json:"driver,omitempty"`
-	Shared         bool   `json:"shared,omitempty"`
-	SnapshotParent string `json:"snapshotParent,omitempty"`
-	SnapshotTime   int64  `json:"snapshotTime,omitempty"`
-	SnapshotMemory bool   `json:"snapshotMemory,omitempty"`
-	SnapshotBase   bool   `json:"snapshotBase,omitempty"`
+	Node                string `json:"node"`
+	ObjectType          string `json:"objectType"`
+	Name                string `json:"name"`
+	GuestID             int    `json:"guestId,omitempty"`
+	GuestType           string `json:"guestType,omitempty"`
+	Slot                string `json:"slot,omitempty"`
+	Target              string `json:"target,omitempty"`
+	VLAN                int    `json:"vlan,omitempty"`
+	State               string `json:"state"`
+	CPUs                int    `json:"cpus,omitempty"`
+	MemoryBytes         int64  `json:"memoryBytes,omitempty"`
+	CapacityBytes       int64  `json:"capacityBytes,omitempty"`
+	UsedBytes           int64  `json:"usedBytes,omitempty"`
+	Driver              string `json:"driver,omitempty"`
+	Shared              bool   `json:"shared,omitempty"`
+	SnapshotParent      string `json:"snapshotParent,omitempty"`
+	SnapshotTime        int64  `json:"snapshotTime,omitempty"`
+	SnapshotMemory      bool   `json:"snapshotMemory,omitempty"`
+	SnapshotBase        bool   `json:"snapshotBase,omitempty"`
+	GuestUID            string `gorm:"column:guest_uid" json:"guestUid,omitempty"`
+	GuestRegistrationMS int64  `gorm:"column:guest_registration_ms" json:"guestRegistrationMs,omitempty"`
+}
+
+func validProxmoxRegistration(uid string, registered int64) bool {
+	return proxmoxGuestUID.MatchString(uid) && registered > 0 && registered <= 999999999999999
+}
+
+func (resource *ProxmoxResource) readRegistration(uidRaw, timeRaw json.RawMessage) {
+	var uid string
+	var registered json.Number
+	if json.Unmarshal(uidRaw, &uid) != nil || json.Unmarshal(timeRaw, &registered) != nil {
+		return
+	}
+	if timestamp, err := registered.Int64(); err == nil && validProxmoxRegistration(uid, timestamp) {
+		resource.GuestUID, resource.GuestRegistrationMS = uid, timestamp
+	}
 }
 
 func (resource ProxmoxResource) source() string {
@@ -366,13 +384,15 @@ func readProxmoxNode(nodeName string, result *proxmoxObservation, read func(stri
 
 	for _, kind := range []string{"qemu", "lxc"} {
 		var rows []struct {
-			ID       int    `json:"vmid"`
-			Name     string `json:"name"`
-			State    string `json:"status"`
-			CPUs     int    `json:"cpus"`
-			Memory   int64  `json:"maxmem"`
-			Disk     int64  `json:"maxdisk"`
-			Template int    `json:"template"`
+			ID         int             `json:"vmid"`
+			Name       string          `json:"name"`
+			State      string          `json:"status"`
+			CPUs       int             `json:"cpus"`
+			Memory     int64           `json:"maxmem"`
+			Disk       int64           `json:"maxdisk"`
+			Template   int             `json:"template"`
+			UID        json.RawMessage `json:"uid"`
+			Registered json.RawMessage `json:"rtime"`
 		}
 		if !readNode(kind, &rows) || rows == nil || len(rows) > maxProxmoxRows {
 			continue
@@ -395,8 +415,10 @@ func readProxmoxNode(nodeName string, result *proxmoxObservation, read func(stri
 			if row.Template == 1 {
 				state = "template"
 			}
-			result.Resources = append(result.Resources, ProxmoxResource{Node: nodeName, ObjectType: kind, Name: name, GuestID: row.ID, State: state,
-				CPUs: row.CPUs, MemoryBytes: row.Memory, CapacityBytes: row.Disk})
+			resource := ProxmoxResource{Node: nodeName, ObjectType: kind, Name: name, GuestID: row.ID, State: state,
+				CPUs: row.CPUs, MemoryBytes: row.Memory, CapacityBytes: row.Disk}
+			resource.readRegistration(row.UID, row.Registered)
+			result.Resources = append(result.Resources, resource)
 		}
 		result.Complete["proxmox-"+kind] = complete
 	}
