@@ -809,12 +809,14 @@ export type OPNsenseInventoryInput = Omit<OPNsenseInventoryProfile, 'configured'
   apiSecret: string;
 };
 
-export type PiHoleInventoryProfile = ApplianceInventoryProfile;
+export type DNSApplianceProfile = ApplianceInventoryProfile;
+export type DNSApplianceProvider = 'pihole' | 'adguard';
 
-export type PiHoleInventoryInput = Omit<PiHoleInventoryProfile, 'configured' | 'customCa'> & {
+export type DNSApplianceInput = Omit<DNSApplianceProfile, 'configured' | 'customCa'> & {
   caPem: string;
   keepCa: boolean;
   password: string;
+  username?: string;
 };
 
 export interface OperationInspection {
@@ -2098,16 +2100,16 @@ export const api = {
           revision,
         },
       ),
-    pihole: (server: string) =>
-      request<PiHoleInventoryProfile>('GET', `/servers/${encodeURIComponent(server)}/inventory/pihole`),
-    savePiHole: (server: string, input: PiHoleInventoryInput) =>
-      request<PiHoleInventoryProfile>(
+    dnsAppliance: (server: string, provider: DNSApplianceProvider) =>
+      request<DNSApplianceProfile>('GET', `/servers/${encodeURIComponent(server)}/inventory/${provider}`),
+    saveDNSAppliance: (server: string, provider: DNSApplianceProvider, input: DNSApplianceInput) =>
+      request<DNSApplianceProfile>(
         'PUT',
-        `/servers/${encodeURIComponent(server)}/inventory/pihole`,
+        `/servers/${encodeURIComponent(server)}/inventory/${provider}`,
         input,
       ),
-    removePiHole: (server: string, revision: string) =>
-      request<PiHoleInventoryProfile>('DELETE', `/servers/${encodeURIComponent(server)}/inventory/pihole`, {
+    removeDNSAppliance: (server: string, provider: DNSApplianceProvider, revision: string) =>
+      request<DNSApplianceProfile>('DELETE', `/servers/${encodeURIComponent(server)}/inventory/${provider}`, {
         revision,
       }),
     explorer: (

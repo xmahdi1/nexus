@@ -7,7 +7,7 @@ import InventoryDocumentation from './InventoryDocumentation.vue';
 import InventoryControls from './InventoryControls.vue';
 import ProxmoxInventorySettings from './ProxmoxInventorySettings.vue';
 import OPNsenseInventorySettings from './OPNsenseInventorySettings.vue';
-import PiHoleInventorySettings from './PiHoleInventorySettings.vue';
+import DNSApplianceSettings from './DNSApplianceSettings.vue';
 const props = defineProps<{ serverId: string }>();
 type Item = {
   id: string;
@@ -191,6 +191,8 @@ function properties(item: Item) {
     opnsense_dns_record: ['appliance', 'dnsName', 'recordType', 'address'],
     pihole_appliance: ['value'],
     pihole_dns_record: ['appliance', 'dnsName', 'recordType', 'value', 'ttl'],
+    adguard_appliance: ['value', 'state'],
+    adguard_dns_rewrite: ['appliance', 'dnsName', 'recordType', 'value', 'ruleState', 'state'],
     tls_certificate: [
       'engine',
       'host',
@@ -254,7 +256,8 @@ onUnmounted(() => {
     <InventoryControls :server-id="serverId" @saved="refresh" />
     <ProxmoxInventorySettings :server-id="serverId" @saved="refresh" />
     <OPNsenseInventorySettings :server-id="serverId" @saved="refresh" />
-    <PiHoleInventorySettings :server-id="serverId" @saved="refresh" />
+    <DNSApplianceSettings :server-id="serverId" provider="pihole" @saved="refresh" />
+    <DNSApplianceSettings :server-id="serverId" provider="adguard" @saved="refresh" />
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <p v-if="!loading && !items.length" class="text-sm">
       No observations yet. An authorized administrator can collect this host's inventory.

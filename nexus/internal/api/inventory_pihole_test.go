@@ -19,7 +19,7 @@ func TestPiHoleSettingsScopeAndCredentialBinding(t *testing.T) {
 	secret := "Disposable Pi-hole application password"
 	input := `{"address":"192.0.2.10","port":443,"tlsName":"firewall.example.test","password":"` + secret + `"}`
 	result := policyRequest(router, cookie, "PUT", path, input)
-	var profile inventory.PiHoleProfileView
+	var profile inventory.DNSApplianceProfileView
 	if result.Code != 200 || json.Unmarshal(result.Body.Bytes(), &profile) != nil || !profile.Configured ||
 		result.Header().Get("Cache-Control") != "no-store" || strings.Contains(result.Body.String(), secret) {
 		t.Fatal("could not save scoped settings", result.Code)

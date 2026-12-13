@@ -72,7 +72,7 @@ func TestPiHoleInventoryReadsScopedRecordsAndClosesSession(t *testing.T) {
 	}))
 	defer tlsServer.Close()
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsServer.Certificate().Raw})
-	profile := piholeProfile{ID: "pihole-fixture", ServerID: "dev", Address: "192.0.2.58", Port: 443,
+	profile := dnsApplianceProfile{ID: "pihole-fixture", ServerID: "dev", Address: "192.0.2.58", Port: 443,
 		TLSName: "example.com", CAPEM: string(ca)}
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" || address != "192.0.2.58:443" {
@@ -82,7 +82,7 @@ func TestPiHoleInventoryReadsScopedRecordsAndClosesSession(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, tlsServer.Listener.Addr().String())
 	}
 	s := fixture(t)
-	if err := s.DB.Create(&profile).Error; err != nil {
+	if err := s.DB.Table(piholeProfileTable).Create(&profile).Error; err != nil {
 		t.Fatal(err)
 	}
 	s.Adapter = adapterFunc(func(ctx context.Context, _ string) (Observation, error) {

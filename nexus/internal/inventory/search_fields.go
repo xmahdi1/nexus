@@ -159,10 +159,15 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 		ip("address", row.Address)
 		ip("route destination", row.Destination)
 		ip("gateway", row.Gateway)
-	case PiHoleResource:
-		text("Pi-hole appliance", row.Appliance)
+	case DNSResource:
+		appliance := "Pi-hole appliance"
+		if strings.HasPrefix(resource.Kind, "adguard_") {
+			appliance = "AdGuard Home appliance"
+		}
+		text(appliance, row.Appliance)
 		text("DNS name", row.DNSName, row.RecordType)
-		if row.RecordType == "CNAME" {
+		text("rewrite state", row.State, row.RuleState)
+		if strings.HasPrefix(row.RecordType, "CNAME") {
 			text("DNS target", row.Value)
 		} else {
 			ip("DNS address", row.Value)
@@ -189,7 +194,7 @@ func searchableKind(kind string) bool {
 	switch kind {
 	case "host", "container", "port", "service", "interface", "address", "route", "gateway_address", "block_device", "mount", "resolver", "network_neighbor", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "proxy_upstream", "tls_certificate", "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge", "proxmox_snapshot",
 		"opnsense_appliance", "opnsense_interface", "opnsense_address", "opnsense_route", "opnsense_dns_record",
-		"pihole_appliance", "pihole_dns_record":
+		"pihole_appliance", "pihole_dns_record", "adguard_appliance", "adguard_dns_rewrite":
 		return true
 	default:
 		return false

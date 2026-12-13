@@ -65,6 +65,10 @@ func contextRoot(kind string) (string, []documentContextRule) {
 		return "Local alias targets with a recorded match in this Pi-hole configuration.", []documentContextRule{
 			{"pihole_alias_target", "pihole_dns_record", "pihole_dns_record", []string{piholeAliasSource}},
 		}
+	case "adguard_appliance":
+		return "DNS rewrites and their enabled state as reported by this AdGuard Home appliance.", []documentContextRule{
+			{"adguard_configures_rewrite", "adguard_appliance", "adguard_dns_rewrite", []string{adguardRewriteSource}},
+		}
 	}
 	return "", nil
 }

@@ -90,6 +90,17 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 		VALUES('pihole-fixture','fixture','192.0.2.11',443,'dns.example.test','',?)`, sealedPiHole).Error; err != nil {
 		t.Fatal(err)
 	}
+	adguardCredential := []byte("fixture-owner:Disposable AdGuard Home password")
+	defer clear(adguardCredential)
+	sealedAdGuard, err := nexuscrypto.EncryptAdGuardCredential(key, "adguard-fixture", "fixture", adguardCredential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO adguard_inventory_profiles
+		(id,server_id,address,port,tls_name,ca_pem,credential_enc)
+		VALUES('adguard-fixture','fixture','192.0.2.12',443,'adguard.example.test','',?)`, sealedAdGuard).Error; err != nil {
+		t.Fatal(err)
+	}
 	// Snapshot complete public rows, including provenance and history. The real
 	// rotation copies SQLite/WAL state; this must not be reconstructed from models.
 	queries := []string{
@@ -158,6 +169,15 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 	defer clear(piholePlain)
 	if err != nil || !bytes.Equal(piholePlain, piholePassword) || rotatedPiHole == sealedPiHole {
 		t.Fatal("Pi-hole application password did not survive rotation", err)
+	}
+	var rotatedAdGuard string
+	if err := rotated.Raw("SELECT credential_enc FROM adguard_inventory_profiles WHERE id='adguard-fixture'").Scan(&rotatedAdGuard).Error; err != nil {
+		t.Fatal(err)
+	}
+	adguardPlain, err := nexuscrypto.DecryptAdGuardCredential(next, "adguard-fixture", "fixture", rotatedAdGuard)
+	defer clear(adguardPlain)
+	if err != nil || !bytes.Equal(adguardPlain, adguardCredential) || rotatedAdGuard == sealedAdGuard {
+		t.Fatal("AdGuard Home credential did not survive rotation", err)
 	}
 	for i, query := range queries {
 		if !reflect.DeepEqual(before[i], read(rotated, query)) || !reflect.DeepEqual(before[i], read(database, query)) {

@@ -77,6 +77,10 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 			link.Evidence.Description = "Nexus reads this Pi-hole through the registered SSH host."
 		case "pihole_configures_dns", "pihole_alias_target":
 			link.Evidence.Description = "Configured Pi-hole record. DNS responses were not queried."
+		case "collects_adguard_inventory":
+			link.Evidence.Description = "Nexus reads this AdGuard Home appliance through the registered SSH host."
+		case "adguard_configures_rewrite":
+			link.Evidence.Description = "Configured rewrite reported by AdGuard Home."
 		}
 		run, ok := byRun[link.ServerID+"\x00"+link.LastRunID]
 		if !ok {
@@ -86,7 +90,8 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 		evidence := &RelationshipRun{ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
 		link.Evidence.Run = evidence
 		if slices.Contains(collectorSources[:], link.Source) || slices.Contains(proxmoxSources[:], link.Source) ||
-			slices.Contains(opnsenseSources[:], link.Source) || slices.Contains(piholeSources[:], link.Source) || link.Source == neighborSource ||
+			slices.Contains(opnsenseSources[:], link.Source) || slices.Contains(piholeSources[:], link.Source) ||
+			slices.Contains(adguardSources[:], link.Source) || link.Source == neighborSource ||
 			link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource {
 			if source, ok := bySource[link.ServerID+"\x00"+run.ID+"\x00"+link.Source]; ok {
 				evidence.SourceStatus = source.Status

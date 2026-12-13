@@ -136,6 +136,9 @@ func (h *ServersHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		if err := tx.Exec("DELETE FROM pihole_inventory_profiles WHERE server_id=?", id).Error; err != nil {
 			return err
 		}
+		if err := tx.Exec("DELETE FROM adguard_inventory_profiles WHERE server_id=?", id).Error; err != nil {
+			return err
+		}
 		result := tx.Delete(&models.Server{}, "id=?", id)
 		removed = result.RowsAffected
 		return result.Error
