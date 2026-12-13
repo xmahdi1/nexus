@@ -809,8 +809,8 @@ export type OPNsenseInventoryInput = Omit<OPNsenseInventoryProfile, 'configured'
   apiSecret: string;
 };
 
-export type DNSApplianceProfile = ApplianceInventoryProfile;
-export type DNSApplianceProvider = 'pihole' | 'adguard';
+export type DNSApplianceProfile = ApplianceInventoryProfile & { zones?: string[] };
+export type DNSApplianceProvider = 'pihole' | 'adguard' | 'powerdns';
 
 export type DNSApplianceInput = Omit<DNSApplianceProfile, 'configured' | 'customCa'> & {
   caPem: string;

@@ -69,6 +69,14 @@ func contextRoot(kind string) (string, []documentContextRule) {
 		return "DNS rewrites and their enabled state as reported by this AdGuard Home appliance.", []documentContextRule{
 			{"adguard_configures_rewrite", "adguard_appliance", "adguard_dns_rewrite", []string{adguardRewriteSource}},
 		}
+	case "powerdns_appliance":
+		return "Explicitly selected zones reported by this PowerDNS Authoritative server.", []documentContextRule{
+			{"powerdns_serves_zone", "powerdns_appliance", "powerdns_zone", []string{powerDNSZoneSource}},
+		}
+	case "powerdns_zone":
+		return "Address and alias records configured in this zone.", []documentContextRule{
+			{"powerdns_zone_record", "powerdns_zone", "powerdns_dns_record", []string{powerDNSRecordSource}},
+		}
 	}
 	return "", nil
 }

@@ -79,6 +79,7 @@ var schemaMigrations = []migration{
 	{62, "opnsense_inventory", migrations.OPNsenseInventory},
 	{63, "pihole_inventory", migrations.PiHoleInventory},
 	{64, "adguard_inventory", migrations.AdGuardInventory},
+	{65, "powerdns_inventory", migrations.PowerDNSInventory},
 }
 
 type schemaMigration struct {

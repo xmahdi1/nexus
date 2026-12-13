@@ -81,6 +81,10 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 			link.Evidence.Description = "Nexus reads this AdGuard Home appliance through the registered SSH host."
 		case "adguard_configures_rewrite":
 			link.Evidence.Description = "Configured rewrite reported by AdGuard Home."
+		case "collects_powerdns_inventory":
+			link.Evidence.Description = "Nexus reads this PowerDNS appliance through the registered SSH host."
+		case "powerdns_serves_zone", "powerdns_zone_record":
+			link.Evidence.Description = "Configured zone or record reported by PowerDNS Authoritative."
 		}
 		run, ok := byRun[link.ServerID+"\x00"+link.LastRunID]
 		if !ok {
@@ -91,7 +95,7 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 		link.Evidence.Run = evidence
 		if slices.Contains(collectorSources[:], link.Source) || slices.Contains(proxmoxSources[:], link.Source) ||
 			slices.Contains(opnsenseSources[:], link.Source) || slices.Contains(piholeSources[:], link.Source) ||
-			slices.Contains(adguardSources[:], link.Source) || link.Source == neighborSource ||
+			slices.Contains(adguardSources[:], link.Source) || slices.Contains(powerDNSSources[:], link.Source) || link.Source == neighborSource ||
 			link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource {
 			if source, ok := bySource[link.ServerID+"\x00"+run.ID+"\x00"+link.Source]; ok {
 				evidence.SourceStatus = source.Status

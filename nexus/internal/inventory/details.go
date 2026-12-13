@@ -71,7 +71,8 @@ var collectorSources = [...]string{
 }
 
 func registeredSources(obs Observation) []string {
-	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" && obs.PiHole.Revision == "" && obs.AdGuard.Revision == "" {
+	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" &&
+		obs.PiHole.Revision == "" && obs.AdGuard.Revision == "" && obs.PowerDNS.Revision == "" {
 		return collectorSources[:]
 	}
 	sources := slices.Clone(collectorSources[:])
@@ -98,6 +99,9 @@ func registeredSources(obs Observation) []string {
 	}
 	if obs.AdGuard.Revision != "" {
 		sources = append(sources, adguardSources[:]...)
+	}
+	if obs.PowerDNS.Revision != "" {
+		sources = append(sources, powerDNSSources[:]...)
 	}
 	return sources
 }
@@ -148,6 +152,8 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.PiHole.Complete[source]
 	case adguardSettingsSource, adguardRewriteSource:
 		return obs.AdGuard.Complete[source]
+	case powerDNSZoneSource, powerDNSRecordSource:
+		return obs.PowerDNS.Complete[source]
 	default:
 		return false
 	}
@@ -247,6 +253,11 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row adguardResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		row.State, row.RuleState = row.RewriteState, row.RuleStatus
+		return row.DNSResource, err
+	case "powerdns_appliance", "powerdns_zone", "powerdns_dns_record":
+		var row powerDNSResourceRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		row.State, row.Zone = row.RecordState, row.ZoneName
 		return row.DNSResource, err
 	default:
 		return nil, errors.New("unsupported inventory kind")
@@ -403,6 +414,9 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 		return err
 	}
 	if err := adguardRelationships(run.ServerID, host, obs.AdGuard, put); err != nil {
+		return err
+	}
+	if err := powerDNSRelationships(run.ServerID, host, obs.PowerDNS, put); err != nil {
 		return err
 	}
 	for _, source := range registeredSources(obs) {

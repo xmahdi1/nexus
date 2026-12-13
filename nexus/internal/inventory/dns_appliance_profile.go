@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"strconv"
@@ -26,6 +27,7 @@ type dnsApplianceProfile struct {
 	TLSName       string `gorm:"column:tls_name"`
 	CAPEM         string `gorm:"column:ca_pem"`
 	CredentialEnc string
+	ZonesJSON     string `gorm:"column:zones_json;->"`
 }
 
 func (profile dnsApplianceProfile) endpoint() string {
@@ -37,28 +39,39 @@ func (profile dnsApplianceProfile) applianceKey() string {
 }
 
 type DNSApplianceProfileView struct {
-	Configured bool   `json:"configured"`
-	Revision   string `json:"revision"`
-	Address    string `json:"address"`
-	Port       int    `json:"port"`
-	TLSName    string `json:"tlsName"`
-	CustomCA   bool   `json:"customCa"`
+	Configured bool     `json:"configured"`
+	Revision   string   `json:"revision"`
+	Address    string   `json:"address"`
+	Port       int      `json:"port"`
+	TLSName    string   `json:"tlsName"`
+	CustomCA   bool     `json:"customCa"`
+	Zones      []string `json:"zones,omitempty"`
 }
 
 type DNSApplianceSettings struct {
-	Revision string `json:"revision"`
-	Address  string `json:"address"`
-	Port     int    `json:"port"`
-	TLSName  string `json:"tlsName"`
-	CAPEM    string `json:"caPem"`
-	KeepCA   bool   `json:"keepCa"`
-	Password string `json:"password"`
-	Username string `json:"username"`
+	Revision string   `json:"revision"`
+	Address  string   `json:"address"`
+	Port     int      `json:"port"`
+	TLSName  string   `json:"tlsName"`
+	CAPEM    string   `json:"caPem"`
+	KeepCA   bool     `json:"keepCa"`
+	Password string   `json:"password"`
+	Username string   `json:"username"`
+	Zones    []string `json:"zones"`
 }
 
 func (profile dnsApplianceProfile) view() DNSApplianceProfileView {
 	return DNSApplianceProfileView{Configured: profile.ID != "", Revision: profile.ID, Address: profile.Address,
-		Port: profile.Port, TLSName: profile.TLSName, CustomCA: profile.CAPEM != ""}
+		Port: profile.Port, TLSName: profile.TLSName, CustomCA: profile.CAPEM != "", Zones: profile.selectedZones()}
+}
+
+func (profile dnsApplianceProfile) selectedZones() []string {
+	var zones []string
+	if profile.ZonesJSON == "" || json.Unmarshal([]byte(profile.ZonesJSON), &zones) != nil {
+		return nil
+	}
+	zones, _ = normalizePowerDNSZones(zones)
+	return zones
 }
 
 func validPiHolePassword(password string) bool {
@@ -88,6 +101,7 @@ func (s *Service) ChangeDNSAppliance(access *auth.Access, server string, source 
 		return DNSApplianceProfileView{}, authorization.ErrDenied
 	}
 	var profile dnsApplianceProfile
+	var zonesJSON []byte
 	if input != nil {
 		ip, valid := validInventoryEndpoint(input.Address, input.Port, input.TLSName, input.CAPEM, input.KeepCA)
 		tlsName := strings.ToLower(input.TLSName)
@@ -98,6 +112,24 @@ func (s *Service) ChangeDNSAppliance(access *auth.Access, server string, source 
 			return text == password || (len(password) >= 8 && strings.Contains(text, password))
 		}
 		if !valid || !accepted || exposesPassword(tlsName) || exposesPassword(ip.String()) {
+			return DNSApplianceProfileView{}, ErrDNSApplianceProfile
+		}
+		if source == PowerDNSAuthoritative {
+			zones, valid := normalizePowerDNSZones(input.Zones)
+			if !valid {
+				return DNSApplianceProfileView{}, ErrDNSApplianceProfile
+			}
+			for _, zone := range zones {
+				if exposesPassword(zone) {
+					return DNSApplianceProfileView{}, ErrDNSApplianceProfile
+				}
+			}
+			var err error
+			zonesJSON, err = json.Marshal(zones)
+			if err != nil {
+				return DNSApplianceProfileView{}, err
+			}
+		} else if len(input.Zones) != 0 {
 			return DNSApplianceProfileView{}, ErrDNSApplianceProfile
 		}
 		id, err := audit.NewID()
@@ -137,6 +169,12 @@ func (s *Service) ChangeDNSAppliance(access *auth.Access, server string, source 
 			if err := tx.Table(settings.table).Create(&profile).Error; err != nil {
 				return err
 			}
+			if source == PowerDNSAuthoritative {
+				profile.ZonesJSON = string(zonesJSON)
+				if err := tx.Exec("UPDATE powerdns_inventory_profiles SET zones_json=? WHERE id=?", profile.ZonesJSON, profile.ID).Error; err != nil {
+					return err
+				}
+			}
 		}
 		for _, model := range []any{&Resource{}, &Relationship{}} {
 			if err := tx.Model(model).Where("server_id=? AND source IN ? AND data_state='fresh'", server, settings.sources).
@@ -155,8 +193,10 @@ type DNSAppliance uint8
 const (
 	PiHoleDNS DNSAppliance = iota + 1
 	AdGuardDNS
-	piholeProfileTable  = "pihole_inventory_profiles"
-	adguardProfileTable = "adguard_inventory_profiles"
+	PowerDNSAuthoritative
+	piholeProfileTable   = "pihole_inventory_profiles"
+	adguardProfileTable  = "adguard_inventory_profiles"
+	powerDNSProfileTable = "powerdns_inventory_profiles"
 )
 
 type dnsApplianceSettings struct {
@@ -171,6 +211,8 @@ func (source DNSAppliance) settings() dnsApplianceSettings {
 		return dnsApplianceSettings{piholeProfileTable, "inventory.pihole.configure", piholeSources[:], crypto.EncryptPiHoleCredential}
 	case AdGuardDNS:
 		return dnsApplianceSettings{adguardProfileTable, "inventory.adguard.configure", adguardSources[:], crypto.EncryptAdGuardCredential}
+	case PowerDNSAuthoritative:
+		return dnsApplianceSettings{powerDNSProfileTable, "inventory.powerdns.configure", powerDNSSources[:], crypto.EncryptPowerDNSCredential}
 	default:
 		return dnsApplianceSettings{}
 	}
@@ -182,6 +224,8 @@ func (source DNSAppliance) credential(username, password string) ([]byte, bool) 
 		return []byte(password), username == "" && validPiHolePassword(password)
 	case AdGuardDNS:
 		return []byte(username + ":" + password), validAdGuardLogin(username, password)
+	case PowerDNSAuthoritative:
+		return []byte(password), username == "" && validPowerDNSKey(password)
 	default:
 		return nil, false
 	}

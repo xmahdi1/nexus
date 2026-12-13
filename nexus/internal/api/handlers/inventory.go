@@ -340,6 +340,10 @@ func (h *InventoryHandler) AdGuard(w http.ResponseWriter, r *http.Request) {
 	h.dnsAppliance(w, r, inventory.AdGuardDNS, "AdGuard Home", "sign-in credentials")
 }
 
+func (h *InventoryHandler) PowerDNS(w http.ResponseWriter, r *http.Request) {
+	h.dnsAppliance(w, r, inventory.PowerDNSAuthoritative, "PowerDNS", "API key and zone names")
+}
+
 func (h *InventoryHandler) dnsAppliance(w http.ResponseWriter, r *http.Request, provider inventory.DNSAppliance, name, credentialLabel string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
