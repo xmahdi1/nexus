@@ -22,6 +22,7 @@ type Policy struct {
 	ActorID          string     `json:"actorId"`
 	Enabled          bool       `json:"enabled"`
 	PassiveNeighbors bool       `json:"passiveNeighbors"`
+	PFSenseNetwork   bool       `gorm:"column:pfsense_network" json:"pfsenseNetwork"`
 	IntervalMinutes  int        `json:"intervalMinutes"`
 	FreshnessMinutes int        `json:"freshnessMinutes"`
 	RetentionDays    int        `json:"retentionDays"`
@@ -39,6 +40,7 @@ func (Policy) TableName() string { return "inventory_policies" }
 type PolicyInput struct {
 	Enabled          bool  `json:"enabled"`
 	PassiveNeighbors *bool `json:"passiveNeighbors"`
+	PFSenseNetwork   *bool `json:"pfsenseNetwork"`
 	IntervalMinutes  int   `json:"intervalMinutes"`
 	FreshnessMinutes int   `json:"freshnessMinutes"`
 	RetentionDays    int   `json:"retentionDays"`
@@ -126,9 +128,12 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 		}
 		result = Policy{ServerID: server, ActorID: access.User.ID, Enabled: input.Enabled, PassiveNeighbors: old.PassiveNeighbors, IntervalMinutes: input.IntervalMinutes,
 			FreshnessMinutes: input.FreshnessMinutes, RetentionDays: input.RetentionDays, Revision: old.Revision + 1,
-			UpdatedAt: time.Now().UTC()}
+			PFSenseNetwork: old.PFSenseNetwork, UpdatedAt: time.Now().UTC()}
 		if input.PassiveNeighbors != nil {
 			result.PassiveNeighbors = *input.PassiveNeighbors
+		}
+		if input.PFSenseNetwork != nil {
+			result.PFSenseNetwork = *input.PFSenseNetwork
 		}
 		if !policyAuthority(tx, result) {
 			return authorization.ErrDenied
@@ -144,9 +149,16 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&result).Error; err != nil {
 			return err
 		}
-		if old.PassiveNeighbors && !result.PassiveNeighbors {
+		var staleSources []string
+		if old.PFSenseNetwork != result.PFSenseNetwork {
+			staleSources = append(staleSources, addressSource, routes4Source, routes6Source, pfsenseAddressSource, pfsenseRoutes4Source, pfsenseRoutes6Source)
+		}
+		if old.PassiveNeighbors && !result.PassiveNeighbors || !old.PFSenseNetwork && result.PFSenseNetwork {
+			staleSources = append(staleSources, neighborSource)
+		}
+		if len(staleSources) != 0 {
 			for _, model := range []any{&Resource{}, &Relationship{}} {
-				if err := tx.Model(model).Where("server_id=? AND source=? AND data_state='fresh'", server, neighborSource).
+				if err := tx.Model(model).Where("server_id=? AND source IN ? AND data_state='fresh'", server, staleSources).
 					Update("data_state", "stale").Error; err != nil {
 					return err
 				}

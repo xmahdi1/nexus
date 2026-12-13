@@ -15,7 +15,7 @@ func TestInventoryPolicyScopeValidationRevisionAndNoImplicitScan(t *testing.T) {
 	database, disabled, cookie, actor := rbacFixture(t, "admin", "server", "dev")
 	enabled := NewRouter(database, &config.Config{InventoryEnabled: true}, nil, nil)
 	const path = "/api/servers/dev/inventory/policy"
-	const input = `{"enabled":true,"intervalMinutes":5,"freshnessMinutes":60,"retentionDays":0,"revision":0}`
+	const input = `{"enabled":true,"pfsenseNetwork":true,"intervalMinutes":5,"freshnessMinutes":60,"retentionDays":0,"revision":0}`
 	if response := policyRequest(disabled, cookie, "PUT", path, input); response.Code != 404 {
 		t.Fatal(response.Code, response.Body.String())
 	}
@@ -26,7 +26,7 @@ func TestInventoryPolicyScopeValidationRevisionAndNoImplicitScan(t *testing.T) {
 	}
 	response := policyRequest(enabled, cookie, "GET", path, "")
 	var initial inventory.Policy
-	if err := json.Unmarshal(response.Body.Bytes(), &initial); err != nil || response.Code != 200 || initial.Enabled || initial.Revision != 0 || initial.RetentionDays != 0 {
+	if err := json.Unmarshal(response.Body.Bytes(), &initial); err != nil || response.Code != 200 || initial.Enabled || initial.PFSenseNetwork || initial.Revision != 0 || initial.RetentionDays != 0 {
 		t.Fatal(response.Code, initial, err)
 	}
 	for _, body := range []string{`{}`, strings.Replace(input, `"intervalMinutes":5`, `"intervalMinutes":1`, 1), strings.Replace(input, `"retentionDays":0`, `"retentionDays":3651`, 1), strings.Replace(input, `"freshnessMinutes":60`, `"freshnessMinutes":10081`, 1), strings.Replace(input, `"revision":0`, `"actorId":"other","revision":0`, 1), input + `{}`} {
@@ -36,7 +36,7 @@ func TestInventoryPolicyScopeValidationRevisionAndNoImplicitScan(t *testing.T) {
 	}
 	response = policyRequest(enabled, cookie, "PUT", path, input)
 	var saved inventory.Policy
-	if err := json.Unmarshal(response.Body.Bytes(), &saved); err != nil || response.Code != 200 || saved.Revision != 1 || saved.ActorID != actor || time.Until(saved.NextRunAt) < 4*time.Minute {
+	if err := json.Unmarshal(response.Body.Bytes(), &saved); err != nil || response.Code != 200 || !saved.PFSenseNetwork || saved.Revision != 1 || saved.ActorID != actor || time.Until(saved.NextRunAt) < 4*time.Minute {
 		t.Fatal(response.Code, response.Body.String(), err)
 	}
 	if response := policyRequest(enabled, cookie, "PUT", path, input); response.Code != 409 {

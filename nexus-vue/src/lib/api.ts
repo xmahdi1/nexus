@@ -653,12 +653,14 @@ export interface InventoryChange {
 export interface InventoryPolicyInput {
   enabled: boolean;
   passiveNeighbors: boolean;
+  pfsenseNetwork?: boolean;
   intervalMinutes: number;
   freshnessMinutes: number;
   retentionDays: number;
   revision: number;
 }
 export interface InventoryPolicy extends InventoryPolicyInput {
+  pfsenseNetwork: boolean;
   actorId: string;
   nextRunAt: string;
   failureCount: number;

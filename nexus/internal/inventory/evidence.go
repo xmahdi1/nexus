@@ -93,7 +93,7 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 		}
 		evidence := &RelationshipRun{ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
 		link.Evidence.Run = evidence
-		if slices.Contains(collectorSources[:], link.Source) || slices.Contains(proxmoxSources[:], link.Source) ||
+		if slices.Contains(collectorSources[:], link.Source) || slices.Contains(pfsenseCollectorSources[:], link.Source) || slices.Contains(proxmoxSources[:], link.Source) ||
 			slices.Contains(opnsenseSources[:], link.Source) || slices.Contains(piholeSources[:], link.Source) ||
 			slices.Contains(adguardSources[:], link.Source) || slices.Contains(powerDNSSources[:], link.Source) || link.Source == neighborSource ||
 			link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource {

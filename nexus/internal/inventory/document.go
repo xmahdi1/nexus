@@ -268,7 +268,11 @@ func documentFacts(facts any) string {
 	case GatewayAddress:
 		return fmt.Sprintf("Configured next hop for IPv%d routes, interface %s; reachability unverified", v.RouteFamily, v.InterfaceName)
 	case NetworkRoute:
-		return fmt.Sprintf("%s, device %s, gateway %s, metric %d", v.Type, v.InterfaceName, v.Gateway, v.Metric)
+		facts := fmt.Sprintf("%s, device %s, gateway %s, metric %d", v.Type, v.InterfaceName, v.Gateway, v.Metric)
+		if v.DestinationZone != "" {
+			facts += ", destination zone " + v.DestinationZone
+		}
+		return facts
 	case ServiceUnit:
 		return fmt.Sprintf("%s, %s, %s", v.Load, v.Active, v.Sub)
 	case Container:

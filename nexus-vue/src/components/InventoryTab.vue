@@ -169,7 +169,7 @@ function properties(item: Item) {
     interface: ['mtu', 'state'],
     address: ['interfaceName', 'scope'],
     network_neighbor: ['interfaceName', 'state'],
-    route: ['family', 'gateway', 'interfaceName', 'metric', 'type', 'weight', 'nextHopId'],
+    route: ['family', 'destinationZone', 'gateway', 'interfaceName', 'metric', 'type', 'weight', 'nextHopId'],
     block_device: ['type', 'deviceNumber', 'sizeBytes', 'readOnly'],
     mount: ['filesystemType', 'deviceNumber'],
     resolver: ['priority'],

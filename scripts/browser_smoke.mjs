@@ -1749,6 +1749,11 @@ try {
   await ownerPage.getByRole('heading', { name: 'Fixture dev', exact: true }).waitFor();
   const collectionControls = ownerPage.getByRole('region', { name: 'Collection settings', exact: true });
   const passiveNeighbors = collectionControls.getByLabel(/Include addresses already in this host/);
+  const pfSenseNetwork = collectionControls.getByLabel('Collect pfSense interfaces, addresses and routes');
+  assert.equal(await pfSenseNetwork.isChecked(), false);
+  await pfSenseNetwork.check();
+  await passiveNeighbors.waitFor({ state: 'hidden' });
+  await pfSenseNetwork.uncheck();
   await passiveNeighbors.check();
   await collectionControls.getByLabel('Interval (minutes)', { exact: true }).fill('10');
   await collectionControls.getByLabel('Freshness (minutes)', { exact: true }).fill('30');

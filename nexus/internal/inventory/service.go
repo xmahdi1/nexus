@@ -65,6 +65,7 @@ type Observation struct {
 	AdGuard                                           dnsApplianceObservation
 	PowerDNS                                          dnsApplianceObservation
 	Neighbors                                         neighborObservation
+	PFSenseRevision                                   int
 	NginxOK, CaddyOK, NginxTLSOK, CaddyTLSOK          bool
 	ServicesOK                                        bool
 	HostOK, DockerOK, SocketsOK                       bool
@@ -266,13 +267,21 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 			run.Status = "denied"
 			run.Warning = "Collector authority was revoked."
 		} else if collectErr == nil && observation.HostOK {
+			policy, err := collectionPolicy(tx, server)
+			if err != nil {
+				return err
+			}
 			if observation.Neighbors.Revision != 0 {
-				policy, err := collectionPolicy(tx, server)
-				if err != nil {
-					return err
-				}
-				if !policy.PassiveNeighbors || policy.Revision != observation.Neighbors.Revision {
+				if !policy.PassiveNeighbors || policy.PFSenseNetwork || policy.Revision != observation.Neighbors.Revision {
 					observation.Neighbors = neighborObservation{Revision: observation.Neighbors.Revision}
+				}
+			}
+			isPFSense := observation.PFSenseRevision != 0
+			if policy.PFSenseNetwork != isPFSense || isPFSense && policy.Revision != observation.PFSenseRevision {
+				observation.Interfaces, observation.Addresses, observation.Routes = nil, nil, nil
+				observation.AddressesOK, observation.Routes4OK, observation.Routes6OK = false, false, false
+				if isPFSense {
+					observation.Host.OS = ""
 				}
 			}
 			if observation.Proxmox.Profile != "" {
@@ -476,15 +485,16 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		}
 	}
 	if obs.AddressesOK {
+		source := obs.networkAddressSource()
 		for _, iface := range obs.Interfaces {
-			if err := put("interface", iface.Name, iface.Name, addressSource, iface, func(id string) any {
+			if err := put("interface", iface.Name, iface.Name, source, iface, func(id string) any {
 				return &interfaceRow{ResourceID: id, NetworkInterface: iface}
 			}); err != nil {
 				return err
 			}
 		}
 		for _, address := range obs.Addresses {
-			if err := put("address", address.key(), address.cidr(), addressSource, address, func(id string) any {
+			if err := put("address", address.key(), address.cidr(), source, address, func(id string) any {
 				return &addressRow{ResourceID: id, NetworkAddress: address}
 			}); err != nil {
 				return err
@@ -492,16 +502,17 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		}
 	}
 	for _, route := range obs.Routes {
-		if !collectorAvailable(route.source(), obs) {
+		source := obs.networkRouteSource(route.Family)
+		if !collectorAvailable(source, obs) {
 			continue
 		}
-		if err := put("route", route.key(), route.Destination, route.source(), route, func(id string) any {
+		if err := put("route", route.key(), route.Destination, source, route, func(id string) any {
 			return &routeRow{ResourceID: id, NetworkRoute: route}
 		}); err != nil {
 			return err
 		}
 		if gateway, ok := configuredGateway(route); ok {
-			if err := put("gateway_address", gateway.key(), gateway.name(), route.source(), gateway, func(id string) any { return &gatewayRow{ResourceID: id, GatewayAddress: gateway} }); err != nil {
+			if err := put("gateway_address", gateway.key(), gateway.name(), source, gateway, func(id string) any { return &gatewayRow{ResourceID: id, GatewayAddress: gateway} }); err != nil {
 				return err
 			}
 		}
