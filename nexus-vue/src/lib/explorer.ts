@@ -40,6 +40,11 @@ export const explorerLayers: Record<string, readonly string[]> = {
     'network_neighbor',
     'proxmox_nic',
     'proxmox_bridge',
+    'opnsense_appliance',
+    'opnsense_interface',
+    'opnsense_address',
+    'opnsense_route',
+    'opnsense_dns_record',
     'port',
   ],
   virtualization: [

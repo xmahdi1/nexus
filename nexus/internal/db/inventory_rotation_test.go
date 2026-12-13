@@ -68,6 +68,17 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 		VALUES('profile','fixture','',1,'pve.example.test','',?,CURRENT_TIMESTAMP)`, sealedToken).Error; err != nil {
 		t.Fatal(err)
 	}
+	opnCredential := []byte(strings.Repeat("K", 32) + ":" + strings.Repeat("S", 32))
+	defer clear(opnCredential)
+	sealedOPN, err := nexuscrypto.EncryptOPNsenseCredential(key, "opnsense-fixture", "fixture", opnCredential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO opnsense_inventory_profiles
+		(id,server_id,address,port,tls_name,ca_pem,credential_enc,unbound_dns)
+		VALUES('opnsense-fixture','fixture','192.0.2.10',443,'firewall.example.test','',?,1)`, sealedOPN).Error; err != nil {
+		t.Fatal(err)
+	}
 	// Snapshot complete public rows, including provenance and history. The real
 	// rotation copies SQLite/WAL state; this must not be reconstructed from models.
 	queries := []string{
@@ -119,6 +130,15 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 		t.Fatal("Proxmox token did not survive rotation", err)
 	}
 	clear(token)
+	var rotatedOPN string
+	if err := rotated.Raw("SELECT credential_enc FROM opnsense_inventory_profiles WHERE id='opnsense-fixture'").Scan(&rotatedOPN).Error; err != nil {
+		t.Fatal(err)
+	}
+	opnPlain, err := nexuscrypto.DecryptOPNsenseCredential(next, "opnsense-fixture", "fixture", rotatedOPN)
+	defer clear(opnPlain)
+	if err != nil || !bytes.Equal(opnPlain, opnCredential) || rotatedOPN == sealedOPN {
+		t.Fatal("OPNsense credential did not survive rotation", err)
+	}
 	for i, query := range queries {
 		if !reflect.DeepEqual(before[i], read(rotated, query)) || !reflect.DeepEqual(before[i], read(database, query)) {
 			t.Fatal("rotation altered inventory or source data", query)

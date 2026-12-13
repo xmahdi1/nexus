@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -199,9 +200,12 @@ func renderDocument(report Document) string {
 		"proxmox_node": "Proxmox nodes", "proxmox_qemu": "Proxmox VMs",
 		"proxmox_lxc": "Proxmox containers", "proxmox_storage": "Proxmox storage",
 		"proxmox_nic": "Proxmox guest NICs", "proxmox_disk": "Proxmox guest drives",
-		"proxmox_bridge":   "Proxmox bridge references",
-		"proxmox_snapshot": "Proxmox guest snapshots",
-		"network_neighbor": "Cached network neighbors",
+		"proxmox_bridge":     "Proxmox bridge references",
+		"proxmox_snapshot":   "Proxmox guest snapshots",
+		"opnsense_appliance": "OPNsense appliances", "opnsense_interface": "OPNsense interfaces",
+		"opnsense_address": "OPNsense addresses", "opnsense_route": "OPNsense active routes",
+		"opnsense_dns_record": "Configured Unbound address overrides",
+		"network_neighbor":    "Cached network neighbors",
 	}
 	lastKind := ""
 	for _, item := range report.Resources {
@@ -290,6 +294,9 @@ func documentFacts(facts any) string {
 		return fmt.Sprintf("%s, %s match, TLS configured: %t, upstreams %s", v.Engine, v.MatchKind, v.TLS, strings.Join(v.Upstreams, ", "))
 	case ProxyUpstream:
 		return v.Engine + " configured destination; backend identity and reachability unverified"
+	case OPNsenseResource:
+		parts := []string{v.Appliance, v.Device, v.State, v.Address, v.Destination, v.Gateway, v.RecordType}
+		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
 	case ProxmoxResource:
 		if v.ObjectType == "snapshot" {
 			facts := fmt.Sprintf("Guest %d on %s, %s", v.GuestID, v.Node, v.State)

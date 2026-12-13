@@ -46,6 +46,17 @@ func contextRoot(kind string) (string, []documentContextRule) {
 		return "Routes referring to this configured next hop and their recorded interfaces. Router identity and reachability are unverified.", []documentContextRule{
 			{"uses_gateway", "route", "gateway_address", []string{routes4Source, routes6Source}},
 		}
+	case "opnsense_appliance":
+		return "Interfaces and routes reported by this appliance, plus configured Unbound address overrides when enabled.", []documentContextRule{
+			{"opnsense_has_interface", "opnsense_appliance", "opnsense_interface", []string{opnsenseInterfaceSource}},
+			{"opnsense_has_route", "opnsense_appliance", "opnsense_route", []string{opnsenseRouteSource}},
+			{"opnsense_configures_dns", "opnsense_appliance", "opnsense_dns_record", []string{opnsenseDNSSource}},
+		}
+	case "opnsense_interface":
+		return "Addresses and active routes the appliance reported for this interface.", []documentContextRule{
+			{"opnsense_interface_address", "opnsense_interface", "opnsense_address", []string{opnsenseInterfaceSource}},
+			{"opnsense_route_interface", "opnsense_route", "opnsense_interface", []string{opnsenseRouteSource}},
+		}
 	}
 	return "", nil
 }

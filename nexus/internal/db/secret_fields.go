@@ -39,6 +39,7 @@ var secretFields = []secretField{
 	{"deployed_apps", "id", "vars_enc", "server_id", "deployment"},
 	{"app_config_revisions", "id", "snapshot_enc", "server_id", "deployment"},
 	{"proxmox_inventory_profiles", "id", "token_enc", "server_id", "proxmox"},
+	{"opnsense_inventory_profiles", "id", "credential_enc", "server_id", "opnsense"},
 	{"custom_templates", "id", "definition_enc", "", "template"},
 	{"supervised_runs", "id", "output_enc", "server_id", "job"},
 }
@@ -135,6 +136,10 @@ func validateSecret(field secretField, key []byte, id, extra, value string) erro
 		return err
 	case "proxmox":
 		data, err := nexuscrypto.DecryptProxmoxToken(key, id, extra, value)
+		clear(data)
+		return err
+	case "opnsense":
+		data, err := nexuscrypto.DecryptOPNsenseCredential(key, id, extra, value)
 		clear(data)
 		return err
 	default:

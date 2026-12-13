@@ -6,6 +6,7 @@ import Button from './ui/Button.vue';
 import InventoryDocumentation from './InventoryDocumentation.vue';
 import InventoryControls from './InventoryControls.vue';
 import ProxmoxInventorySettings from './ProxmoxInventorySettings.vue';
+import OPNsenseInventorySettings from './OPNsenseInventorySettings.vue';
 const props = defineProps<{ serverId: string }>();
 type Item = {
   id: string;
@@ -182,6 +183,11 @@ function properties(item: Item) {
     proxmox_nic: ['node', 'guestId', 'slot', 'target', 'vlan'],
     proxmox_disk: ['node', 'guestId', 'slot', 'target'],
     proxmox_bridge: ['node', 'state'],
+    opnsense_appliance: ['address'],
+    opnsense_interface: ['appliance', 'interfaceName', 'device', 'state'],
+    opnsense_address: ['appliance', 'device', 'address'],
+    opnsense_route: ['appliance', 'destination', 'gateway', 'device'],
+    opnsense_dns_record: ['appliance', 'dnsName', 'recordType', 'address'],
     tls_certificate: [
       'engine',
       'host',
@@ -244,6 +250,7 @@ onUnmounted(() => {
     </p>
     <InventoryControls :server-id="serverId" @saved="refresh" />
     <ProxmoxInventorySettings :server-id="serverId" @saved="refresh" />
+    <OPNsenseInventorySettings :server-id="serverId" @saved="refresh" />
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <p v-if="!loading && !items.length" class="text-sm">
       No observations yet. An authorized administrator can collect this host's inventory.

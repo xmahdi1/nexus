@@ -791,6 +791,23 @@ export interface ProxmoxInventoryInput {
   revision?: string;
 }
 
+export interface OPNsenseInventoryProfile {
+  configured: boolean;
+  revision: string;
+  address: string;
+  port: number;
+  tlsName: string;
+  customCa: boolean;
+  unboundDns: boolean;
+}
+
+export type OPNsenseInventoryInput = Omit<OPNsenseInventoryProfile, 'configured' | 'customCa'> & {
+  caPem: string;
+  keepCa: boolean;
+  apiKey: string;
+  apiSecret: string;
+};
+
 export interface OperationInspection {
   id: string;
   state: string;
@@ -2056,6 +2073,22 @@ export const api = {
       request<ProxmoxInventoryProfile>('DELETE', `/servers/${encodeURIComponent(server)}/inventory/proxmox`, {
         revision,
       }),
+    opnsense: (server: string) =>
+      request<OPNsenseInventoryProfile>('GET', `/servers/${encodeURIComponent(server)}/inventory/opnsense`),
+    saveOPNsense: (server: string, input: OPNsenseInventoryInput) =>
+      request<OPNsenseInventoryProfile>(
+        'PUT',
+        `/servers/${encodeURIComponent(server)}/inventory/opnsense`,
+        input,
+      ),
+    removeOPNsense: (server: string, revision: string) =>
+      request<OPNsenseInventoryProfile>(
+        'DELETE',
+        `/servers/${encodeURIComponent(server)}/inventory/opnsense`,
+        {
+          revision,
+        },
+      ),
     explorer: (
       options: { serverId?: string; after?: string; hostsAfter?: string; pinnedOnly?: string } = {},
     ) => request<ExplorerPage>('GET', `/inventory/explorer?${new URLSearchParams(options).toString()}`),

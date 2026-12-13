@@ -3,9 +3,7 @@ package inventory
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -33,7 +31,6 @@ var ErrProxmoxChanged = errors.New("Proxmox settings changed")
 
 var (
 	proxmoxNode     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
-	proxmoxTLSName  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
 	proxmoxTokenID  = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}@[a-zA-Z0-9._-]{1,32}![a-zA-Z0-9._-]{1,64}$`)
 	proxmoxSecret   = regexp.MustCompile(`^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`)
 	proxmoxGuestUID = regexp.MustCompile(`^[a-z2-7]{20}$`)
@@ -83,48 +80,8 @@ func (profile proxmoxProfile) view() ProxmoxProfileView {
 		TLSName: profile.TLSName, Revision: profile.ID, Configured: profile.ID != "", CustomCA: profile.CAPEM != ""}
 }
 
-func proxmoxRoots(source string) (*x509.CertPool, error) {
-	if source == "" {
-		return nil, nil
-	}
-	if len(source) > 24<<10 {
-		return nil, ErrProxmoxProfile
-	}
-	pool := x509.NewCertPool()
-	data := []byte(strings.TrimSpace(source))
-	for len(data) != 0 {
-		if !strings.HasPrefix(string(data), "-----BEGIN CERTIFICATE-----") {
-			return nil, ErrProxmoxProfile
-		}
-		cert, tail := pem.Decode(data)
-		if cert == nil || cert.Type != "CERTIFICATE" || len(cert.Headers) != 0 {
-			return nil, ErrProxmoxProfile
-		}
-		parsed, err := x509.ParseCertificate(cert.Bytes)
-		if err != nil || !parsed.IsCA {
-			return nil, ErrProxmoxProfile
-		}
-		pool.AddCert(parsed)
-		data = []byte(strings.TrimSpace(string(tail)))
-	}
-	if strings.TrimSpace(source) == "" {
-		return nil, ErrProxmoxProfile
-	}
-	return pool, nil
-}
-
-func (s *Service) proxmoxAllowed(db *gorm.DB, access *auth.Access, server string) bool {
-	if !access.AuthorizedNow() || !s.enabledNow(db) {
-		return false
-	}
-	grants := authorization.New(db)
-	protected, err := grants.Protected(server)
-	return err == nil && (!protected || access.RecentMFA()) &&
-		grants.All(access.User.ID, server, "inventory.read", "inventory.edit", "inventory.discover", "secrets.use", "secrets.rotate")
-}
-
 func (s *Service) ProxmoxProfile(access *auth.Access, server string) (ProxmoxProfileView, error) {
-	if !s.proxmoxAllowed(s.DB, access, server) {
+	if !s.inventoryConnectionAllowed(s.DB, access, server) {
 		return ProxmoxProfileView{}, authorization.ErrDenied
 	}
 	var profile proxmoxProfile
@@ -132,28 +89,28 @@ func (s *Service) ProxmoxProfile(access *auth.Access, server string) (ProxmoxPro
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = nil
 	}
-	if !s.proxmoxAllowed(s.DB, access, server) {
+	if !s.inventoryConnectionAllowed(s.DB, access, server) {
 		return ProxmoxProfileView{}, authorization.ErrDenied
 	}
 	return profile.view(), err
 }
 
 func (s *Service) ChangeProxmox(access *auth.Access, server string, input *ProxmoxSettings, key []byte, revision string) (ProxmoxProfileView, error) {
-	if !s.proxmoxAllowed(s.DB, access, server) || len(key) != 32 {
+	if !s.inventoryConnectionAllowed(s.DB, access, server) || len(key) != 32 {
 		return ProxmoxProfileView{}, authorization.ErrDenied
 	}
 	var profile proxmoxProfile
 	if input != nil {
 		if (!input.Cluster && !proxmoxNode.MatchString(input.Node)) || (input.Cluster && input.Node != "") ||
-			(!proxmoxTLSName.MatchString(input.TLSName) && net.ParseIP(input.TLSName) == nil) ||
+			(!inventoryTLSName.MatchString(input.TLSName) && net.ParseIP(input.TLSName) == nil) ||
 			!proxmoxTokenID.MatchString(input.TokenID) || !proxmoxSecret.MatchString(input.Secret) {
 			return ProxmoxProfileView{}, ErrProxmoxProfile
 		}
 		if input.KeepCA && input.CAPEM != "" {
 			return ProxmoxProfileView{}, ErrProxmoxProfile
 		}
-		if _, err := proxmoxRoots(input.CAPEM); err != nil {
-			return ProxmoxProfileView{}, err
+		if _, err := inventoryTLSRoots(input.CAPEM); err != nil {
+			return ProxmoxProfileView{}, ErrProxmoxProfile
 		}
 		id, err := audit.NewID()
 		if err != nil {
@@ -168,7 +125,7 @@ func (s *Service) ChangeProxmox(access *auth.Access, server string, input *Proxm
 		profile = proxmoxProfile{ID: id, ServerID: server, Node: input.Node, Cluster: input.Cluster, TLSName: input.TLSName, CAPEM: input.CAPEM, TokenEnc: encrypted, CreatedAt: time.Now().UTC()}
 	}
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
-		if !s.proxmoxAllowed(tx, access, server) {
+		if !s.inventoryConnectionAllowed(tx, access, server) {
 			return authorization.ErrDenied
 		}
 		var current proxmoxProfile
@@ -305,7 +262,7 @@ type proxmoxDial func(context.Context, string, string) (net.Conn, error)
 
 func collectProxmox(ctx context.Context, profile proxmoxProfile, header []byte, dial proxmoxDial) proxmoxObservation {
 	result := proxmoxObservation{Profile: profile.ID, Topology: profile.GuestTopology, Snapshots: profile.GuestSnapshots, Complete: map[string]bool{}}
-	roots, err := proxmoxRoots(profile.CAPEM)
+	roots, err := inventoryTLSRoots(profile.CAPEM)
 	parts := strings.SplitN(string(header), "=", 3)
 	if err != nil || (!profile.Cluster && !proxmoxNode.MatchString(profile.Node)) || len(parts) != 3 ||
 		parts[0] != "PVEAPIToken" || !proxmoxTokenID.MatchString(parts[1]) || !proxmoxSecret.MatchString(parts[2]) {

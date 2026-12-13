@@ -71,7 +71,7 @@ var collectorSources = [...]string{
 }
 
 func registeredSources(obs Observation) []string {
-	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 {
+	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" {
 		return collectorSources[:]
 	}
 	sources := slices.Clone(collectorSources[:])
@@ -86,6 +86,12 @@ func registeredSources(obs Observation) []string {
 	}
 	if obs.Neighbors.Revision != 0 {
 		sources = append(sources, neighborSource)
+	}
+	if obs.OPNsense.Revision != "" {
+		sources = append(sources, opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource)
+		if obs.OPNsense.UnboundDNS {
+			sources = append(sources, opnsenseDNSSource)
+		}
 	}
 	return sources
 }
@@ -130,6 +136,8 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.CaddyTLSOK
 	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage", proxmoxTopologySource, proxmoxSnapshotSource:
 		return obs.Proxmox.Complete[source]
+	case opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource:
+		return obs.OPNsense.Complete[source]
 	default:
 		return false
 	}
@@ -217,6 +225,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row proxmoxResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.ProxmoxResource, err
+	case "opnsense_appliance", "opnsense_interface", "opnsense_address", "opnsense_route", "opnsense_dns_record":
+		var row opnsenseResourceRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.OPNsenseResource, err
 	default:
 		return nil, errors.New("unsupported inventory kind")
 	}
@@ -365,6 +377,9 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 	if err := proxmoxRelationships(run.ServerID, host, obs.Proxmox.Resources, put); err != nil {
 		return err
 	}
+	if err := opnsenseRelationships(run.ServerID, host, obs.OPNsense, put); err != nil {
+		return err
+	}
 	for _, source := range registeredSources(obs) {
 		if collectorAvailable(source, obs) {
 			missing := tx.Model(&Relationship{}).Where("server_id=? AND source=? AND data_state='stale'", run.ServerID, source)
@@ -376,6 +391,9 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 			}
 			if source == proxmoxTopologySource && !obs.Proxmox.Complete["proxmox-storage"] {
 				missing = missing.Where("kind != ?", "configured_proxmox_storage")
+			}
+			if source == opnsenseRouteSource && !obs.OPNsense.Complete[opnsenseInterfaceSource] {
+				missing = missing.Where("kind != ?", "opnsense_route_interface")
 			}
 			if source == "docker" {
 				if !obs.DockerNetworksOK {

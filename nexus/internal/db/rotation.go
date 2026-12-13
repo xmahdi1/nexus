@@ -220,6 +220,13 @@ func rewrapSecret(field secretField, oldKey, newKey []byte, id, extra, value str
 		}
 		defer clear(data)
 		return nexuscrypto.EncryptProxmoxToken(newKey, id, extra, data)
+	case "opnsense":
+		data, err := nexuscrypto.DecryptOPNsenseCredential(oldKey, id, extra, value)
+		if err != nil {
+			return "", err
+		}
+		defer clear(data)
+		return nexuscrypto.EncryptOPNsenseCredential(newKey, id, extra, data)
 	default:
 		data, err := nexuscrypto.Decrypt(oldKey, value)
 		if err != nil {

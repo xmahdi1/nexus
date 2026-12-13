@@ -272,6 +272,7 @@ func init() {
 	register("PUT", "/api/servers/{id}/inventory/policy", "server", "inventory.read inventory.edit inventory.discover secrets.use")
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		register(method, "/api/servers/{id}/inventory/proxmox", "server", "inventory.read inventory.edit inventory.discover secrets.use secrets.rotate")
+		register(method, "/api/servers/{id}/inventory/opnsense", "server", "servers.read inventory.read inventory.edit inventory.discover secrets.use secrets.rotate")
 	}
 	register("GET", "/api/servers/{id}/inventory/relationships", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/history", "server", "inventory.read")

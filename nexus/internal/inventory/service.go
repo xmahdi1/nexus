@@ -60,6 +60,7 @@ type Observation struct {
 	ProxyRoutes                                       []ProxyRoute
 	ProxyCertificates                                 []ProxyCertificate
 	Proxmox                                           proxmoxObservation
+	OPNsense                                          opnsenseObservation
 	Neighbors                                         neighborObservation
 	NginxOK, CaddyOK, NginxTLSOK, CaddyTLSOK          bool
 	ServicesOK                                        bool
@@ -278,6 +279,12 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 						Topology: observation.Proxmox.Topology, Snapshots: observation.Proxmox.Snapshots}
 				}
 			}
+			if observation.OPNsense.Revision != "" {
+				var count int64
+				if err := tx.Model(&opnsenseProfile{}).Where("id=? AND server_id=?", observation.OPNsense.Revision, server).Count(&count).Error; err != nil || count != 1 {
+					observation.OPNsense = opnsenseObservation{Revision: observation.OPNsense.Revision, UnboundDNS: observation.OPNsense.UnboundDNS}
+				}
+			}
 			run.Status = "succeeded"
 			run.Warning = ""
 			var unavailable []string
@@ -341,7 +348,7 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.BlockDevices) > maxBlockDevices || len(obs.Mounts) > maxMounts || len(obs.Resolvers) > maxResolvers ||
 		len(obs.DockerNetworks) > maxDockerObjects || len(obs.DockerVolumes) > maxDockerObjects || len(obs.DockerImages) > maxDockerObjects ||
 		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates ||
-		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows {
+		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+4*maxOPNsenseRows {
 		return errors.New("observation limit exceeded")
 	}
 	seen := map[string]bool{}
@@ -564,6 +571,13 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 	for _, resource := range obs.Proxmox.Resources {
 		if err := put("proxmox_"+resource.ObjectType, resource.key(), resource.label(), resource.source(), resource, func(id string) any {
 			return &proxmoxResourceRow{ResourceID: id, ProxmoxResource: resource}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, fact := range obs.OPNsense.Facts {
+		if err := put(fact.Kind, fact.Key, fact.Name, fact.Source, fact.Details, func(id string) any {
+			return &opnsenseResourceRow{ResourceID: id, OPNsenseResource: fact.Details}
 		}); err != nil {
 			return err
 		}
