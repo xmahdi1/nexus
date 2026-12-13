@@ -14,6 +14,7 @@ test('collection controls save a revision once and discard old-host or revoked r
   const initial = {
     enabled: false,
     passiveNeighbors: false,
+    pfsenseNetwork: false,
     intervalMinutes: 60,
     freshnessMinutes: 15,
     retentionDays: 0,
@@ -80,6 +81,7 @@ test('collection controls save a revision once and discard old-host or revoked r
     assert.equal(state.policy.value.enabled, false);
     state.draft.value.enabled = true;
     state.draft.value.passiveNeighbors = true;
+    state.draft.value.pfsenseNetwork = true;
     state.draft.value.retentionDays = 30;
     const saving = state.save();
     await state.save();
@@ -89,6 +91,7 @@ test('collection controls save a revision once and discard old-host or revoked r
       {
         enabled: true,
         passiveNeighbors: true,
+        pfsenseNetwork: true,
         intervalMinutes: 60,
         freshnessMinutes: 15,
         retentionDays: 30,
@@ -98,6 +101,7 @@ test('collection controls save a revision once and discard old-host or revoked r
     finishSave({ ...initial, ...calls[0][1], revision: 1 });
     await saving;
     assert.equal(state.policy.value.revision, 1);
+    assert.equal(state.draft.value.pfsenseNetwork, true);
     assert.deepEqual(events, [['saved']]);
     deferred = true;
     const loading = state.load();
