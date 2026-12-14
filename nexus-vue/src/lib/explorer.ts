@@ -58,6 +58,10 @@ export const explorerLayers: Record<string, readonly string[]> = {
     'powerdns_appliance',
     'powerdns_zone',
     'powerdns_dns_record',
+    'tailnet',
+    'tailnet_device',
+    'tailnet_client',
+    'tailnet_peer',
     'port',
   ],
   virtualization: [

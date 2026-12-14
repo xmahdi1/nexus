@@ -8,6 +8,7 @@ import InventoryControls from './InventoryControls.vue';
 import ProxmoxInventorySettings from './ProxmoxInventorySettings.vue';
 import OPNsenseInventorySettings from './OPNsenseInventorySettings.vue';
 import DNSApplianceSettings from './DNSApplianceSettings.vue';
+import TailnetInventorySettings from './TailnetInventorySettings.vue';
 const props = defineProps<{ serverId: string }>();
 type Item = {
   id: string;
@@ -218,6 +219,10 @@ function properties(item: Item) {
     powerdns_appliance: ['value'],
     powerdns_zone: ['appliance', 'zone', 'value'],
     powerdns_dns_record: ['zone', 'dnsName', 'recordType', 'value', 'ttl', 'state'],
+    tailnet: ['provider', 'network'],
+    tailnet_device: ['provider', 'addresses', 'status', 'approval', 'tags', 'lastSeen', 'expiresAt'],
+    tailnet_client: ['network', 'addresses', 'status'],
+    tailnet_peer: ['addresses', 'status', 'tags', 'lastSeen'],
     tls_certificate: [
       'engine',
       'host',
@@ -284,6 +289,8 @@ onUnmounted(() => {
     <DNSApplianceSettings :server-id="serverId" provider="pihole" @saved="refresh" />
     <DNSApplianceSettings :server-id="serverId" provider="adguard" @saved="refresh" />
     <DNSApplianceSettings :server-id="serverId" provider="powerdns" @saved="refresh" />
+    <TailnetInventorySettings :server-id="serverId" provider="tailscale" @saved="refresh" />
+    <TailnetInventorySettings :server-id="serverId" provider="headscale" @saved="refresh" />
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <p v-if="!loading && !items.length" class="text-sm">
       No observations yet. An authorized administrator can collect this host's inventory.

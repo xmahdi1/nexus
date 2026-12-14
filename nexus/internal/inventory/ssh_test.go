@@ -109,6 +109,8 @@ func TestSSHAdapterUsesFixedAllowlistedCommandsAndPinnedLoopbackHost(t *testing.
 						io.WriteString(channel, `{"result":3,"arguments":{"leases":[]}}`)
 					case payload.Command == pfsenseFilterCommand:
 						io.WriteString(channel, "pass in quick on vtnet0 inet proto tcp from 192.0.2.0/24 to any port = 443 keep state\n")
+					case payload.Command == tailnetStatusCommand:
+						io.WriteString(channel, tailnetClientFixture)
 					case payload.Command == blockDevicesCommand:
 						fmt.Fprint(channel, `{"blockdevices":[{"kname":"vda1","size":10737418240,"type":"part","maj:min":"254:1","ro":false}]}`)
 					case payload.Command == mountsCommand:
@@ -190,17 +192,21 @@ func TestSSHAdapterUsesFixedAllowlistedCommandsAndPinnedLoopbackHost(t *testing.
 			t.Fatal("missing fixed command")
 		}
 	}
-	if err := service.DB.Create(&Policy{ServerID: "dev", Revision: 1, PFSenseNetwork: true}).Error; err != nil {
+	if err := service.DB.Create(&Policy{ServerID: "dev", Revision: 1, PFSenseNetwork: true, TailnetPeers: true}).Error; err != nil {
 		t.Fatal(err)
 	}
 	observation, err = adapter.Collect(ctx, "dev")
-	if err != nil || observation.PFSenseRevision != 1 || observation.AddressesOK {
-		t.Fatal("pfSense source ran before a host key was saved", observation, err)
+	if err != nil || observation.PFSenseRevision != 1 || observation.AddressesOK ||
+		len(observation.Tailnets) != 1 || observation.Tailnets[0].Root != nil {
+		t.Fatal("an optional source ran before a host key was saved", observation, err)
 	}
 	if command := <-commands; command != pfsenseHostCommand || len(commands) != 0 {
 		t.Fatal("unexpected command before host-key verification", command)
 	}
 	if err := service.DB.Model(&models.Server{}).Where("id='dev'").Update("known_host_key", ssh.FingerprintSHA256(signer.PublicKey())).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DB.Model(&Policy{}).Where("server_id='dev'").Update("tailnet_peers", false).Error; err != nil {
 		t.Fatal(err)
 	}
 	observation, err = adapter.Collect(ctx, "dev")
@@ -247,5 +253,21 @@ func TestSSHAdapterUsesFixedAllowlistedCommandsAndPinnedLoopbackHost(t *testing.
 	}
 	if len(commands) != 0 {
 		t.Fatal("pfSense collection sent extra commands")
+	}
+	if err := service.DB.Model(&Policy{}).Where("server_id='dev'").Update("tailnet_peers", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	obs, err := adapter.Collect(ctx, "dev")
+	if err != nil || len(obs.Tailnets) != 1 || obs.Tailnets[0].Root == nil || len(obs.Tailnets[0].Devices) != 1 {
+		t.Fatal("opt-in tailnet peer collection did not run through SSH", obs.Tailnets, err)
+	}
+	var peerCommands int
+	for len(commands) != 0 {
+		if <-commands == tailnetStatusCommand {
+			peerCommands++
+		}
+	}
+	if peerCommands != 1 {
+		t.Fatal("expected one fixed peer status read", peerCommands)
 	}
 }

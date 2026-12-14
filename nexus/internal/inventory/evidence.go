@@ -95,6 +95,14 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 			link.Evidence.Description = "Nexus reads this PowerDNS appliance through the registered SSH host."
 		case "powerdns_serves_zone", "powerdns_zone_record":
 			link.Evidence.Description = "Configured zone or record reported by PowerDNS Authoritative."
+		case "collects_tailnet_inventory":
+			link.Evidence.Description = "Nexus reads this tailnet through the registered SSH gateway."
+		case "tailnet_reports_device":
+			link.Evidence.Description = "The control plane listed this device. Peer visibility and reachability are unverified."
+		case "reports_tailnet_client":
+			link.Evidence.Description = "Client status reported by this registered host."
+		case "tailnet_client_reports_peer":
+			link.Evidence.Description = "The registered client listed this peer. Reachability is unverified."
 		}
 		run, ok := byRun[link.ServerID+"\x00"+link.LastRunID]
 		if !ok {
@@ -107,7 +115,8 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 			slices.Contains(opnsenseSources[:], link.Source) || slices.Contains(piholeSources[:], link.Source) ||
 			slices.Contains(adguardSources[:], link.Source) || slices.Contains(powerDNSSources[:], link.Source) || link.Source == neighborSource ||
 			link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource || link.Source == pfsenseDNSSource ||
-			link.Source == pfsenseUnboundSource || link.Source == pfsenseKea4Source || link.Source == pfsenseKea6Source || link.Source == pfsenseFilterSource {
+			link.Source == pfsenseUnboundSource || link.Source == pfsenseKea4Source || link.Source == pfsenseKea6Source || link.Source == pfsenseFilterSource ||
+			link.Source == Tailscale.source() || link.Source == Headscale.source() || link.Source == tailnetClientSource {
 			if source, ok := bySource[link.ServerID+"\x00"+run.ID+"\x00"+link.Source]; ok {
 				evidence.SourceStatus = source.Status
 				evidence.CollectedAt = &source.CollectedAt

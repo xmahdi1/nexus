@@ -248,6 +248,13 @@ func rewrapSecret(field secretField, oldKey, newKey []byte, id, extra, value str
 		}
 		defer clear(data)
 		return nexuscrypto.EncryptPowerDNSCredential(newKey, id, extra, data)
+	case "tailnet":
+		data, err := nexuscrypto.DecryptTailnetCredential(oldKey, id, extra, value)
+		if err != nil {
+			return "", err
+		}
+		defer clear(data)
+		return nexuscrypto.EncryptTailnetCredential(newKey, id, extra, data)
 	default:
 		data, err := nexuscrypto.Decrypt(oldKey, value)
 		if err != nil {

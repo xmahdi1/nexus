@@ -187,6 +187,18 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 		text("rule tracker", row.Tracker)
 		text("source selector", row.SourceNetwork)
 		text("destination selector", row.DestinationNetwork)
+	case TailnetResource:
+		text("provider", row.Provider)
+		text("network", row.Network)
+		text("DNS name", row.DNSName)
+		text("status", row.Status)
+		text("approval", row.Approval)
+		for _, tag := range row.Tags {
+			text("tag", tag)
+		}
+		for _, address := range row.Addresses {
+			ip("tailnet address", address)
+		}
 	case DNSResource:
 		appliance := "Pi-hole appliance"
 		switch {
@@ -233,7 +245,8 @@ func searchableKind(kind string) bool {
 		"opnsense_appliance", "opnsense_interface", "opnsense_address", "opnsense_route", "opnsense_dns_record", "opnsense_dhcp_lease", "opnsense_firewall_rule",
 		"pfsense_dns_resolver", "pfsense_dns_record", "pfsense_dhcp_lease", "pfsense_active_rule",
 		"pihole_appliance", "pihole_dns_record", "adguard_appliance", "adguard_dns_rewrite",
-		"powerdns_appliance", "powerdns_zone", "powerdns_dns_record":
+		"powerdns_appliance", "powerdns_zone", "powerdns_dns_record",
+		"tailnet", "tailnet_device", "tailnet_client", "tailnet_peer":
 		return true
 	default:
 		return false

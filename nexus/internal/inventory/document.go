@@ -214,7 +214,9 @@ func renderDocument(report Document) string {
 		"adguard_appliance": "AdGuard Home appliances", "adguard_dns_rewrite": "Configured AdGuard Home DNS rewrites",
 		"powerdns_appliance": "PowerDNS appliances", "powerdns_zone": "PowerDNS authoritative zones",
 		"powerdns_dns_record": "Configured PowerDNS records",
-		"network_neighbor":    "Cached network neighbors",
+		"tailnet":             "Tailnet controllers", "tailnet_device": "Tailnet devices",
+		"tailnet_client": "Registered tailnet clients", "tailnet_peer": "Client-reported peers",
+		"network_neighbor": "Cached network neighbors",
 	}
 	lastKind := ""
 	for _, item := range report.Resources {
@@ -347,6 +349,15 @@ func documentFacts(facts any) string {
 			return v.RecordType + " " + v.Address
 		}
 		parts := []string{v.Direction, v.Family, v.Protocol, v.Interfaces, "from " + v.SourceNetwork + " to " + v.DestinationNetwork}
+		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
+	case TailnetResource:
+		parts := []string{v.Provider, v.Network, v.Status, v.Approval, strings.Join(v.Addresses, ", "), strings.Join(v.Tags, ", ")}
+		if v.LastSeen != nil {
+			parts = append(parts, "last seen "+v.LastSeen.Format(time.RFC3339))
+		}
+		if v.ExpiresAt != nil {
+			parts = append(parts, "expiry "+v.ExpiresAt.Format(time.RFC3339))
+		}
 		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
 	case DNSResource:
 		if v.RecordType == "" {

@@ -79,7 +79,7 @@ func registeredSources(obs Observation) []string {
 		}
 	}
 	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" &&
-		obs.PiHole.Revision == "" && obs.AdGuard.Revision == "" && obs.PowerDNS.Revision == "" {
+		obs.PiHole.Revision == "" && obs.AdGuard.Revision == "" && obs.PowerDNS.Revision == "" && len(obs.Tailnets) == 0 {
 		return base
 	}
 	sources := slices.Clone(base)
@@ -121,6 +121,9 @@ func registeredSources(obs Observation) []string {
 	}
 	if obs.PowerDNS.Revision != "" {
 		sources = append(sources, powerDNSSources[:]...)
+	}
+	for _, tailnet := range obs.Tailnets {
+		sources = append(sources, tailnet.Source)
 	}
 	return sources
 }
@@ -175,6 +178,10 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.AdGuard.Complete[source]
 	case powerDNSZoneSource, powerDNSRecordSource:
 		return obs.PowerDNS.Complete[source]
+	case Tailscale.source(), Headscale.source(), tailnetClientSource:
+		return slices.ContainsFunc(obs.Tailnets, func(tailnet tailnetObservation) bool {
+			return tailnet.Source == source && tailnet.Root != nil
+		})
 	default:
 		return false
 	}
@@ -288,6 +295,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		row.State, row.Zone = row.RecordState, row.ZoneName
 		return row.DNSResource, err
+	case "tailnet", "tailnet_device", "tailnet_client", "tailnet_peer":
+		var row tailnetResourceRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.TailnetResource, err
 	default:
 		return nil, errors.New("unsupported inventory kind")
 	}
@@ -463,6 +474,26 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 	}
 	if err := powerDNSRelationships(run.ServerID, host, obs.PowerDNS, put); err != nil {
 		return err
+	}
+	for _, tailnet := range obs.Tailnets {
+		if tailnet.Root == nil {
+			continue
+		}
+		rootKind, deviceKind := tailnet.kinds()
+		root := resourceID(run.ServerID, rootKind, tailnet.Key)
+		linkKind, deviceLink := "collects_tailnet_inventory", "tailnet_reports_device"
+		if tailnet.Source == tailnetClientSource {
+			linkKind, deviceLink = "reports_tailnet_client", "tailnet_client_reports_peer"
+		}
+		if err := put(host, root, linkKind, tailnet.Source); err != nil {
+			return err
+		}
+		for _, device := range tailnet.Devices {
+			id := resourceID(run.ServerID, deviceKind, tailnet.Key+":"+device.ID)
+			if err := put(root, id, deviceLink, tailnet.Source); err != nil {
+				return err
+			}
+		}
 	}
 	for _, source := range registeredSources(obs) {
 		if collectorAvailable(source, obs) {

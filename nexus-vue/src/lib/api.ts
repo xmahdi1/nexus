@@ -653,6 +653,7 @@ export interface InventoryChange {
 export interface InventoryPolicyInput {
   enabled: boolean;
   passiveNeighbors: boolean;
+  tailnetPeers?: boolean;
   pfsenseNetwork?: boolean;
   pfsenseSources?: {
     dns: boolean;
@@ -833,6 +834,15 @@ export type DNSApplianceInput = Omit<DNSApplianceProfile, 'configured' | 'custom
   password: string;
   username?: string;
 };
+
+export type TailnetProvider = 'tailscale' | 'headscale';
+export type TailnetProfile = ApplianceInventoryProfile & { tailnet: string; clientId: string };
+export type TailnetInput = Pick<TailnetProfile, 'revision'> &
+  Partial<Pick<TailnetProfile, 'address' | 'port' | 'tlsName' | 'tailnet' | 'clientId'>> & {
+    caPem?: string;
+    keepCa?: boolean;
+    credential: string;
+  };
 
 export interface OperationInspection {
   id: string;
@@ -2125,6 +2135,14 @@ export const api = {
       ),
     removeDNSAppliance: (server: string, provider: DNSApplianceProvider, revision: string) =>
       request<DNSApplianceProfile>('DELETE', `/servers/${encodeURIComponent(server)}/inventory/${provider}`, {
+        revision,
+      }),
+    tailnet: (server: string, provider: TailnetProvider) =>
+      request<TailnetProfile>('GET', `/servers/${encodeURIComponent(server)}/inventory/${provider}`),
+    saveTailnet: (server: string, provider: TailnetProvider, input: TailnetInput) =>
+      request<TailnetProfile>('PUT', `/servers/${encodeURIComponent(server)}/inventory/${provider}`, input),
+    removeTailnet: (server: string, provider: TailnetProvider, revision: string) =>
+      request<TailnetProfile>('DELETE', `/servers/${encodeURIComponent(server)}/inventory/${provider}`, {
         revision,
       }),
     explorer: (

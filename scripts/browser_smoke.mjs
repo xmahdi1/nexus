@@ -1749,6 +1749,9 @@ try {
   await ownerPage.getByRole('heading', { name: 'Fixture dev', exact: true }).waitFor();
   const collectionControls = ownerPage.getByRole('region', { name: 'Collection settings', exact: true });
   const passiveNeighbors = collectionControls.getByLabel(/Include addresses already in this host/);
+  const tailnetPeers = collectionControls.getByLabel(/Include peers visible/);
+  assert.equal(await tailnetPeers.isChecked(), false);
+  await tailnetPeers.check();
   const pfSenseNetwork = collectionControls.getByLabel('Collect pfSense interfaces, addresses and routes');
   assert.equal(await pfSenseNetwork.isChecked(), false);
   await pfSenseNetwork.check();
@@ -1772,6 +1775,7 @@ try {
   await collectionControls
     .getByRole('button', { name: 'Save collection settings', exact: true })
     .waitFor({ state: 'visible' });
+  assert.equal(await tailnetPeers.isChecked(), true);
   assert.equal(
     await collectionControls.getByLabel('Freshness (minutes)', { exact: true }).inputValue(),
     '30',
@@ -1846,6 +1850,37 @@ try {
   ownerPage.once('dialog', (dialog) => dialog.accept());
   await disconnectOPNsense.click();
   await disconnectOPNsense.waitFor({ state: 'hidden' });
+  for (const [provider, fields, secret] of [
+    [
+      'Tailscale',
+      { 'Tailnet name or ID': 'lab.example.test', 'OAuth client ID': 'fixture-client' },
+      'OAuth client secret',
+    ],
+    [
+      'Headscale',
+      { 'Headscale IP address': '192.0.2.61', 'Certificate name': 'headscale.example.test' },
+      'Headscale API key',
+    ],
+  ]) {
+    const region = ownerPage.getByRole('region', { name: `${provider} collection`, exact: true });
+    await region.getByRole('button', { name: `${provider} settings`, exact: true }).click();
+    for (const [label, value] of Object.entries(fields)) {
+      await region.getByLabel(label, { exact: true }).fill(value);
+    }
+    const credential = region.getByLabel(secret, { exact: true });
+    await credential.fill('DisposableTailnetBrowserCredential');
+    await region.getByRole('button', { name: `Save ${provider} connection`, exact: true }).click();
+    const disconnect = region.getByRole('button', { name: `Disconnect ${provider}`, exact: true });
+    await disconnect.waitFor();
+    assert.equal(await credential.inputValue(), '');
+    assert.equal(
+      await viewerPage.getByRole('region', { name: `${provider} collection`, exact: true }).count(),
+      0,
+    );
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await disconnect.click();
+    await disconnect.waitFor({ state: 'hidden' });
+  }
   const pihole = ownerPage.getByRole('region', { name: 'Pi-hole collection', exact: true });
   await pihole.getByRole('button', { name: 'Pi-hole settings', exact: true }).click();
   await pihole.getByLabel('Appliance IP address', { exact: true }).fill('192.0.2.58');

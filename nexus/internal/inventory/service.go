@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +65,7 @@ type Observation struct {
 	PiHole                                            dnsApplianceObservation
 	AdGuard                                           dnsApplianceObservation
 	PowerDNS                                          dnsApplianceObservation
+	Tailnets                                          []tailnetObservation
 	Neighbors                                         neighborObservation
 	PFSenseRevision                                   int
 	PFSense                                           pfsenseObservation
@@ -317,6 +319,23 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 					*profile.observation = dnsApplianceObservation{Revision: id}
 				}
 			}
+			for i := range observation.Tailnets {
+				tailnet := &observation.Tailnets[i]
+				if tailnet.Source == tailnetClientSource {
+					if policy.TailnetPeers && policy.Revision == tailnet.PolicyRevision {
+						continue
+					}
+				} else {
+					var count int64
+					if err := tx.Model(&tailnetProfile{}).Where("id=? AND server_id=?", tailnet.Revision, server).Count(&count).Error; err != nil {
+						return err
+					}
+					if count == 1 {
+						continue
+					}
+				}
+				tailnet.Root, tailnet.Devices = nil, nil
+			}
 			run.Status = "succeeded"
 			run.Warning = ""
 			var unavailable []string
@@ -384,7 +403,10 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.OPNsense.FirewallRules) > maxOPNsenseRows ||
 		len(obs.PFSense.Facts) > 4*maxPFSenseRecords+maxResolvers ||
 		len(obs.PiHole.Records) > 2*maxPiHoleRows || len(obs.AdGuard.Records) > maxAdGuardRewrites ||
-		len(obs.PowerDNS.Zones) > maxPowerDNSZones || len(obs.PowerDNS.Records) > maxPowerDNSRecords {
+		len(obs.PowerDNS.Zones) > maxPowerDNSZones || len(obs.PowerDNS.Records) > maxPowerDNSRecords ||
+		len(obs.Tailnets) > 3 || slices.ContainsFunc(obs.Tailnets, func(tailnet tailnetObservation) bool {
+		return len(tailnet.Devices) > maxTailnetDevices
+	}) {
 		return errors.New("observation limit exceeded")
 	}
 	seen := map[string]bool{}
@@ -444,6 +466,24 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 	}
 	if err := put("host", "registered-host", obs.Host.Hostname, "ssh", obs.Host, func(id string) any { return &hostRow{ResourceID: id, Host: obs.Host} }); err != nil {
 		return err
+	}
+	for _, tailnet := range obs.Tailnets {
+		if tailnet.Root == nil {
+			continue
+		}
+		rootKind, deviceKind := tailnet.kinds()
+		if err := put(rootKind, tailnet.Key, tailnet.Name, tailnet.Source, *tailnet.Root, func(id string) any {
+			return &tailnetResourceRow{ResourceID: id, TailnetResource: *tailnet.Root}
+		}); err != nil {
+			return err
+		}
+		for _, device := range tailnet.Devices {
+			if err := put(deviceKind, tailnet.Key+":"+device.ID, device.Name, tailnet.Source, device.Details, func(id string) any {
+				return &tailnetResourceRow{ResourceID: id, TailnetResource: device.Details}
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	for _, container := range obs.Containers {
 		c := container

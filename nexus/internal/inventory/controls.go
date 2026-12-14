@@ -23,6 +23,7 @@ type Policy struct {
 	ActorID          string         `json:"actorId"`
 	Enabled          bool           `json:"enabled"`
 	PassiveNeighbors bool           `json:"passiveNeighbors"`
+	TailnetPeers     bool           `json:"tailnetPeers"`
 	PFSenseNetwork   bool           `gorm:"column:pfsense_network" json:"pfsenseNetwork"`
 	PFSenseSources   PFSenseSources `gorm:"embedded;embeddedPrefix:pfsense_" json:"pfsenseSources"`
 	IntervalMinutes  int            `json:"intervalMinutes"`
@@ -42,6 +43,7 @@ func (Policy) TableName() string { return "inventory_policies" }
 type PolicyInput struct {
 	Enabled          bool            `json:"enabled"`
 	PassiveNeighbors *bool           `json:"passiveNeighbors"`
+	TailnetPeers     *bool           `json:"tailnetPeers"`
 	PFSenseNetwork   *bool           `json:"pfsenseNetwork"`
 	PFSenseSources   *PFSenseSources `json:"pfsenseSources"`
 	IntervalMinutes  int             `json:"intervalMinutes"`
@@ -129,11 +131,14 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 		if err != nil {
 			return err
 		}
-		result = Policy{ServerID: server, ActorID: access.User.ID, Enabled: input.Enabled, PassiveNeighbors: old.PassiveNeighbors, IntervalMinutes: input.IntervalMinutes,
+		result = Policy{ServerID: server, ActorID: access.User.ID, Enabled: input.Enabled, PassiveNeighbors: old.PassiveNeighbors, TailnetPeers: old.TailnetPeers, IntervalMinutes: input.IntervalMinutes,
 			FreshnessMinutes: input.FreshnessMinutes, RetentionDays: input.RetentionDays, Revision: old.Revision + 1,
 			PFSenseNetwork: old.PFSenseNetwork, PFSenseSources: old.PFSenseSources, UpdatedAt: time.Now().UTC()}
 		if input.PassiveNeighbors != nil {
 			result.PassiveNeighbors = *input.PassiveNeighbors
+		}
+		if input.TailnetPeers != nil {
+			result.TailnetPeers = *input.TailnetPeers
 		}
 		if input.PFSenseNetwork != nil {
 			result.PFSenseNetwork = *input.PFSenseNetwork
@@ -167,6 +172,9 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 		}
 		if old.PassiveNeighbors && !result.PassiveNeighbors || !old.PFSenseNetwork && result.PFSenseNetwork {
 			staleSources = append(staleSources, neighborSource)
+		}
+		if old.TailnetPeers && !result.TailnetPeers {
+			staleSources = append(staleSources, tailnetClientSource)
 		}
 		if len(staleSources) != 0 {
 			for _, model := range []any{&Resource{}, &Relationship{}} {

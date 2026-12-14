@@ -79,6 +79,14 @@ func contextRoot(kind string) (string, []documentContextRule) {
 		return "Address and alias records configured in this zone.", []documentContextRule{
 			{"powerdns_zone_record", "powerdns_zone", "powerdns_dns_record", []string{powerDNSRecordSource}},
 		}
+	case "tailnet":
+		return "Devices listed by this control plane.", []documentContextRule{
+			{"tailnet_reports_device", "tailnet", "tailnet_device", []string{Tailscale.source(), Headscale.source()}},
+		}
+	case "tailnet_client":
+		return "Peers visible to this registered client. Reachability is unverified.", []documentContextRule{
+			{"tailnet_client_reports_peer", "tailnet_client", "tailnet_peer", []string{tailnetClientSource}},
+		}
 	}
 	return "", nil
 }

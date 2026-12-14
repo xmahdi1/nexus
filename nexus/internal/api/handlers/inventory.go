@@ -344,6 +344,54 @@ func (h *InventoryHandler) PowerDNS(w http.ResponseWriter, r *http.Request) {
 	h.dnsAppliance(w, r, inventory.PowerDNSAuthoritative, "PowerDNS", "API key and zone names")
 }
 
+func (h *InventoryHandler) Tailscale(w http.ResponseWriter, r *http.Request) {
+	h.tailnet(w, r, inventory.Tailscale)
+}
+
+func (h *InventoryHandler) Headscale(w http.ResponseWriter, r *http.Request) {
+	h.tailnet(w, r, inventory.Headscale)
+}
+
+func (h *InventoryHandler) tailnet(w http.ResponseWriter, r *http.Request, provider inventory.TailnetProvider) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {
+		writeErr(w, "Inventory is disabled.", "feature_disabled", 404)
+		return
+	}
+	access, _ := auth.FromContext(r.Context())
+	server := chi.URLParam(r, "id")
+	var result inventory.TailnetProfileView
+	var err error
+	if r.Method == http.MethodGet {
+		result, err = h.service.TailnetProfile(access, server, provider)
+	} else {
+		var input inventory.TailnetSettings
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+			writeErr(w, "Invalid tailnet settings.", "bad_request", 400)
+			return
+		}
+		var edit *inventory.TailnetSettings
+		if r.Method == http.MethodPut {
+			edit = &input
+		}
+		result, err = h.service.ChangeTailnet(access, server, provider, edit, h.key, input.Revision)
+	}
+	switch {
+	case errors.Is(err, authorization.ErrDenied) || !access.AuthorizedNow():
+		writeErr(w, "Tailnet configuration access is required.", "forbidden", 403)
+	case errors.Is(err, inventory.ErrTailnetSettings):
+		writeErr(w, "Check the tailnet connection and credentials.", "bad_request", 400)
+	case errors.Is(err, inventory.ErrTailnetChanged):
+		writeErr(w, "Tailnet settings changed. Reload them before saving.", "stale", 409)
+	case err != nil:
+		writeErr(w, "Tailnet settings are unavailable.", "inventory_unavailable", 503)
+	default:
+		writeJSON(w, result, 200)
+	}
+}
+
 func (h *InventoryHandler) dnsAppliance(w http.ResponseWriter, r *http.Request, provider inventory.DNSAppliance, name, credentialLabel string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !features.Enabled(h.service.DB, features.Inventory, h.enabled) {

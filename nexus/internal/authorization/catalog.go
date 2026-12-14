@@ -276,6 +276,8 @@ func init() {
 		register(method, "/api/servers/{id}/inventory/pihole", "server", "servers.read inventory.read inventory.edit inventory.discover secrets.use secrets.rotate")
 		register(method, "/api/servers/{id}/inventory/adguard", "server", "servers.read inventory.read inventory.edit inventory.discover secrets.use secrets.rotate")
 		register(method, "/api/servers/{id}/inventory/powerdns", "server", "servers.read inventory.read inventory.edit inventory.discover secrets.use secrets.rotate")
+		register(method, "/api/servers/{id}/inventory/tailscale", "server", "servers.read inventory.read inventory.edit inventory.discover secrets.use secrets.rotate")
+		register(method, "/api/servers/{id}/inventory/headscale", "server", "servers.read inventory.read inventory.edit inventory.discover secrets.use secrets.rotate")
 	}
 	register("GET", "/api/servers/{id}/inventory/relationships", "server", "inventory.read")
 	register("GET", "/api/servers/{id}/inventory/history", "server", "inventory.read")

@@ -113,6 +113,19 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 		VALUES('powerdns-fixture','fixture','192.0.2.13',443,'powerdns.example.test','',?,?)`, sealedPowerDNS, selectedZones).Error; err != nil {
 		t.Fatal(err)
 	}
+	tailnetSecret := []byte("DisposableTailnetFixtureSecret")
+	defer clear(tailnetSecret)
+	const tailnetID, tailnetBinding = "tailscale-fixture", "fixture:tailscale"
+	sealedTailnet, err := nexuscrypto.EncryptTailnetCredential(key, tailnetID, tailnetBinding, tailnetSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Exec(`INSERT INTO tailnet_inventory_profiles
+		(id,server_id,provider,address,port,tls_name,ca_pem,tailnet,client_id,credential_enc)
+		VALUES(?,'fixture','tailscale','api.tailscale.com',443,'api.tailscale.com','','lab.example.test','fixture-client',?)`,
+		tailnetID, sealedTailnet).Error; err != nil {
+		t.Fatal(err)
+	}
 	// Snapshot complete public rows, including provenance and history. The real
 	// rotation copies SQLite/WAL state; this must not be reconstructed from models.
 	queries := []string{
@@ -200,6 +213,15 @@ func TestOfflineRotationPreservesInventoryAndInteractiveIdentity(t *testing.T) {
 	defer clear(powerDNSPlain)
 	if err != nil || !bytes.Equal(powerDNSPlain, powerDNSKey) || rotatedPowerDNS == sealedPowerDNS {
 		t.Fatal("PowerDNS credential did not survive rotation", err)
+	}
+	var rotatedTailnet string
+	if err := rotated.Raw("SELECT credential_enc FROM tailnet_inventory_profiles WHERE id=?", tailnetID).Scan(&rotatedTailnet).Error; err != nil {
+		t.Fatal(err)
+	}
+	tailnetPlain, err := nexuscrypto.DecryptTailnetCredential(next, tailnetID, tailnetBinding, rotatedTailnet)
+	defer clear(tailnetPlain)
+	if err != nil || !bytes.Equal(tailnetPlain, tailnetSecret) || rotatedTailnet == sealedTailnet {
+		t.Fatal("tailnet credential did not survive rotation", err)
 	}
 	for i, query := range queries {
 		if !reflect.DeepEqual(before[i], read(rotated, query)) || !reflect.DeepEqual(before[i], read(database, query)) {

@@ -14,6 +14,7 @@ test('collection controls save a revision once and discard old-host or revoked r
   const initial = {
     enabled: false,
     passiveNeighbors: false,
+    tailnetPeers: false,
     pfsenseNetwork: false,
     pfsenseSources: { dns: false, unbound: false, keaIpv4: false, keaIpv6: false, filter: false },
     intervalMinutes: 60,
@@ -82,6 +83,7 @@ test('collection controls save a revision once and discard old-host or revoked r
     assert.equal(state.policy.value.enabled, false);
     state.draft.value.enabled = true;
     state.draft.value.passiveNeighbors = true;
+    state.draft.value.tailnetPeers = true;
     state.draft.value.pfsenseNetwork = true;
     state.draft.value.pfsenseSources = { ...state.draft.value.pfsenseSources, filter: true };
     state.draft.value.retentionDays = 30;
@@ -93,6 +95,7 @@ test('collection controls save a revision once and discard old-host or revoked r
       {
         enabled: true,
         passiveNeighbors: true,
+        tailnetPeers: true,
         pfsenseNetwork: true,
         pfsenseSources: { dns: false, unbound: false, keaIpv4: false, keaIpv6: false, filter: true },
         intervalMinutes: 60,

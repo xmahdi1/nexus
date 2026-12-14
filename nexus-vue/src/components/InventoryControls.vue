@@ -34,6 +34,7 @@ function accept(result: InventoryPolicy) {
   draft.value = {
     enabled: result.enabled,
     passiveNeighbors: result.passiveNeighbors,
+    tailnetPeers: result.tailnetPeers ?? false,
     pfsenseNetwork: result.pfsenseNetwork,
     pfsenseSources: result.pfsenseSources ?? {
       dns: false,
@@ -111,6 +112,10 @@ onUnmounted(() => {
         <label class="flex items-center gap-2 text-sm"
           ><input v-model="draft.enabled" type="checkbox" />Schedule read-only collection for this host</label
         >
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="draft.tailnetPeers" type="checkbox" /> Include peers visible to this host's
+          Tailscale client
+        </label>
         <label class="flex items-center gap-2 text-sm">
           <input v-model="draft.pfsenseNetwork" type="checkbox" />
           Collect pfSense interfaces, addresses and routes

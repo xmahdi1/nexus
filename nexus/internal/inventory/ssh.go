@@ -146,6 +146,17 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	if a.DB.WithContext(ctx).Table(powerDNSProfileTable).Take(&powerDNS, "server_id=?", serverID).Error == nil {
 		obs.PowerDNS.Revision = powerDNS.ID
 	}
+	var tailnetProfiles []tailnetProfile
+	if err := a.DB.WithContext(ctx).Where("server_id=?", serverID).Order("provider").Find(&tailnetProfiles).Error; err != nil {
+		return obs, err
+	}
+	for _, profile := range tailnetProfiles {
+		obs.Tailnets = append(obs.Tailnets, profile.observation())
+	}
+	peerIndex := len(obs.Tailnets)
+	if policy.TailnetPeers {
+		obs.Tailnets = append(obs.Tailnets, tailnetObservation{Source: tailnetClientSource, PolicyRevision: policy.Revision})
+	}
 	// Each approved appliance has independent requests. Share the time budget
 	// so a slow appliance does not delay the rest of the host observation.
 	subctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -188,6 +199,24 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 			appliances.Go(func() {
 				defer clear(credential)
 				obs.PowerDNS = collectPowerDNS(subctx, powerDNS, credential, client.DialContext)
+			})
+		}
+	}
+	if server.KnownHostKey != "" {
+		for index, profile := range tailnetProfiles {
+			credential, err := nexuscrypto.DecryptTailnetCredential(a.Key, profile.ID, profile.binding(), profile.CredentialEnc)
+			if err == nil {
+				appliances.Go(func() {
+					defer clear(credential)
+					obs.Tailnets[index] = collectTailnet(subctx, profile, credential, client.DialContext)
+				})
+			}
+		}
+		if policy.TailnetPeers {
+			appliances.Go(func() {
+				if raw, err := run(subctx, client, tailnetStatusCommand); err == nil {
+					obs.Tailnets[peerIndex] = collectTailnetClient(raw, policy.Revision)
+				}
 			})
 		}
 	}
