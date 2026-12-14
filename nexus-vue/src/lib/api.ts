@@ -654,6 +654,13 @@ export interface InventoryPolicyInput {
   enabled: boolean;
   passiveNeighbors: boolean;
   pfsenseNetwork?: boolean;
+  pfsenseSources?: {
+    dns: boolean;
+    unbound: boolean;
+    keaIpv4: boolean;
+    keaIpv6: boolean;
+    filter: boolean;
+  };
   intervalMinutes: number;
   freshnessMinutes: number;
   retentionDays: number;
@@ -807,6 +814,7 @@ export type OPNsenseInventoryProfile = ApplianceInventoryProfile & {
   keaIpv4: boolean;
   keaIpv6: boolean;
   firewallRules: boolean;
+  dnsmasqDhcp: boolean;
 };
 
 export type OPNsenseInventoryInput = Omit<OPNsenseInventoryProfile, 'configured' | 'customCa'> & {

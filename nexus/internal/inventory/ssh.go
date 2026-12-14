@@ -97,6 +97,7 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	hostCommand := `printf '%s\n' "$(hostname)" "$(uname -r)" "$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | head -c 512)"`
 	if policy.PFSenseNetwork {
 		obs.PFSenseRevision = policy.Revision
+		obs.PFSense.Options = policy.PFSenseSources
 		hostCommand = pfsenseHostCommand
 	}
 	key, err := nexuscrypto.Decrypt(a.Key, server.PrivateKeyEnc)
@@ -123,9 +124,12 @@ func (a *SSHAdapter) Collect(ctx context.Context, serverID string) (Observation,
 	obs.HostOK = obs.Host.Hostname != "" && obs.Host.Kernel != ""
 	if policy.PFSenseNetwork {
 		if server.KnownHostKey != "" {
-			collectPFSenseNetwork(ctx, &obs, func(ctx context.Context, command string) (string, error) {
+			read := func(ctx context.Context, command string) (string, error) {
 				return run(ctx, client, command)
-			})
+			}
+			if collectPFSenseNetwork(ctx, &obs, read) {
+				collectPFSenseAppliance(ctx, &obs.PFSense, read)
+			}
 		}
 	} else {
 		collectLinuxHost(ctx, client, policy, &obs)

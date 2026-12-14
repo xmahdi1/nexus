@@ -164,8 +164,14 @@ function properties(item: Item) {
   if (item.kind === 'opnsense_dhcp_lease' && typeof d.leaseExpiresAt === 'string') {
     return `${d.recordType} · Expiry ${new Date(d.leaseExpiresAt).toLocaleString()}`;
   }
+  if (item.kind === 'opnsense_dhcp_lease') {
+    return [d.recordType, d.state].filter(Boolean).join(' · ');
+  }
   if (item.kind === 'opnsense_firewall_rule') {
     return [d.enabled ? 'Enabled' : 'Disabled', d.direction, d.family, d.protocol].join(' · ');
+  }
+  if (item.kind === 'pfsense_dhcp_lease' && typeof d.expiresAt === 'string') {
+    return `${d.recordType} · Expiry ${new Date(d.expiresAt).toLocaleString()}`;
   }
   const fields: Record<string, string[]> = {
     host: ['hostname', 'os', 'kernel'],
@@ -195,6 +201,16 @@ function properties(item: Item) {
     opnsense_address: ['appliance', 'device', 'address'],
     opnsense_route: ['appliance', 'destination', 'gateway', 'device'],
     opnsense_dns_record: ['appliance', 'dnsName', 'recordType', 'address'],
+    pfsense_dns_resolver: ['priority'],
+    pfsense_dns_record: ['recordType', 'address'],
+    pfsense_active_rule: [
+      'direction',
+      'family',
+      'protocol',
+      'interfaces',
+      'sourceNetwork',
+      'destinationNetwork',
+    ],
     pihole_appliance: ['value'],
     pihole_dns_record: ['appliance', 'dnsName', 'recordType', 'value', 'ttl'],
     adguard_appliance: ['value', 'state'],

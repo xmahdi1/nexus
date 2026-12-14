@@ -35,6 +35,13 @@ function accept(result: InventoryPolicy) {
     enabled: result.enabled,
     passiveNeighbors: result.passiveNeighbors,
     pfsenseNetwork: result.pfsenseNetwork,
+    pfsenseSources: result.pfsenseSources ?? {
+      dns: false,
+      unbound: false,
+      keaIpv4: false,
+      keaIpv6: false,
+      filter: false,
+    },
     intervalMinutes: result.intervalMinutes,
     freshnessMinutes: result.freshnessMinutes,
     retentionDays: result.retentionDays,
@@ -108,6 +115,24 @@ onUnmounted(() => {
           <input v-model="draft.pfsenseNetwork" type="checkbox" />
           Collect pfSense interfaces, addresses and routes
         </label>
+        <div v-if="draft.pfsenseNetwork && draft.pfsenseSources" class="grid gap-2 md:grid-cols-2">
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="draft.pfsenseSources.dns" type="checkbox" /> Include configured resolvers
+          </label>
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="draft.pfsenseSources.unbound" type="checkbox" /> Include generated Unbound records
+          </label>
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="draft.pfsenseSources.keaIpv4" type="checkbox" /> Include Kea DHCPv4 leases
+          </label>
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="draft.pfsenseSources.keaIpv6" type="checkbox" /> Include Kea DHCPv6 leases
+          </label>
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="draft.pfsenseSources.filter" type="checkbox" /> Include top-level active firewall
+            rules
+          </label>
+        </div>
         <label v-if="!draft.pfsenseNetwork" class="flex items-center gap-2 text-sm">
           <input v-model="draft.passiveNeighbors" type="checkbox" />
           Include addresses already in this host’s network neighbor cache

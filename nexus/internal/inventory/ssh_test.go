@@ -99,6 +99,16 @@ func TestSSHAdapterUsesFixedAllowlistedCommandsAndPinnedLoopbackHost(t *testing.
 						io.WriteString(channel, pfsenseFixtureRoutes4)
 					case payload.Command == pfsenseRoutes6Command:
 						io.WriteString(channel, pfsenseFixtureRoutes6)
+					case payload.Command == pfsenseDNSCommand:
+						io.WriteString(channel, "192.0.2.53\n2001:db8::53\n")
+					case payload.Command == pfsenseUnboundCommand:
+						io.WriteString(channel, "local-data: \"media.example.test. A 192.0.2.20\"\n")
+					case payload.Command == pfsenseKea4Command:
+						io.WriteString(channel, `{"result":3,"arguments":{"leases":[]}}`)
+					case payload.Command == pfsenseKea6Command:
+						io.WriteString(channel, `{"result":3,"arguments":{"leases":[]}}`)
+					case payload.Command == pfsenseFilterCommand:
+						io.WriteString(channel, "pass in quick on vtnet0 inet proto tcp from 192.0.2.0/24 to any port = 443 keep state\n")
 					case payload.Command == blockDevicesCommand:
 						fmt.Fprint(channel, `{"blockdevices":[{"kname":"vda1","size":10737418240,"type":"part","maj:min":"254:1","ro":false}]}`)
 					case payload.Command == mountsCommand:
@@ -202,6 +212,30 @@ func TestSSHAdapterUsesFixedAllowlistedCommandsAndPinnedLoopbackHost(t *testing.
 		t.Fatal("expected host metadata before the appliance check")
 	}
 	for _, expected := range []string{pfsenseIdentityCommand, pfsenseAddressCommand, pfsenseRoutes4Command, pfsenseRoutes6Command} {
+		select {
+		case command := <-commands:
+			if command != expected {
+				t.Fatalf("expected %q, got %q", expected, command)
+			}
+		case <-ctx.Done():
+			t.Fatal("missing fixed pfSense diagnostic command")
+		}
+	}
+	if len(commands) != 0 {
+		t.Fatal("pfSense collection sent extra commands")
+	}
+	if err := service.DB.Model(&Policy{}).Where("server_id='dev'").Updates(map[string]any{
+		"pfsense_dns": true, "pfsense_unbound": true, "pfsense_kea_ipv4": true, "pfsense_kea_ipv6": true, "pfsense_filter": true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	observation, err = adapter.Collect(ctx, "dev")
+	if err != nil || len(observation.PFSense.Facts) != 4 || !observation.PFSense.Complete[pfsenseFilterSource] || !observation.PFSense.Complete[pfsenseUnboundSource] ||
+		!observation.PFSense.Complete[pfsenseKea4Source] || !observation.PFSense.Complete[pfsenseKea6Source] {
+		t.Fatal("opt-in pfSense diagnostics did not complete", observation.PFSense, err)
+	}
+	for _, expected := range []string{pfsenseHostCommand, pfsenseIdentityCommand, pfsenseAddressCommand, pfsenseRoutes4Command, pfsenseRoutes6Command,
+		pfsenseDNSCommand, pfsenseUnboundCommand, pfsenseKea4Command, pfsenseKea6Command, pfsenseFilterCommand} {
 		select {
 		case command := <-commands:
 			if command != expected {

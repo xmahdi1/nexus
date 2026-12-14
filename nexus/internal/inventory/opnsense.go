@@ -25,9 +25,10 @@ const (
 )
 
 var (
-	opnsenseSources = [...]string{opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source, opnsenseFirewallSource}
-	opnsenseDevice  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
-	bsdLinkName     = regexp.MustCompile(`^link#[0-9]{1,10}$`)
+	opnsenseSources = [...]string{opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source,
+		opnsenseFirewallSource, opnsenseDnsmasqSource}
+	opnsenseDevice = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
+	bsdLinkName    = regexp.MustCompile(`^link#[0-9]{1,10}$`)
 )
 
 type OPNsenseResource struct {
@@ -60,6 +61,7 @@ type opnsenseObservation struct {
 	UnboundDNS          bool
 	KeaIPv4, KeaIPv6    bool
 	FirewallEnabled     bool
+	DnsmasqDHCP         bool
 	Facts               []opnsenseFact
 	FirewallRules       []OPNsenseFirewallRule
 	Complete            map[string]bool
@@ -67,7 +69,7 @@ type opnsenseObservation struct {
 
 func (profile opnsenseProfile) observation() opnsenseObservation {
 	return opnsenseObservation{Revision: profile.ID, Appliance: profile.applianceKey(), UnboundDNS: profile.UnboundDNS,
-		KeaIPv4: profile.KeaIPv4, KeaIPv6: profile.KeaIPv6, FirewallEnabled: profile.FirewallRules}
+		KeaIPv4: profile.KeaIPv4, KeaIPv6: profile.KeaIPv6, FirewallEnabled: profile.FirewallRules, DnsmasqDHCP: profile.DnsmasqDHCP}
 }
 
 func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []byte, dial func(context.Context, string, string) (net.Conn, error)) opnsenseObservation {
@@ -168,7 +170,8 @@ func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []
 		authenticatedResponse = true
 		obs.Complete[family.source] = true
 		for _, lease := range leases {
-			add("opnsense_dhcp_lease", lease.RecordType+":"+lease.Address, lease.Address, family.source, lease)
+			add("opnsense_dhcp_lease", lease.RecordType+":"+lease.Address, lease.Address, family.source,
+				OPNsenseResource{Address: lease.Address, RecordType: lease.RecordType, LeaseExpiresAt: &lease.ExpiresAt})
 		}
 	}
 	if profile.FirewallRules && read(opnsenseFirewallPath, func(data []byte, contentType string) bool {
@@ -182,6 +185,18 @@ func collectOPNsense(ctx context.Context, profile opnsenseProfile, credential []
 	}) {
 		authenticatedResponse = true
 		obs.Complete[opnsenseFirewallSource] = true
+	}
+	if profile.DnsmasqDHCP {
+		var grid opnsenseDnsmasqGrid
+		if readJSON("/api/dnsmasq/leases/search", &grid) {
+			if leases, valid := grid.active(time.Now(), containsCredential); valid {
+				authenticatedResponse = true
+				obs.Complete[opnsenseDnsmasqSource] = true
+				for _, lease := range leases {
+					add("opnsense_dhcp_lease", "dnsmasq:"+lease.Address, lease.Address, opnsenseDnsmasqSource, lease)
+				}
+			}
+		}
 	}
 	if authenticatedResponse {
 		obs.Complete[opnsenseApplianceSource] = true

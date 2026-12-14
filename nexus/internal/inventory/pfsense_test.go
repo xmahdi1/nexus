@@ -74,7 +74,8 @@ func TestPFSenseParsesNumericObservations(t *testing.T) {
 func TestPFSenseInventoryReportsAndPreservesIncompleteSources(t *testing.T) {
 	const actor = authorization.LegacyPrincipal
 	s := fixture(t)
-	p := Policy{ServerID: "dev", ActorID: actor, PFSenseNetwork: true, Revision: 1, IntervalMinutes: 60, FreshnessMinutes: 15}
+	p := Policy{ServerID: "dev", ActorID: actor, PFSenseNetwork: true, PFSenseSources: PFSenseSources{Unbound: true, Filter: true},
+		Revision: 1, IntervalMinutes: 60, FreshnessMinutes: 15}
 	if err := s.DB.Create(&p).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestPFSenseInventoryReportsAndPreservesIncompleteSources(t *testing.T) {
 	stage := 0
 	s.Adapter = adapterFunc(func(ctx context.Context, _ string) (Observation, error) {
 		obs := Observation{Host: Host{Hostname: "fixture-fw", Kernel: "16.0-CURRENT"}, HostOK: true, PFSenseRevision: 1}
-		collectPFSenseNetwork(ctx, &obs, func(_ context.Context, command string) (string, error) {
+		read := func(_ context.Context, command string) (string, error) {
 			switch command {
 			case pfsenseIdentityCommand:
 				return "2.9.2-RELEASE\n", nil
@@ -95,11 +96,22 @@ func TestPFSenseInventoryReportsAndPreservesIncompleteSources(t *testing.T) {
 					return "", errors.New("fixture permission denied")
 				}
 				return pfsenseFixtureRoutes6, nil
+			case pfsenseUnboundCommand:
+				return "local-data: \"media.example.test. A 192.0.2.20\"\n", nil
+			case pfsenseFilterCommand:
+				if stage == 1 {
+					return "", errors.New("fixture PF device unavailable")
+				}
+				return "block drop in inet all label \"private rule name\" ridentifier 1000000103\n", nil
 			default:
 				t.Fatal("unexpected command", command)
 				return "", nil
 			}
-		})
+		}
+		if collectPFSenseNetwork(ctx, &obs, read) {
+			obs.PFSense.Options = p.PFSenseSources
+			collectPFSenseAppliance(ctx, &obs.PFSense, read)
+		}
 		if stage == 2 {
 			if err := s.DB.Model(&Policy{}).Where("server_id='dev'").Update("revision", 2).Error; err != nil {
 				t.Fatal(err)
@@ -120,10 +132,16 @@ func TestPFSenseInventoryReportsAndPreservesIncompleteSources(t *testing.T) {
 		return snapshot
 	}
 	snapshot := refresh("succeeded")
-	if len(snapshot.Sources) != 4 || !slices.ContainsFunc(snapshot.Sources, func(row SourceResult) bool {
+	if len(snapshot.Sources) != 6 || !slices.ContainsFunc(snapshot.Sources, func(row SourceResult) bool {
 		return row.Source == pfsenseRoutes6Source && row.Status == "ok"
 	}) {
 		t.Fatal("incorrect collector coverage", snapshot.Sources)
+	}
+	host := resourceID("dev", "host", "registered-host")
+	mapped, err := s.InfrastructureMap(ctx, actor, "dev", host, MapOptions{Depth: 3, Report: true})
+	if err != nil || !strings.Contains(mapped.Markdown, "media.example.test") ||
+		!strings.Contains(mapped.Markdown, "Rule 1") || strings.Contains(mapped.Markdown, "private rule name") {
+		t.Fatal("appliance report is missing typed facts or leaking a private label", err)
 	}
 	root := resourceID("dev", "interface", "vtnet0")
 	impact, err := s.Impact(ctx, actor, "dev", root, "", 25)
@@ -137,12 +155,14 @@ func TestPFSenseInventoryReportsAndPreservesIncompleteSources(t *testing.T) {
 			return item.Resource.Source == source && item.Resource.DataState == want
 		})
 	}
-	if !state(pfsenseRoutes6Source, "stale") || !state(pfsenseRoutes4Source, "fresh") {
-		t.Fatal("denied IPv6 read changed IPv4 freshness")
+	if !state(pfsenseRoutes6Source, "stale") || !state(pfsenseRoutes4Source, "fresh") ||
+		!state(pfsenseFilterSource, "stale") || !state(pfsenseUnboundSource, "fresh") {
+		t.Fatal("a denied read changed a sibling source's freshness")
 	}
 	stage = 2
 	snapshot = refresh("partial")
-	if state(pfsenseRoutes6Source, "fresh") || state(pfsenseRoutes4Source, "fresh") || state(pfsenseAddressSource, "fresh") {
+	if state(pfsenseRoutes6Source, "fresh") || state(pfsenseRoutes4Source, "fresh") ||
+		state(pfsenseAddressSource, "fresh") || state(pfsenseUnboundSource, "fresh") || state(pfsenseFilterSource, "fresh") {
 		t.Fatal("collection published after the policy revision changed")
 	}
 }

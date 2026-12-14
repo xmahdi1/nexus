@@ -74,9 +74,15 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 		case "opnsense_configures_dns":
 			link.Evidence.Description = "Configured Unbound address override. DNS responses were not queried."
 		case "opnsense_reports_dhcp_lease":
-			link.Evidence.Description = "Lease reported by Kea. Client identity and reachability are unverified."
+			link.Evidence.Description = "Lease reported by the configured DHCP source. Client identity and reachability are unverified."
 		case "opnsense_has_configured_rule":
 			link.Evidence.Description = "Configured OPNsense firewall rule. The running packet filter is unverified."
+		case "pfsense_configured_resolver":
+			link.Evidence.Description = "Configured resolver from the pfSense host. DNS responses were not queried."
+		case "pfsense_reports_lease":
+			link.Evidence.Description = "Lease reported by Kea. Client identity and reachability are unverified."
+		case "pfsense_loaded_filter_rule":
+			link.Evidence.Description = "Top-level rule reported by the running packet filter. Reachability is unverified."
 		case "collects_pihole_inventory":
 			link.Evidence.Description = "Nexus reads this Pi-hole through the registered SSH host."
 		case "pihole_configures_dns", "pihole_alias_target":
@@ -100,7 +106,8 @@ func relationshipEvidence(tx *gorm.DB, links []Relationship) error {
 		if slices.Contains(collectorSources[:], link.Source) || slices.Contains(pfsenseCollectorSources[:], link.Source) || slices.Contains(proxmoxSources[:], link.Source) ||
 			slices.Contains(opnsenseSources[:], link.Source) || slices.Contains(piholeSources[:], link.Source) ||
 			slices.Contains(adguardSources[:], link.Source) || slices.Contains(powerDNSSources[:], link.Source) || link.Source == neighborSource ||
-			link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource {
+			link.Source == proxmoxTopologySource || link.Source == proxmoxSnapshotSource || link.Source == pfsenseDNSSource ||
+			link.Source == pfsenseUnboundSource || link.Source == pfsenseKea4Source || link.Source == pfsenseKea6Source || link.Source == pfsenseFilterSource {
 			if source, ok := bySource[link.ServerID+"\x00"+run.ID+"\x00"+link.Source]; ok {
 				evidence.SourceStatus = source.Status
 				evidence.CollectedAt = &source.CollectedAt

@@ -66,6 +66,7 @@ type Observation struct {
 	PowerDNS                                          dnsApplianceObservation
 	Neighbors                                         neighborObservation
 	PFSenseRevision                                   int
+	PFSense                                           pfsenseObservation
 	NginxOK, CaddyOK, NginxTLSOK, CaddyTLSOK          bool
 	ServicesOK                                        bool
 	HostOK, DockerOK, SocketsOK                       bool
@@ -282,6 +283,7 @@ func (s *Service) discover(ctx context.Context, actor, server, trigger string, g
 				observation.AddressesOK, observation.Routes4OK, observation.Routes6OK = false, false, false
 				if isPFSense {
 					observation.Host.OS = ""
+					observation.PFSense.Facts, observation.PFSense.Complete = nil, nil
 				}
 			}
 			if observation.Proxmox.Profile != "" {
@@ -378,8 +380,9 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 		len(obs.BlockDevices) > maxBlockDevices || len(obs.Mounts) > maxMounts || len(obs.Resolvers) > maxResolvers ||
 		len(obs.DockerNetworks) > maxDockerObjects || len(obs.DockerVolumes) > maxDockerObjects || len(obs.DockerImages) > maxDockerObjects ||
 		len(obs.ProxyRoutes) > 2*maxProxyRoutes || len(obs.ProxyCertificates) > 2*maxProxyCertificates ||
-		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+6*maxOPNsenseRows ||
+		len(obs.Proxmox.Resources) > 1+3*maxProxmoxRows || len(obs.OPNsense.Facts) > 1+7*maxOPNsenseRows ||
 		len(obs.OPNsense.FirewallRules) > maxOPNsenseRows ||
+		len(obs.PFSense.Facts) > 4*maxPFSenseRecords+maxResolvers ||
 		len(obs.PiHole.Records) > 2*maxPiHoleRows || len(obs.AdGuard.Records) > maxAdGuardRewrites ||
 		len(obs.PowerDNS.Zones) > maxPowerDNSZones || len(obs.PowerDNS.Records) > maxPowerDNSRecords {
 		return errors.New("observation limit exceeded")
@@ -620,6 +623,13 @@ func (s *Service) persist(tx *gorm.DB, run Run, obs Observation, now time.Time) 
 	for _, rule := range obs.OPNsense.FirewallRules {
 		if err := put("opnsense_firewall_rule", obs.OPNsense.Appliance+":"+rule.RuleID, rule.name(), opnsenseFirewallSource, rule, func(id string) any {
 			return &opnsenseFirewallRuleRow{ResourceID: id, OPNsenseFirewallRule: rule}
+		}); err != nil {
+			return err
+		}
+	}
+	for _, fact := range obs.PFSense.Facts {
+		if err := put(fact.Kind, fact.Key, fact.Name, fact.Source, fact.Details, func(id string) any {
+			return &pfsenseResourceRow{ResourceID: id, PFSenseResource: fact.Details}
 		}); err != nil {
 			return err
 		}

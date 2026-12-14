@@ -15,7 +15,7 @@ func TestInventoryPolicyScopeValidationRevisionAndNoImplicitScan(t *testing.T) {
 	database, disabled, cookie, actor := rbacFixture(t, "admin", "server", "dev")
 	enabled := NewRouter(database, &config.Config{InventoryEnabled: true}, nil, nil)
 	const path = "/api/servers/dev/inventory/policy"
-	const input = `{"enabled":true,"pfsenseNetwork":true,"intervalMinutes":5,"freshnessMinutes":60,"retentionDays":0,"revision":0}`
+	const input = `{"enabled":true,"pfsenseNetwork":true,"pfsenseSources":{"unbound":true,"filter":true},"intervalMinutes":5,"freshnessMinutes":60,"retentionDays":0,"revision":0}`
 	if response := policyRequest(disabled, cookie, "PUT", path, input); response.Code != 404 {
 		t.Fatal(response.Code, response.Body.String())
 	}
@@ -36,11 +36,19 @@ func TestInventoryPolicyScopeValidationRevisionAndNoImplicitScan(t *testing.T) {
 	}
 	response = policyRequest(enabled, cookie, "PUT", path, input)
 	var saved inventory.Policy
-	if err := json.Unmarshal(response.Body.Bytes(), &saved); err != nil || response.Code != 200 || !saved.PFSenseNetwork || saved.Revision != 1 || saved.ActorID != actor || time.Until(saved.NextRunAt) < 4*time.Minute {
+	if err := json.Unmarshal(response.Body.Bytes(), &saved); err != nil || response.Code != 200 || !saved.PFSenseNetwork ||
+		!saved.PFSenseSources.Unbound || !saved.PFSenseSources.Filter || saved.PFSenseSources.KeaIPv4 ||
+		saved.Revision != 1 || saved.ActorID != actor || time.Until(saved.NextRunAt) < 4*time.Minute {
 		t.Fatal(response.Code, response.Body.String(), err)
 	}
 	if response := policyRequest(enabled, cookie, "PUT", path, input); response.Code != 409 {
 		t.Fatal("stale revision", response.Code, response.Body.String())
+	}
+	oldClient := strings.Replace(input, `"pfsenseSources":{"unbound":true,"filter":true},`, "", 1)
+	response = policyRequest(enabled, cookie, "PUT", path, strings.Replace(oldClient, `"revision":0`, `"revision":1`, 1))
+	if err := json.Unmarshal(response.Body.Bytes(), &saved); err != nil || response.Code != 200 ||
+		!saved.PFSenseSources.Unbound || !saved.PFSenseSources.Filter || saved.Revision != 2 {
+		t.Fatal("older payload lost appliance source settings", response.Code, err)
 	}
 	if err := database.Exec("INSERT INTO server_groups(id,name,require_mfa,created_at)VALUES('protected','Protected',1,CURRENT_TIMESTAMP)").Error; err != nil {
 		t.Fatal(err)
@@ -48,7 +56,7 @@ func TestInventoryPolicyScopeValidationRevisionAndNoImplicitScan(t *testing.T) {
 	if err := database.Exec("INSERT INTO server_group_members(group_id,server_id)VALUES('protected','dev')").Error; err != nil {
 		t.Fatal(err)
 	}
-	if response := policyRequest(enabled, cookie, "PUT", path, strings.Replace(input, `"revision":0`, `"revision":1`, 1)); response.Code != 422 {
+	if response := policyRequest(enabled, cookie, "PUT", path, strings.Replace(input, `"revision":0`, `"revision":2`, 1)); response.Code != 422 {
 		t.Fatal("protected schedule enabled", response.Code, response.Body.String())
 	}
 	var count int64
@@ -60,7 +68,7 @@ func TestInventoryPolicyScopeValidationRevisionAndNoImplicitScan(t *testing.T) {
 	if err := database.Exec("UPDATE role_grants SET role_id='viewer' WHERE principal_id=?", actor).Error; err != nil {
 		t.Fatal(err)
 	}
-	if response := policyRequest(enabled, cookie, "PUT", path, strings.Replace(input, `"revision":0`, `"revision":1`, 1)); response.Code != 403 {
+	if response := policyRequest(enabled, cookie, "PUT", path, strings.Replace(input, `"revision":0`, `"revision":2`, 1)); response.Code != 403 {
 		t.Fatal("revoked policy save", response.Code)
 	}
 	if response := policyRequest(enabled, cookie, "GET", path, ""); response.Code != 200 {

@@ -74,6 +74,9 @@ func registeredSources(obs Observation) []string {
 	base := collectorSources[:]
 	if obs.PFSenseRevision != 0 {
 		base = pfsenseCollectorSources[:]
+		if optional := obs.PFSense.Options.enabled(); len(optional) != 0 {
+			base = append(slices.Clone(base), optional...)
+		}
 	}
 	if obs.Proxmox.Profile == "" && obs.Neighbors.Revision == 0 && obs.OPNsense.Revision == "" &&
 		obs.PiHole.Revision == "" && obs.AdGuard.Revision == "" && obs.PowerDNS.Revision == "" {
@@ -105,6 +108,9 @@ func registeredSources(obs Observation) []string {
 		}
 		if obs.OPNsense.FirewallEnabled {
 			sources = append(sources, opnsenseFirewallSource)
+		}
+		if obs.OPNsense.DnsmasqDHCP {
+			sources = append(sources, opnsenseDnsmasqSource)
 		}
 	}
 	if obs.PiHole.Revision != "" {
@@ -159,8 +165,10 @@ func collectorAvailable(source string, obs Observation) bool {
 		return obs.CaddyTLSOK
 	case "proxmox-node", "proxmox-qemu", "proxmox-lxc", "proxmox-storage", proxmoxTopologySource, proxmoxSnapshotSource:
 		return obs.Proxmox.Complete[source]
-	case opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source, opnsenseFirewallSource:
+	case opnsenseApplianceSource, opnsenseInterfaceSource, opnsenseRouteSource, opnsenseDNSSource, opnsenseKea4Source, opnsenseKea6Source, opnsenseFirewallSource, opnsenseDnsmasqSource:
 		return obs.OPNsense.Complete[source]
+	case pfsenseDNSSource, pfsenseUnboundSource, pfsenseKea4Source, pfsenseKea6Source, pfsenseFilterSource:
+		return obs.PFSense.Complete[source]
 	case piholeApplianceSource, piholeAddressSource, piholeAliasSource:
 		return obs.PiHole.Complete[source]
 	case adguardSettingsSource, adguardRewriteSource:
@@ -262,6 +270,10 @@ func detailsFor(tx *gorm.DB, r Resource) (any, error) {
 		var row opnsenseFirewallRuleRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
 		return row.OPNsenseFirewallRule, err
+	case "pfsense_dns_resolver", "pfsense_dns_record", "pfsense_dhcp_lease", "pfsense_active_rule":
+		var row pfsenseResourceRow
+		err := tx.First(&row, "resource_id=?", r.ID).Error
+		return row.PFSenseResource, err
 	case "pihole_appliance", "pihole_dns_record":
 		var row piholeResourceRow
 		err := tx.First(&row, "resource_id=?", r.ID).Error
@@ -427,6 +439,21 @@ func (s *Service) persistRelationships(tx *gorm.DB, run Run, obs Observation, no
 	}
 	if err := opnsenseRelationships(run.ServerID, host, obs.OPNsense, put); err != nil {
 		return err
+	}
+	for _, fact := range obs.PFSense.Facts {
+		id := resourceID(run.ServerID, fact.Kind, fact.Key)
+		kind := "pfsense_configured_resolver"
+		switch fact.Kind {
+		case "pfsense_dns_record":
+			kind = "pfsense_generated_dns_record"
+		case "pfsense_dhcp_lease":
+			kind = "pfsense_reports_lease"
+		case "pfsense_active_rule":
+			kind = "pfsense_loaded_filter_rule"
+		}
+		if err := put(host, id, kind, fact.Source); err != nil {
+			return err
+		}
 	}
 	if err := piholeRelationships(run.ServerID, host, obs.PiHole, put); err != nil {
 		return err

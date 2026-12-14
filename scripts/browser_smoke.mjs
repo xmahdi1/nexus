@@ -1752,6 +1752,9 @@ try {
   const pfSenseNetwork = collectionControls.getByLabel('Collect pfSense interfaces, addresses and routes');
   assert.equal(await pfSenseNetwork.isChecked(), false);
   await pfSenseNetwork.check();
+  const pfSenseFilter = collectionControls.getByLabel('Include top-level active firewall rules');
+  await pfSenseFilter.waitFor();
+  assert.equal(await pfSenseFilter.isChecked(), false);
   await passiveNeighbors.waitFor({ state: 'hidden' });
   await pfSenseNetwork.uncheck();
   await passiveNeighbors.check();
@@ -1816,10 +1819,12 @@ try {
   const keaIpv4 = opnsense.getByLabel('Include Kea DHCPv4 leases', { exact: true });
   const keaIpv6 = opnsense.getByLabel('Include Kea DHCPv6 leases', { exact: true });
   const firewallRules = opnsense.getByLabel('Include configured firewall rules', { exact: true });
+  const dnsmasqDhcp = opnsense.getByLabel('Include Dnsmasq DHCP leases', { exact: true });
   assert.equal(await dnsOverrides.isChecked(), false);
   assert.equal(await keaIpv4.isChecked(), false);
   assert.equal(await keaIpv6.isChecked(), false);
   assert.equal(await firewallRules.isChecked(), false);
+  assert.equal(await dnsmasqDhcp.isChecked(), false);
   await dnsOverrides.check();
   await keaIpv4.check();
   await firewallRules.check();
