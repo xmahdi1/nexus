@@ -11,7 +11,7 @@ const (
 	maxLeaseExpiry     = 253402300799 // Last second representable in year 9999.
 )
 
-type opnsenseKeaLease struct {
+type keaLease struct {
 	Address      string
 	Type         string
 	PrefixLength *int `json:"prefix_len"`
@@ -20,21 +20,30 @@ type opnsenseKeaLease struct {
 }
 
 type opnsenseKeaGrid struct {
-	opnsenseGrid[opnsenseKeaLease]
+	opnsenseGrid[keaLease]
 	Current  int
 	RowCount int
 	Stats    struct{ Total int }
 }
 
-func (grid opnsenseKeaGrid) active(v4 bool, now time.Time, sensitive func(...string) bool) ([]OPNsenseResource, bool) {
+type keaLeaseFact struct {
+	Address, RecordType string
+	ExpiresAt           time.Time
+}
+
+func (grid opnsenseKeaGrid) active(v4 bool, now time.Time, sensitive func(...string) bool) ([]keaLeaseFact, bool) {
 	// The OPNsense backend returns the same empty grid when a lease read fails.
 	// Only a complete, nonempty reply can confirm the family snapshot.
 	if !grid.valid() || len(grid.Rows) == 0 || grid.Current != 1 || grid.RowCount != len(grid.Rows) || grid.Stats.Total != len(grid.Rows) {
 		return nil, false
 	}
-	var leases []OPNsenseResource
-	seen := make(map[[2]string]bool, len(grid.Rows))
-	for _, value := range grid.Rows {
+	return normalizeKeaLeases(grid.Rows, v4, now, sensitive)
+}
+
+func normalizeKeaLeases(rows []keaLease, v4 bool, now time.Time, sensitive func(...string) bool) ([]keaLeaseFact, bool) {
+	var leases []keaLeaseFact
+	seen := make(map[[2]string]bool, len(rows))
+	for _, value := range rows {
 		if value.State == nil || *value.State < 0 || *value.State > 3 || value.Expire == nil || *value.Expire < 0 || *value.Expire > maxLeaseExpiry {
 			return nil, false
 		}
@@ -46,7 +55,7 @@ func (grid opnsenseKeaGrid) active(v4 bool, now time.Time, sensitive func(...str
 			return nil, false
 		}
 		expiresAt := time.Unix(*value.Expire, 0).UTC()
-		lease := OPNsenseResource{Address: ip.String(), LeaseExpiresAt: &expiresAt}
+		lease := keaLeaseFact{Address: ip.String(), ExpiresAt: expiresAt}
 		switch {
 		case v4 && value.Type == "":
 			lease.RecordType = "IPv4 address"

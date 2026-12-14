@@ -47,11 +47,12 @@ func contextRoot(kind string) (string, []documentContextRule) {
 			{"uses_gateway", "route", "gateway_address", []string{routes4Source, routes6Source, pfsenseRoutes4Source, pfsenseRoutes6Source}},
 		}
 	case "opnsense_appliance":
-		return "Interfaces and routes reported by this appliance, plus Unbound overrides and Kea leases when enabled.", []documentContextRule{
+		return "Interfaces and routes reported by this appliance, plus enabled inventory sources for DNS, DHCP and configured firewall rules.", []documentContextRule{
 			{"opnsense_has_interface", "opnsense_appliance", "opnsense_interface", []string{opnsenseInterfaceSource}},
 			{"opnsense_has_route", "opnsense_appliance", "opnsense_route", []string{opnsenseRouteSource}},
 			{"opnsense_configures_dns", "opnsense_appliance", "opnsense_dns_record", []string{opnsenseDNSSource}},
-			{"opnsense_reports_dhcp_lease", "opnsense_appliance", "opnsense_dhcp_lease", []string{opnsenseKea4Source, opnsenseKea6Source}},
+			{"opnsense_reports_dhcp_lease", "opnsense_appliance", "opnsense_dhcp_lease", []string{opnsenseKea4Source, opnsenseKea6Source, opnsenseDnsmasqSource}},
+			{"opnsense_has_configured_rule", "opnsense_appliance", "opnsense_firewall_rule", []string{opnsenseFirewallSource}},
 		}
 	case "opnsense_interface":
 		return "Addresses and active routes the appliance reported for this interface.", []documentContextRule{

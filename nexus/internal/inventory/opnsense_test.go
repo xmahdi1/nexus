@@ -25,6 +25,7 @@ func TestOPNsenseDiscoveryThroughPinnedEndpoint(t *testing.T) {
 	var routesDenied, echoCredential atomic.Bool
 	var requests, dnsReads atomic.Int32
 	var keaStage, keaReads atomic.Int32
+	var dnsmasqStage, dnsmasqReads atomic.Int32
 	expires := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
 	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -78,6 +79,16 @@ func TestOPNsenseDiscoveryThroughPinnedEndpoint(t *testing.T) {
 			fmt.Fprintf(w, `{"current":1,"rowCount":2,"total":2,"stats":{"total":2},"rows":[
 				{"address":"2001:db8:20::123","type":"IA_NA","prefix_len":128,"expire":%d,"state":0,"duid":"private-identifier"},
 				{"address":"2001:db8:300::","type":"IA_PD","prefix_len":56,"expire":%d,"state":0}]}`, expires.Unix(), expires.Unix())
+		case "/api/dnsmasq/leases/search":
+			dnsmasqReads.Add(1)
+			if dnsmasqStage.Load() == 1 {
+				io.WriteString(w, `{"current":1,"rowCount":0,"total":0,"rows":[]}`)
+				return
+			}
+			fmt.Fprintf(w, `{"current":1,"rowCount":3,"total":3,"rows":[
+				{"address":"192.0.2.45","expire":%d,"hostname":"dnsmasq-private-host","hwaddr":"02:51:6e:11:50:01","client_id":"dnsmasq-private-id"},
+				{"address":"2001:db8:30::1","expire":0},
+				{"address":"192.0.2.99","expire":%d}]}`, expires.Unix(), expires.Add(-2*time.Hour).Unix())
 		default:
 			t.Error("unexpected OPNsense route")
 			w.WriteHeader(http.StatusNotFound)
@@ -163,6 +174,10 @@ func TestOPNsenseDiscoveryThroughPinnedEndpoint(t *testing.T) {
 		t.Fatal("IPv4 opt-in also queried IPv6")
 	}
 	profile.KeaIPv6 = true
+	if dnsmasqReads.Load() != 0 {
+		t.Fatal("collector queried Dnsmasq before opt-in")
+	}
+	profile.DnsmasqDHCP = true
 	collect("succeeded")
 	result, err = s.InfrastructureMap(ctx, actor, "dev", root, MapOptions{Depth: 3, Report: true, FollowIPs: true})
 	if err != nil {
@@ -172,12 +187,12 @@ func TestOPNsenseDiscoveryThroughPinnedEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"192.0.2.45", "2001:db8:20::123", "2001:db8:300::/56", expires.Format(time.RFC3339)} {
+	for _, value := range []string{"192.0.2.45", "2001:db8:20::123", "2001:db8:300::/56", "2001:db8:30::1", expires.Format(time.RFC3339)} {
 		if !strings.Contains(result.Markdown, value) {
 			t.Fatalf("expected %q in Kea report", value)
 		}
 	}
-	for _, value := range []string{"private-client", "private-identifier", "02:51:6e:11:50:01", "192.0.2.46", "192.0.2.47"} {
+	for _, value := range []string{"private-client", "private-identifier", "dnsmasq-private", "02:51:6e:11:50:01", "192.0.2.46", "192.0.2.47", "192.0.2.99"} {
 		if strings.Contains(string(exported), value) {
 			t.Fatalf("unexpected %q in Kea export", value)
 		}
@@ -189,17 +204,22 @@ func TestOPNsenseDiscoveryThroughPinnedEndpoint(t *testing.T) {
 		t.Fatal("delegated prefix missing from search", search, err)
 	}
 	keaStage.Store(1)
+	dnsmasqStage.Store(1)
 	collect("partial")
 	lease := func(address, state string) bool {
 		t.Helper()
 		var count int64
-		if err := s.DB.Model(&Resource{}).Where("server_id='dev' AND kind='opnsense_dhcp_lease' AND display_name=? AND data_state=?", address, state).Count(&count).Error; err != nil {
+		if err := s.DB.Model(&Resource{}).Where("server_id='dev' AND kind='opnsense_dhcp_lease' AND source<>? AND display_name=? AND data_state=?", opnsenseDnsmasqSource, address, state).Count(&count).Error; err != nil {
 			t.Fatal(err)
 		}
 		return count == 1
 	}
 	if !lease("192.0.2.45", "stale") || !lease("2001:db8:20::123", "fresh") {
 		t.Fatal("empty IPv4 grid retired previous leases or affected good IPv6 evidence")
+	}
+	var dnsmasqStale int64
+	if err := s.DB.Model(&Resource{}).Where("source=? AND data_state='stale'", opnsenseDnsmasqSource).Count(&dnsmasqStale).Error; err != nil || dnsmasqStale != 2 {
+		t.Fatal("ambiguous Dnsmasq response retired its prior snapshot", dnsmasqStale, err)
 	}
 	keaStage.Store(2)
 	collect("partial")

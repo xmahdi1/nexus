@@ -28,11 +28,11 @@ var (
 	pfsenseFlags            = regexp.MustCompile(`^[A-Za-z0-9]{1,24}$`)
 )
 
-func collectPFSenseNetwork(ctx context.Context, obs *Observation, read func(context.Context, string) (string, error)) {
+func collectPFSenseNetwork(ctx context.Context, obs *Observation, read func(context.Context, string) (string, error)) bool {
 	raw, err := read(ctx, pfsenseIdentityCommand)
 	version := strings.TrimSpace(raw)
 	if err != nil || !pfsenseVersion.MatchString(version) {
-		return
+		return false
 	}
 	obs.Host.OS = "pfSense " + version
 	if raw, err := read(ctx, pfsenseAddressCommand); err == nil {
@@ -52,6 +52,7 @@ func collectPFSenseNetwork(ctx context.Context, obs *Observation, read func(cont
 			}
 		}
 	}
+	return true
 }
 
 func parsePFSenseAddresses(raw string) ([]NetworkInterface, []NetworkAddress, error) {

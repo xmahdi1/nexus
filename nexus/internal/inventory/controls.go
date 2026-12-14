@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/xmahdi1/nexus/internal/auth"
@@ -18,33 +19,35 @@ var ErrPolicyProtected = errors.New("protected hosts require interactive collect
 // Policy delegates only this registered host's fixed, read-only collectors.
 // Actor grants are checked live; no browser session or credential is retained.
 type Policy struct {
-	ServerID         string     `gorm:"primaryKey" json:"-"`
-	ActorID          string     `json:"actorId"`
-	Enabled          bool       `json:"enabled"`
-	PassiveNeighbors bool       `json:"passiveNeighbors"`
-	PFSenseNetwork   bool       `gorm:"column:pfsense_network" json:"pfsenseNetwork"`
-	IntervalMinutes  int        `json:"intervalMinutes"`
-	FreshnessMinutes int        `json:"freshnessMinutes"`
-	RetentionDays    int        `json:"retentionDays"`
-	Revision         int        `json:"revision"`
-	NextRunAt        time.Time  `json:"nextRunAt"`
-	FailureCount     int        `json:"failureCount"`
-	LastStatus       string     `json:"lastStatus"`
-	ClaimID          string     `json:"-"`
-	LeaseUntil       *time.Time `json:"-"`
-	UpdatedAt        time.Time  `json:"updatedAt"`
+	ServerID         string         `gorm:"primaryKey" json:"-"`
+	ActorID          string         `json:"actorId"`
+	Enabled          bool           `json:"enabled"`
+	PassiveNeighbors bool           `json:"passiveNeighbors"`
+	PFSenseNetwork   bool           `gorm:"column:pfsense_network" json:"pfsenseNetwork"`
+	PFSenseSources   PFSenseSources `gorm:"embedded;embeddedPrefix:pfsense_" json:"pfsenseSources"`
+	IntervalMinutes  int            `json:"intervalMinutes"`
+	FreshnessMinutes int            `json:"freshnessMinutes"`
+	RetentionDays    int            `json:"retentionDays"`
+	Revision         int            `json:"revision"`
+	NextRunAt        time.Time      `json:"nextRunAt"`
+	FailureCount     int            `json:"failureCount"`
+	LastStatus       string         `json:"lastStatus"`
+	ClaimID          string         `json:"-"`
+	LeaseUntil       *time.Time     `json:"-"`
+	UpdatedAt        time.Time      `json:"updatedAt"`
 }
 
 func (Policy) TableName() string { return "inventory_policies" }
 
 type PolicyInput struct {
-	Enabled          bool  `json:"enabled"`
-	PassiveNeighbors *bool `json:"passiveNeighbors"`
-	PFSenseNetwork   *bool `json:"pfsenseNetwork"`
-	IntervalMinutes  int   `json:"intervalMinutes"`
-	FreshnessMinutes int   `json:"freshnessMinutes"`
-	RetentionDays    int   `json:"retentionDays"`
-	Revision         int   `json:"revision"`
+	Enabled          bool            `json:"enabled"`
+	PassiveNeighbors *bool           `json:"passiveNeighbors"`
+	PFSenseNetwork   *bool           `json:"pfsenseNetwork"`
+	PFSenseSources   *PFSenseSources `json:"pfsenseSources"`
+	IntervalMinutes  int             `json:"intervalMinutes"`
+	FreshnessMinutes int             `json:"freshnessMinutes"`
+	RetentionDays    int             `json:"retentionDays"`
+	Revision         int             `json:"revision"`
 }
 
 type SourceResult struct {
@@ -128,12 +131,15 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 		}
 		result = Policy{ServerID: server, ActorID: access.User.ID, Enabled: input.Enabled, PassiveNeighbors: old.PassiveNeighbors, IntervalMinutes: input.IntervalMinutes,
 			FreshnessMinutes: input.FreshnessMinutes, RetentionDays: input.RetentionDays, Revision: old.Revision + 1,
-			PFSenseNetwork: old.PFSenseNetwork, UpdatedAt: time.Now().UTC()}
+			PFSenseNetwork: old.PFSenseNetwork, PFSenseSources: old.PFSenseSources, UpdatedAt: time.Now().UTC()}
 		if input.PassiveNeighbors != nil {
 			result.PassiveNeighbors = *input.PassiveNeighbors
 		}
 		if input.PFSenseNetwork != nil {
 			result.PFSenseNetwork = *input.PFSenseNetwork
+		}
+		if input.PFSenseSources != nil {
+			result.PFSenseSources = *input.PFSenseSources
 		}
 		if !policyAuthority(tx, result) {
 			return authorization.ErrDenied
@@ -152,6 +158,12 @@ func (s *Service) SavePolicy(ctx context.Context, access *auth.Access, server st
 		var staleSources []string
 		if old.PFSenseNetwork != result.PFSenseNetwork {
 			staleSources = append(staleSources, addressSource, routes4Source, routes6Source, pfsenseAddressSource, pfsenseRoutes4Source, pfsenseRoutes6Source)
+		}
+		oldSources, newSources := old.PFSenseSources.enabled(), result.PFSenseSources.enabled()
+		for _, source := range oldSources {
+			if old.PFSenseNetwork != result.PFSenseNetwork || !slices.Contains(newSources, source) {
+				staleSources = append(staleSources, source)
+			}
 		}
 		if old.PassiveNeighbors && !result.PassiveNeighbors || !old.PFSenseNetwork && result.PFSenseNetwork {
 			staleSources = append(staleSources, neighborSource)

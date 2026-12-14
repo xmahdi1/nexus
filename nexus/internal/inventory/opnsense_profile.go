@@ -31,6 +31,8 @@ type opnsenseProfile struct {
 	UnboundDNS    bool
 	KeaIPv4       bool `gorm:"column:kea_ipv4"`
 	KeaIPv6       bool `gorm:"column:kea_ipv6"`
+	FirewallRules bool
+	DnsmasqDHCP   bool `gorm:"column:dnsmasq_dhcp"`
 }
 
 func (opnsenseProfile) TableName() string { return "opnsense_inventory_profiles" }
@@ -44,35 +46,39 @@ func (profile opnsenseProfile) applianceKey() string {
 }
 
 type OPNsenseProfileView struct {
-	Configured bool   `json:"configured"`
-	Revision   string `json:"revision"`
-	Address    string `json:"address"`
-	Port       int    `json:"port"`
-	TLSName    string `json:"tlsName"`
-	CustomCA   bool   `json:"customCa"`
-	UnboundDNS bool   `json:"unboundDns"`
-	KeaIPv4    bool   `json:"keaIpv4"`
-	KeaIPv6    bool   `json:"keaIpv6"`
+	Configured    bool   `json:"configured"`
+	Revision      string `json:"revision"`
+	Address       string `json:"address"`
+	Port          int    `json:"port"`
+	TLSName       string `json:"tlsName"`
+	CustomCA      bool   `json:"customCa"`
+	UnboundDNS    bool   `json:"unboundDns"`
+	KeaIPv4       bool   `json:"keaIpv4"`
+	KeaIPv6       bool   `json:"keaIpv6"`
+	FirewallRules bool   `json:"firewallRules"`
+	DnsmasqDHCP   bool   `json:"dnsmasqDhcp"`
 }
 
 type OPNsenseSettings struct {
-	Revision   string `json:"revision"`
-	Address    string `json:"address"`
-	Port       int    `json:"port"`
-	TLSName    string `json:"tlsName"`
-	CAPEM      string `json:"caPem"`
-	KeepCA     bool   `json:"keepCa"`
-	APIKey     string `json:"apiKey"`
-	APISecret  string `json:"apiSecret"`
-	UnboundDNS bool   `json:"unboundDns"`
-	KeaIPv4    *bool  `json:"keaIpv4"`
-	KeaIPv6    *bool  `json:"keaIpv6"`
+	Revision      string `json:"revision"`
+	Address       string `json:"address"`
+	Port          int    `json:"port"`
+	TLSName       string `json:"tlsName"`
+	CAPEM         string `json:"caPem"`
+	KeepCA        bool   `json:"keepCa"`
+	APIKey        string `json:"apiKey"`
+	APISecret     string `json:"apiSecret"`
+	UnboundDNS    bool   `json:"unboundDns"`
+	KeaIPv4       *bool  `json:"keaIpv4"`
+	KeaIPv6       *bool  `json:"keaIpv6"`
+	FirewallRules *bool  `json:"firewallRules"`
+	DnsmasqDHCP   *bool  `json:"dnsmasqDhcp"`
 }
 
 func (profile opnsenseProfile) view() OPNsenseProfileView {
 	return OPNsenseProfileView{Configured: profile.ID != "", Revision: profile.ID, Address: profile.Address,
 		Port: profile.Port, TLSName: profile.TLSName, CustomCA: profile.CAPEM != "", UnboundDNS: profile.UnboundDNS,
-		KeaIPv4: profile.KeaIPv4, KeaIPv6: profile.KeaIPv6}
+		KeaIPv4: profile.KeaIPv4, KeaIPv6: profile.KeaIPv6, FirewallRules: profile.FirewallRules, DnsmasqDHCP: profile.DnsmasqDHCP}
 }
 
 func (s *Service) OPNsenseProfile(access *auth.Access, server string) (OPNsenseProfileView, error) {
@@ -138,11 +144,19 @@ func (s *Service) ChangeOPNsense(access *auth.Access, server string, input *OPNs
 		}
 		if input != nil {
 			profile.KeaIPv4, profile.KeaIPv6 = current.KeaIPv4, current.KeaIPv6
+			profile.FirewallRules = current.FirewallRules
+			profile.DnsmasqDHCP = current.DnsmasqDHCP
 			if input.KeaIPv4 != nil {
 				profile.KeaIPv4 = *input.KeaIPv4
 			}
 			if input.KeaIPv6 != nil {
 				profile.KeaIPv6 = *input.KeaIPv6
+			}
+			if input.FirewallRules != nil {
+				profile.FirewallRules = *input.FirewallRules
+			}
+			if input.DnsmasqDHCP != nil {
+				profile.DnsmasqDHCP = *input.DnsmasqDHCP
 			}
 			if err := tx.Create(&profile).Error; err != nil {
 				return err

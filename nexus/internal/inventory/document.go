@@ -204,8 +204,12 @@ func renderDocument(report Document) string {
 		"proxmox_snapshot":   "Proxmox guest snapshots",
 		"opnsense_appliance": "OPNsense appliances", "opnsense_interface": "OPNsense interfaces",
 		"opnsense_address": "OPNsense addresses", "opnsense_route": "OPNsense active routes",
-		"opnsense_dns_record": "Configured Unbound address overrides",
-		"opnsense_dhcp_lease": "OPNsense Kea DHCP leases",
+		"opnsense_dns_record":    "Configured Unbound address overrides",
+		"opnsense_dhcp_lease":    "OPNsense DHCP leases",
+		"opnsense_firewall_rule": "Configured OPNsense firewall rules",
+		"pfsense_dns_resolver":   "pfSense configured resolvers", "pfsense_dhcp_lease": "pfSense Kea DHCP leases",
+		"pfsense_dns_record":  "pfSense generated Unbound records",
+		"pfsense_active_rule": "pfSense top-level active firewall rules",
 		"pihole_appliance":    "Pi-hole appliances", "pihole_dns_record": "Configured Pi-hole local records",
 		"adguard_appliance": "AdGuard Home appliances", "adguard_dns_rewrite": "Configured AdGuard Home DNS rewrites",
 		"powerdns_appliance": "PowerDNS appliances", "powerdns_zone": "PowerDNS authoritative zones",
@@ -308,6 +312,41 @@ func documentFacts(facts any) string {
 			return fmt.Sprintf("%s on %s, expiry %s", v.RecordType, v.Appliance, v.LeaseExpiresAt.Format(time.RFC3339))
 		}
 		parts := []string{v.Appliance, v.Device, v.State, v.Address, v.Destination, v.Gateway, v.RecordType}
+		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
+	case OPNsenseFirewallRule:
+		state := "disabled"
+		if v.Enabled {
+			state = "enabled"
+		}
+		interfaces := "all interfaces"
+		if v.Interfaces != "" {
+			interfaces = v.Interfaces
+			if v.InterfaceNegated {
+				interfaces = "interfaces except " + interfaces
+			}
+		}
+		operand := func(network, port string, negated bool) string {
+			if negated {
+				network = "except " + network
+			}
+			if port != "" {
+				network += " port " + port
+			}
+			return network
+		}
+		return fmt.Sprintf("%s, %s %s %s, %s, from %s to %s", state, v.Direction, v.Family, v.Protocol, interfaces,
+			operand(v.SourceNetwork, v.SourcePort, v.SourceNegated), operand(v.DestinationNetwork, v.DestinationPort, v.DestinationNegated))
+	case PFSenseResource:
+		if v.ExpiresAt != nil {
+			return fmt.Sprintf("%s, expiry %s", v.RecordType, v.ExpiresAt.Format(time.RFC3339))
+		}
+		if v.Priority != 0 {
+			return fmt.Sprintf("Resolver order %d in resolv.conf", v.Priority)
+		}
+		if v.RecordType != "" {
+			return v.RecordType + " " + v.Address
+		}
+		parts := []string{v.Direction, v.Family, v.Protocol, v.Interfaces, "from " + v.SourceNetwork + " to " + v.DestinationNetwork}
 		return strings.Join(slices.DeleteFunc(parts, func(value string) bool { return value == "" }), ", ")
 	case DNSResource:
 		if v.RecordType == "" {

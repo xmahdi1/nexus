@@ -164,6 +164,29 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 		ip("address", row.Address)
 		ip("route destination", row.Destination)
 		ip("gateway", row.Gateway)
+	case OPNsenseFirewallRule:
+		text("OPNsense appliance", row.Appliance)
+		text("rule ID", row.RuleID)
+		text("rule action", row.Action)
+		text("protocol", row.Protocol)
+		for interfaceName := range strings.SplitSeq(row.Interfaces, ",") {
+			text("interface", interfaceName)
+		}
+		for network := range strings.SplitSeq(row.SourceNetwork, ",") {
+			ip("source network", network)
+		}
+		for network := range strings.SplitSeq(row.DestinationNetwork, ",") {
+			ip("destination network", network)
+		}
+	case PFSenseResource:
+		ip("address", row.Address)
+		text("record type", row.RecordType)
+		text("rule action", row.Action)
+		text("interface", row.Interfaces)
+		text("protocol", row.Protocol)
+		text("rule tracker", row.Tracker)
+		text("source selector", row.SourceNetwork)
+		text("destination selector", row.DestinationNetwork)
 	case DNSResource:
 		appliance := "Pi-hole appliance"
 		switch {
@@ -207,7 +230,8 @@ func resourceSearchFields(resource Resource, details any) []searchField {
 func searchableKind(kind string) bool {
 	switch kind {
 	case "host", "container", "port", "service", "interface", "address", "route", "gateway_address", "block_device", "mount", "resolver", "network_neighbor", "docker_network", "docker_volume", "docker_image", "compose_project", "proxy_route", "proxy_upstream", "tls_certificate", "proxmox_node", "proxmox_qemu", "proxmox_lxc", "proxmox_storage", "proxmox_nic", "proxmox_disk", "proxmox_bridge", "proxmox_snapshot",
-		"opnsense_appliance", "opnsense_interface", "opnsense_address", "opnsense_route", "opnsense_dns_record", "opnsense_dhcp_lease",
+		"opnsense_appliance", "opnsense_interface", "opnsense_address", "opnsense_route", "opnsense_dns_record", "opnsense_dhcp_lease", "opnsense_firewall_rule",
+		"pfsense_dns_resolver", "pfsense_dns_record", "pfsense_dhcp_lease", "pfsense_active_rule",
 		"pihole_appliance", "pihole_dns_record", "adguard_appliance", "adguard_dns_rewrite",
 		"powerdns_appliance", "powerdns_zone", "powerdns_dns_record":
 		return true

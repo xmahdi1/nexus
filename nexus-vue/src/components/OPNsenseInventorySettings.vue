@@ -29,6 +29,8 @@ const apiSecret = ref('');
 const unboundDns = ref(false);
 const keaIpv4 = ref(false);
 const keaIpv6 = ref(false);
+const firewallRules = ref(false);
+const dnsmasqDhcp = ref(false);
 let request = 0;
 
 function clearCredentials() {
@@ -71,6 +73,8 @@ async function run(action: 'load' | 'save' | 'disconnect') {
         unboundDns: unboundDns.value,
         keaIpv4: keaIpv4.value,
         keaIpv6: keaIpv6.value,
+        firewallRules: firewallRules.value,
+        dnsmasqDhcp: dnsmasqDhcp.value,
       };
       clearCredentials();
       next = await api.inventory.saveOPNsense(server, input);
@@ -88,6 +92,8 @@ async function run(action: 'load' | 'save' | 'disconnect') {
     unboundDns.value = next.unboundDns;
     keaIpv4.value = next.keaIpv4;
     keaIpv6.value = next.keaIpv6;
+    firewallRules.value = next.firewallRules;
+    dnsmasqDhcp.value = next.dnsmasqDhcp;
     if (action !== 'load') emit('saved');
   } catch (cause) {
     if (version === request && allowed.value)
@@ -185,6 +191,12 @@ onUnmounted(close);
         </label>
         <label class="flex items-center gap-2 text-sm">
           <input v-model="keaIpv6" type="checkbox" /> Include Kea DHCPv6 leases
+        </label>
+        <label class="flex items-center gap-2 text-sm md:col-span-2">
+          <input v-model="firewallRules" type="checkbox" /> Include configured firewall rules
+        </label>
+        <label class="flex items-center gap-2 text-sm md:col-span-2">
+          <input v-model="dnsmasqDhcp" type="checkbox" /> Include Dnsmasq DHCP leases
         </label>
       </fieldset>
       <div class="flex flex-wrap gap-2">
